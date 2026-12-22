@@ -1,0 +1,47 @@
+<!-- 10 000 moving elements, in NML and NSS: the elements are made and moved by hand (app.js) -->
+<application>
+    <meta>
+        <title>Moving elements: NML</title>
+        <titlebar>system</titlebar>
+        <viewport>1280x836</viewport>
+        <identifier>com.nidium.benchmarks.moving.nml</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script type="module" src="app.js"></script>
+    </assets>
+
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#0f172a" },
+
+        header: { width: 1280, height: 80, flexShrink: 0, backgroundColor: "#0f172a", fontFamily: "Segoe UI" },
+        title: { position: "relative", left: 24, top: 14, width: 600, height: 28, lineHeight: 28, fontSize: 20, color: "#e2e8f0" },
+        version: { position: "relative", left: 24, top: 44, width: 600, height: 20, lineHeight: 20, fontSize: 13, color: "#94a3b8" },
+        stats: { position: "relative", left: 956, top: 26, width: 300, height: 28, lineHeight: 28, fontSize: 18, textAlign: "right", color: "#34d399" },
+
+        stage: { width: 1280, height: 720, flexShrink: 0, overflow: false, backgroundColor: "#111827" },
+
+        dot: { position: "relative", width: 8, height: 8, radius: 4 },
+        c0: { backgroundColor: "#38bdf8" },
+        c1: { backgroundColor: "#34d399" },
+        c2: { backgroundColor: "#fbbf24" },
+        c3: { backgroundColor: "#fb7185" },
+        c4: { backgroundColor: "#a78bfa" },
+        c5: { backgroundColor: "#f472b6" },
+        c6: { backgroundColor: "#22d3ee" },
+        c7: { backgroundColor: "#a3e635" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <section class="header">
+                <span id="title" class="title"></span>
+                <span class="version">NML + NSS</span>
+                <span id="stats" class="stats"></span>
+            </section>
+            <section id="stage" class="stage"></section>
+        </view>
+    </layout>
+</application>

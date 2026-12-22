@@ -1,0 +1,8 @@
+node_modules/
+.nidium-cache/
+# What Vite builds
+dist/
+# What run.js and picture.js leave: the profile of Chrome, the pictures
+.work/
+# What install.bat and install.sh make
+shop/pictures/jpg/

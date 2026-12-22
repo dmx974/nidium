@@ -1,0 +1,22 @@
+/* The styles of the versions that have CSS. nml/index.nml and reactive/ have the same ones in NSS */
+html, body { margin: 0; padding: 0; background-color: #0f172a; }
+
+.header {
+    position: relative; box-sizing: border-box; width: 1280px; height: 80px; background-color: #0f172a;
+    font-family: "Segoe UI", sans-serif; color: #e2e8f0;
+}
+.title { position: absolute; left: 24px; top: 14px; width: 600px; height: 28px; line-height: 28px; font-size: 20px; }
+.version { position: absolute; left: 24px; top: 44px; width: 600px; height: 20px; line-height: 20px; font-size: 13px; color: #94a3b8; }
+.stats { position: absolute; left: 956px; top: 26px; width: 300px; height: 28px; line-height: 28px; font-size: 18px; text-align: right; color: #34d399; }
+
+.stage { position: relative; width: 1280px; height: 720px; overflow: hidden; background-color: #111827; }
+
+.dot { position: absolute; width: 8px; height: 8px; border-radius: 4px; }
+.c0 { background-color: #38bdf8; }
+.c1 { background-color: #34d399; }
+.c2 { background-color: #fbbf24; }
+.c3 { background-color: #fb7185; }
+.c4 { background-color: #a78bfa; }
+.c5 { background-color: #f472b6; }
+.c6 { background-color: #22d3ee; }
+.c7 { background-color: #a3e635; }

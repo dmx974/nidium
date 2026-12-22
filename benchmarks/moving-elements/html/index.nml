@@ -1,0 +1,24 @@
+<!-- The page of index.html on the DOM of nidium: the same script, the same stylesheet -->
+<application dom="standard">
+    <meta>
+        <title>Moving elements: HTML</title>
+        <viewport>1280x836</viewport>
+        <identifier>com.nidium.benchmarks.moving.html</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script type="module" src="app.js"></script>
+    </assets>
+
+    <layout>
+        <link rel="stylesheet" href="../shared/scene.css"/>
+        <div class="header">
+            <div id="title" class="title"></div>
+            <div class="version">HTML + CSS</div>
+            <div id="stats" class="stats"></div>
+        </div>
+        <div id="stage" class="stage"></div>
+    </layout>
+</application>

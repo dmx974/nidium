@@ -1,0 +1,29 @@
+<!-- 10 000 moving elements, with the reactive platform of nidium: a typed store and .nts components -->
+<application>
+    <meta>
+        <title>Moving elements: reactive nidium</title>
+        <titlebar>system</titlebar>
+        <viewport>1280x836</viewport>
+        <identifier>com.nidium.benchmarks.moving.reactive</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/status-bar.nts" />
+    <component src="src/components/dot-field.nts" />
+
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#0f172a" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <status-bar />
+            <dot-field />
+        </view>
+    </layout>
+</application>

@@ -1,0 +1,32 @@
+/*
+ * Copyright 2026 Nidium Inc. All rights reserved.
+ * Use of this source code is governed by a MIT license
+ * that can be found in the LICENSE file.
+ */
+
+/* The benchmarks: where each one is, what its applications are given, and its versions */
+
+/* The same application written five times, then the same code on the other engine: what is the framework, what is the engine */
+const STACKS = [
+    { id: "nml", name: "NML + NSS", engine: "nidium", page: "nml/index.nml" },
+    { id: "reactive", name: "Reactive nidium (.nts, store)", engine: "nidium", page: "reactive/index.nml" },
+    { id: "react", name: "React, DOM + CSS of nidium", engine: "nidium", page: "react/dist/index.nml" },
+    { id: "vue", name: "Vue, DOM + CSS of nidium", engine: "nidium", page: "vue/dist/index.nml" },
+    { id: "html-chrome", name: "HTML + CSS, Chrome", engine: "chrome", page: "html/index.html" },
+    { id: "html", name: "HTML + CSS, DOM of nidium", engine: "nidium", page: "html/index.nml", control: true },
+    { id: "react-chrome", name: "React, Chrome", engine: "chrome", page: "react/dist/index.html", control: true },
+    { id: "vue-chrome", name: "Vue, Chrome", engine: "chrome", page: "vue/dist/index.html", control: true }
+];
+
+const SHOP = [
+    { id: "nidium", name: "nidium", engine: "nidium", page: "nidium/index.nml" },
+    { id: "html-chrome", name: "HTML + CSS, Chrome", engine: "chrome", page: "html/index.html" }
+];
+
+export const BENCHES = [
+    { id: "moving-elements", title: "10 000 moving elements", directory: "moving-elements", width: 1280, height: 836, given: {}, versions: STACKS },
+    { id: "control-wall", title: "A wall of controls under a moving lamp", directory: "console", width: 1920, height: 1080, given: {}, versions: STACKS },
+    { id: "sliding-panels", title: "Glass panels sliding over the wall", directory: "console", width: 1920, height: 1080, given: { panels: 10 }, versions: STACKS },
+    /* The journey lasts 5.5 seconds: a whole one is measured */
+    { id: "shop", title: "A shop of two million products", directory: "shop", width: 1920, height: 1080, given: { measure: 5500, warmup: 500 }, pictures: true, versions: SHOP }
+];

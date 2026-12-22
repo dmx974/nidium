@@ -1,0 +1,29 @@
+{
+  "name": "nidium-benchmarks",
+  "private": true,
+  "type": "module",
+  "description": "The same applications in NML, reactive nidium, React and Vue on the DOM of nidium, and HTML in Chrome",
+  "scripts": {
+    "check": "tsc --noEmit -p moving-elements/react && vue-tsc --noEmit -p moving-elements/vue && tsc --noEmit -p console/react && vue-tsc --noEmit -p console/vue",
+    "build": "vite build moving-elements/react --logLevel error && vite build moving-elements/vue --logLevel error && vite build console/react --logLevel error && vite build console/vue --logLevel error",
+    "styles": "node console/shared/make-css.js && node shop/shared/make-css.js",
+    "pictures": "node shop/pictures/make.js",
+    "bench": "node run.js",
+    "picture": "node picture.js"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "jpeg-js": "0.4.4",
+    "typescript": "6.0.3",
+    "vite": "8.4.2",
+    "vite-plugin-nidium": "file:../tools/vite-plugin-nidium",
+    "vue-tsc": "3.4.1"
+  }
+}

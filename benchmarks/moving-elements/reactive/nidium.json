@@ -1,0 +1,11 @@
+{
+  "name": "moving-elements-reactive",
+  "version": "0.1.0",
+  "description": "10 000 moving elements with the reactive platform of nidium",
+  "identifier": "com.nidium.benchmarks.moving.reactive",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check"
+  },
+  "dependencies": {}
+}

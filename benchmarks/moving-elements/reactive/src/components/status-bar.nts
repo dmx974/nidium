@@ -1,0 +1,23 @@
+<template>
+    <section class="header">
+        <span class="title">{{ title }}</span>
+        <span class="version">Reactive nidium: store + .nts components</span>
+        <span class="stats">{{ rate }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useFieldStore } from "../store.ts";
+
+    const store = useFieldStore();
+    const title = `${store.count} moving elements`;
+    const rate = computed((): string => `${store.stats.fps} fps, ${store.stats.ms} ms`);
+</script>
+
+<style>
+    ":host": { width: 1280, height: 80, flexShrink: 0 },
+    header: { width: 1280, height: 80, backgroundColor: "#0f172a", fontFamily: "Segoe UI" },
+    title: { position: "relative", left: 24, top: 14, width: 600, height: 28, lineHeight: 28, fontSize: 20, color: "#e2e8f0" },
+    version: { position: "relative", left: 24, top: 44, width: 600, height: 20, lineHeight: 20, fontSize: 13, color: "#94a3b8" },
+    stats: { position: "relative", left: 956, top: 26, width: 300, height: 28, lineHeight: 28, fontSize: 18, textAlign: "right", color: "#34d399" }
+</style>
