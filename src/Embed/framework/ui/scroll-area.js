@@ -27,6 +27,10 @@
         // The native wheel is normalized once in UIInterface. By default a
         // downward notch gives positive relY, moving rows up and the thumb down.
         static invert = false;
+        // The layout counts in floats: from 2^24 points on, a box is no longer where nor as big as it's asked
+        // (8 points off at 120 million, a list of a million rows). What is longer than this is scrolled by a
+        // viewport of this length, which has both ends of it and stays in its middle in between.
+        static LONGEST = 131072;
 
         constructor(viewport, onScroll) {
             this.viewport = viewport;
@@ -63,6 +67,19 @@
             return Math.max(0, (this.content || this.viewport.innerHeight) - d.height);
         }
 
+        /* What the viewport is given for a content of this length, and for this position in it */
+        static nativeLength(length) {
+            return Math.min(length, Scroller.LONGEST);
+        }
+
+        nativeTop(pos) {
+            const top = Math.round(pos), half = Scroller.LONGEST / 2;
+            if (!(this.content > Scroller.LONGEST) || top < half) {
+                return top;
+            }
+            return Math.max(half, top - (this.content - Scroller.LONGEST));
+        }
+
         clamp(v) {
             return Math.min(Math.max(0, v), this.max);
         }
@@ -73,7 +90,7 @@
 
         to(y, animate = true) {
             this.target = this.clamp(y);
-            this.viewport.scrollTop = Math.round(this.pos);
+            this.viewport.scrollTop = this.nativeTop(this.pos);
             if (!animate) {
                 this.pos = this.target;
                 this.apply();
@@ -109,7 +126,7 @@
         }
 
         apply() {
-            this.viewport.scrollTop = Math.round(this.pos);
+            this.viewport.scrollTop = this.nativeTop(this.pos);
             this.onScroll && this.onScroll(this.pos);
         }
     }

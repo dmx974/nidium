@@ -740,6 +740,65 @@ Tests.registerAsync("UIKit virtual list scrolls with the wheel", function(next) 
     });
 }, 4000);
 
+/* The layout counts in floats : 200 million points away a box was some points off, and as many too small */
+Tests.registerAsync("UIKit virtual list of millions of rows, as exact at its end as at its start", function(next) {
+    overlayRoot(function(container) {
+        var list = Elements.Create("ui-virtual-list", { count: 2000000, rowHeight: 121 });
+        var tops = [];
+        list.style.width = 280;
+        list.style.height = 300;
+        list.renderRow = function(index, row) {
+            if (!row.inside) {
+                row.inside = new Canvas();
+                row.inside.setLayout({ height: 97, marginTop: 11 });
+                row.add(row.inside);
+            }
+        };
+        list.on("scroll", function(e) { tops[tops.length - 1] !== e.top && tops.push(e.top); });
+        container.add(list);
+
+        var places = [0, 500 * 121 + 7, 542 * 121, 600 * 121 + 1, 1000000 * 121 + 33, 1999000 * 121 + 5, 1999500 * 121 + 5, 2000000 * 121 - 300];
+        var step = function(i) {
+            if (i == places.length) {
+                Assert.equal(tops.join(), places.join(), "the list says where it is");
+                container.removeFromParent();
+                next();
+                return;
+            }
+            list.scrollTo(places[i], false);
+            setTimeout(function() {
+                try {
+                    var top = UI.bounds(list).top, first = Math.floor(places[i] / 121);
+                    for (var index = first; index < first + 3; index++) {
+                        var row = list._pool.find(function(row) { return row.index === index; });
+                        var at = row.getDimensions(), inside = row.inside.getDimensions(), message = "row " + index + " at " + places[i];
+                        Assert.equal(at.atop - top, index * 121 - places[i], message);
+                        Assert.equal(at.height, 121, message + ", its height");
+                        Assert.equal(inside.atop - at.atop, 11, message + ", what is in it");
+                        Assert.equal(inside.height, 97, message + ", the height of what is in it");
+                    }
+                    if (i && i < places.length - 1) {
+                        var b = UI.bounds(list), before = list.scroller.target;
+                        window.simulateMouse("wheel", b.left + 50, b.top + 50, 0, 40);
+                        setTimeout(function() {
+                            Assert(list.scroller.target > before, "the wheel scrolls at " + places[i]);
+                            list.scrollTo(places[i], false);
+                            tops.splice(i + 1);
+                            step(i + 1);
+                        }, 60);
+                        return;
+                    }
+                } catch (e) {
+                    container.removeFromParent();
+                    throw e;
+                }
+                step(i + 1);
+            }, 60);
+        };
+        setTimeout(function() { tops.length = 0; step(0); }, 100);
+    });
+}, 6000);
+
 // Real mouse events through the native path (window.simulateMouse), a frame apart
 function MouseSteps(steps, end) {
     var i = 0;

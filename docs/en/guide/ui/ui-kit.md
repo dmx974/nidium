@@ -1059,7 +1059,7 @@ Methods: `scrollTo(y, { smooth })`, `scrollToBottom({ smooth })`, `scrollBy(dy)`
 
 #### `<ui-virtual-list>`
 
-A list of any number of rows (100 000 is fine): only the rows in view exist, recycled while scrolling. Fill the rows with `renderRow(index, row)`; a row (a `<ui-virtual-row>`, created by the list) has `title`, `subtitle`, `icon`, `trailing` and an optional `paintContent(ctx, w, h, index)`. Keys: up, down, page up, page down, home, end.
+A list of any number of rows (two million are fine): only the rows in view exist, recycled while scrolling. Fill the rows with `renderRow(index, row)`; a row (a `<ui-virtual-row>`, created by the list) has `title`, `subtitle`, `icon`, `trailing` and an optional `paintContent(ctx, w, h, index)`. A row is an element: `renderRow` can add to it, the first time, what it's made of. Keys: up, down, page up, page down, home, end.
 
 | Prop | Type | Default |
 |---|---|---|
@@ -1069,7 +1069,7 @@ A list of any number of rows (100 000 is fine): only the rows in view exist, rec
 | `renderRow` | Function | - |
 
 
-Events: `select { index }`.
+Events: `select { index }`, `scroll { top }` (its rows are the ones of this place).
 
 Methods: `scrollToIndex(index, animate)`, `scrollTo(y, animate)`.
 

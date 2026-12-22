@@ -21,7 +21,7 @@
     row (<ui-virtual-row>) : title, subtitle, icon, trailing, and an optional
     row.paintContent = (ctx, w, h, index) => {} to draw the row by hand
     scrollToIndex(index, animate), scrollTo(y)
-    Events : select { index }
+    Events : select { index }, scroll { top } (where it is, once its rows are there)
     Keyboard : up / down / page up / page down / home / end
 */
 (function() {
@@ -142,6 +142,7 @@
                 this._lastScroll = Date.now();
                 this.layoutRows();
                 this.bar.requestPaint();
+                this.emit("scroll", { top: this.scroller.pos });
             });
             this.syncSize();
         }
@@ -158,7 +159,7 @@
 
         syncSize() {
             const total = this.count * this.rowHeight;
-            this.sizer.style.height = Math.max(1, total);
+            this.sizer.style.height = Math.max(1, UI.Scroller.nativeLength(total));
             this.scroller.content = total;
         }
 
@@ -204,8 +205,8 @@
             /* (the viewport has no size before its first layout : the position is then kept as it is) */
             const max = this.scroller.max;
             const pos = isNaN(max) ? (this.scroller.pos || 0) : Math.min(this.scroller.pos, max);
-            /* The engine scrolls the viewport by round(pos) : the rows container cancels it */
-            this.rows.style.top = Math.round(pos);
+            /* The engine scrolls the viewport : the rows container cancels it */
+            this.rows.style.top = this.scroller.nativeTop(pos);
             this.rows.style.height = h;
             const first = Math.max(0, Math.floor(pos / rh));
             const n = this._pool.length;
