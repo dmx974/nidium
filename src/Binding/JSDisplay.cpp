@@ -21,6 +21,12 @@ using namespace skia::textlayout;
 namespace Nidium {
 namespace Binding {
 
+/* What is above the area of the application (Frontend::Context::getContentTop()) : JS gets and gives places in it */
+static float ContentTop(v8::Isolate *cx)
+{
+    return static_cast<float>(Core::Context::GetObject<Frontend::Context>(cx)->getContentTop());
+}
+
 /* The text of a value as UTF-8 */
 static bool ToUtf8(v8::Isolate *cx, v8::Local<v8::Value> value, std::string *out)
 {
@@ -307,7 +313,7 @@ bool JSDisplayNode::JS_setStyle(v8::Isolate *cx, JSCallArgs &args)
     return true;
 }
 
-/* { left, top, width, height } in the window, from the last frame : null for what isn't displayed */
+/* { left, top, width, height } in the area of the application, from the last frame : null for what isn't displayed */
 bool JSDisplayNode::JS_getBounds(v8::Isolate *cx, JSCallArgs &args)
 {
     float left, top, width, height;
@@ -324,7 +330,7 @@ bool JSDisplayNode::JS_getBounds(v8::Isolate *cx, JSCallArgs &args)
     }
 
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "left", left);
-    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "top", top);
+    NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "top", top - ContentTop(cx));
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "width", width);
     NIDIUM_JSOBJ_SET_PROP_FLOAT(out, "height", height);
 
@@ -797,7 +803,7 @@ bool JSDisplayTree::JS_flush(v8::Isolate *cx, JSCallArgs &args)
     return true;
 }
 
-/* nodeAt(x, y) : the node that displays what is at this point of the window, as it was at the last frame */
+/* nodeAt(x, y) : the node that displays what is at this point of the application, as it was at the last frame */
 bool JSDisplayTree::JS_nodeAt(v8::Isolate *cx, JSCallArgs &args)
 {
     double x = 0, y = 0;
@@ -806,7 +812,7 @@ bool JSDisplayTree::JS_nodeAt(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
-    args.rval().setObjectOrNull(JSDisplayNode::ObjectOf(m_Tree->nodeAt(x, y)));
+    args.rval().setObjectOrNull(JSDisplayNode::ObjectOf(m_Tree->nodeAt(x, y + ContentTop(cx))));
 
     return true;
 }

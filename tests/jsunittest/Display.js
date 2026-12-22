@@ -139,6 +139,30 @@ test("blocks and flex containers", async ({ tree, page }) => {
     Assert.equal(tree.nodeAt(500, 500), null, "none out of the tree");
 });
 
+test("places are in the application, under what is kept free above it", async ({ tree, page }) => {
+    const first = element(block({ height: 40, marginLeft: 10, marginTop: 10, width: 100 }, { background: "#ff0000" }));
+
+    page.appendChild(first);
+    window.keepSafeArea(false);
+
+    // What the system covers for real (nothing on a desktop), which the test leaves as it found it
+    const real = ["top", "right", "bottom", "left"].map((side) => window.safeAreaInsets[side]);
+
+    try {
+        window.keepSafeArea();
+        window._systemEvent("safearea", 47, 0, 0, 0);
+        await frames();
+        await frames();
+
+        near(first.getBounds().top, 10, "from the top of the application");
+        Assert.equal(tree.nodeAt(60, 15), first, "the node at a point of it");
+        Assert.equal(tree.nodeAt(60, 55), page, "and under the node");
+    } finally {
+        window._systemEvent("safearea", ...real);
+        window.keepSafeArea();
+    }
+});
+
 test("text, spans and white space", async ({ tree, page }) => {
     const red = new DisplayStyle({ display: "inline", text: marked("#ff0000") });
     const paragraph = element(block({ paddingLeft: 10, paddingTop: 5 }, { background: "#00ff00" }), ["Some "]);

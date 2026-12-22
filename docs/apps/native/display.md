@@ -117,7 +117,8 @@ node another one to change it. All the options are optional.
 - The tree: `appendChild(node)`, `insertBefore(node, ref)`, `remove()`, and `parent`, `firstChild`,
   `lastChild`, `previousSibling`, `nextSibling`. A node that is put somewhere is taken from where it was.
 - `setStyle(style)`, `text` (of a text node), `lineBreak` (true for an element that ends a line, as `<br>`).
-- `getBounds()`: `{ left, top, width, height }` in the window as of the last frame, null for what isn't
+- `getBounds()`: `{ left, top, width, height }` in the application (the window without what is kept free
+  at its top: `window.contentTop`) as of the last frame, null for what isn't
   displayed. For a span, what its text covers.
 - `isText`, `isSpan`, `hasCanvas`.
 - A node keeps what it's in and what it has alive: keep a reference to one node, or to the tree.
@@ -129,7 +130,7 @@ node another one to change it. All the options are optional.
 - `tree.root`: the node whose box is the canvas. It has no style, and a text directly in it isn't displayed.
 - Changes are looked at once per frame, before the layout: a frame after a change, `getBounds()` tells where
   things are. `tree.flush()` looks now (it doesn't lay out).
-- `tree.nodeAt(x, y)`: the node that displays what is at a point of the window, a span included.
+- `tree.nodeAt(x, y)`: the node that displays what is at a point of the application, a span included.
 - `tree.paragraphsBuilt`: how many paragraphs were made. A text that didn't change isn't shaped again,
   whatever happens around it: watch this number when something is slow.
 

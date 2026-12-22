@@ -163,7 +163,7 @@ FunctionDoc( "DisplayNode.setStyle", "Gives an element its style. Without one it
 
 FunctionDoc( "DisplayNode.getBounds", "Where the node is displayed, as of the last frame. For a span, what its text covers.",
     NO_Sees, NO_Examples, IS_Dynamic, IS_Public, IS_Fast, NO_Params,
-    ReturnDoc( "Its place in the window, or null when it isn't displayed", ObjectDoc([
+    ReturnDoc( "Its place in the application, or null when it isn't displayed", ObjectDoc([
         ("left", "Left", "float"), ("top", "Top", "float"), ("width", "Width", "float"), ("height", "Height", "float") ]) )
 )
 
