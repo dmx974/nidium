@@ -1,16 +1,16 @@
 /*
  * Where the mesher looks for each part of a car, and how finely: what one sees from a meter away has cells of a few
- * millimeters, the skin of 2 cm (its edges are cut by the shader), a car far away of 10 cm.
+ * millimeters, the skin of 4 cm (its edges are cut by the shader), a car far away of 7 cm, then of 20.
  */
 import type { CarType } from "../../../physics/car-types.ts";
 import type { Volume } from "../../solid/mesher.ts";
 import { Part } from "../../shaders/vehicles/parts.ts";
-import { craftLevels, sized } from "./crafts.ts";
+import { craftLevels, lighter, sized } from "./crafts.ts";
 import { lookOf } from "./looks.ts";
 
 type Box = readonly [readonly [number, number, number], readonly [number, number, number]];
 
-/* The four levels of a type. fine: 1, more for bigger cells */
+/* The five levels of a type. fine: 1, more for bigger cells */
 export function levelsOf(t: CarType, type: number, fine: number): Volume[][] {
     return (t.shape ? craftLevels(t, type, fine) : carLevels(t, type, fine)).map((level) => level.map(roomy));
 }
@@ -25,7 +25,7 @@ function carLevels(t: CarType, type: number, fine: number): Volume[][] {
     const close = nearCar(t, type, fine), first = sized(close, 0);
     /* The frame of a windshield without a roof is as thin as the cells can be */
     const second = sized(close, 1).map((v, k) => (t.open && v.kind == Part.Skin ? first[k] : v));
-    return [first, second, middleCar(t, type, fine), farCar(t, type)];
+    return [first, second, lighter(second), farCar(t, type, [0.075, 0.058, 0.045]), farCar(t, type, [0.19, 0.125, 0.075])];
 }
 
 function nearCar(t: CarType, type: number, fine: number): Volume[] {
@@ -62,22 +62,18 @@ function nearCar(t: CarType, type: number, fine: number): Volume[] {
     return out;
 }
 
-function middleCar(t: CarType, type: number, fine: number): Volume[] {
-    const hw = t.W / 2, out: Volume[] = [{ kind: Part.Skin, type, from: skinBox(t)[0], to: skinBox(t)[1], cell: 0.045 * fine, coarse: true }];
-    for (const z of [t.zf, t.zr]) {
-        const x = hw - 0.115;
-        for (const [kind, r, cell] of [[Part.Tyre, 1.03, 0.032], [Part.Rim, 0.74, 0.024]] as const) {
-            out.push({ kind, type, from: [x - 0.13, t.R * (1 - r), z - t.R * r], to: [x + 0.13, t.R * (1 + r), z + t.R * r], cell: cell * fine, mirror: true, coarse: true, more: [z, 0, 0, 0] });
-        }
-    }
-    if (t.zB > -5) out.push({ kind: Part.Mirror, type, from: [hw - 0.14, t.belt - 0.06, t.zs[0] - 0.70], to: [hw + 0.23, t.belt + 0.29, t.zs[0] + 0.05], cell: 0.026 * fine, mirror: true, coarse: true });
-    if (t.kind && t.kind != 3) out.push({ kind: Part.Roof, type, from: [-0.7, t.H - 0.1, t.zs[2]], to: [0.7, t.H + 0.17, t.zs[1]], cell: 0.03 * fine, coarse: true });
+/*
+ * A car across the street, or at the end of the avenue: its skin, plain wheels whose rims are painted, its mirrors, the
+ * sign or the lights of its roof. cells: of the skin, of the wheels, of what is small
+ */
+function farCar(t: CarType, type: number, cells: readonly [number, number, number]): Volume[] {
+    const [from, to] = skinBox(t), hw = t.W / 2, k = t.R / 0.34, x = hw - 0.115, out: Volume[] = [{ kind: Part.Skin, type, from, to, cell: cells[0], coarse: true }];
+    for (const z of [t.zf, t.zr]) out.push({
+        kind: Part.Tyre, type, from: [x - 0.12 * k, 0, z - t.R], to: [x + 0.12 * k, t.R * 2, z + t.R], cell: cells[1] * k, mirror: true, coarse: true, more: [z, 0, 0, 0]
+    });
+    if (t.zB > -5) out.push({ kind: Part.Mirror, type, from: [hw - 0.14, t.belt - 0.06, t.zs[0] - 0.70], to: [hw + 0.23, t.belt + 0.29, t.zs[0] + 0.05], cell: cells[2], mirror: true, coarse: true });
+    if (t.kind && t.kind != 3) out.push({ kind: Part.Roof, type, from: [-0.7, t.H - 0.1, t.zs[2]], to: [0.7, t.H + 0.17, t.zs[1]], cell: cells[2], coarse: true });
     return out;
-}
-
-function farCar(t: CarType, type: number): Volume[] {
-    const [from, to] = skinBox(t);
-    return [{ kind: Part.Skin, type, from: [from[0] - 0.1, -0.02, from[2] - 0.1], to: [to[0] + 0.1, to[1] + 0.1, to[2] + 0.1], cell: 0.105, coarse: true }];
 }
 
 function skinBox(t: CarType): Box {

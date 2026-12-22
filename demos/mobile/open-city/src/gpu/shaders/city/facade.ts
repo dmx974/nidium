@@ -16,11 +16,14 @@ fn styleOf(k: i32) -> Style {
 /* What the years did to a wall. q: along and up, in meters; under: how far a sill or a ledge is above, in the drip of it */
 struct Worn { c: vec3f, slope: vec2f, rough: f32, ao: f32 };
 fn age(paint: vec3f, q: vec2f, seed: f32, under: f32, foot: f32, px: f32, amount: f32) -> Worn {
-    let wide = tnoise(q * vec2f(0.043, 0.031) + seed); let mid = tnoise(q * 0.17 + seed * 3.0); let g = grainOf(${Stuffs.Plaster}, q / 2.3 + seed); let run = textureSampleBias(looks, smpR, vec2f(q.x / 3.1 + seed, q.y / 7.0), ${Stuffs.Streaks}, log2(fr.detail.w));
+    let wide = tnoise(q * vec2f(0.043, 0.031) + seed); let mid = tnoise(q * 0.17 + seed * 3.0); let phone = fr.detail.x < 0.5;
+    // A phone leaves out what its pixels are too big for: the relief from 40 m on, the cracks, what was painted over
+    var g: Grain; if (phone && px > 0.02) { let a = textureSampleBias(looks, smpR, q / 2.3 + seed, ${Stuffs.Plaster}, log2(fr.detail.w) - 0.2); g = Grain(a.r, a.g, a.b, a.a, vec2f(0.0), 0.5); } else { g = grainOf(${Stuffs.Plaster}, q / 2.3 + seed); }
+    let run = textureSampleBias(looks, smpR, vec2f(q.x / 3.1 + seed, q.y / 7.0), ${Stuffs.Streaks}, log2(fr.detail.w));
     var o = Worn(paint, g.slope * 0.85, 0.80 + 0.14 * g.rough, mix(1.0, g.ao, 0.7));
     // Sun and salt take the color, unevenly; somebody painted over a part of it
     o.c *= (0.80 + 0.40 * g.lum) * (0.88 + 0.20 * wide.r); let l = lum(o.c); o.c = mix(o.c, vec3f(l) * vec3f(1.05, 1.0, 0.92) + 0.03, 0.34 * wide.r * amount);
-    let again = smoothstep(0.605, 0.615, tnoise(floor(q / vec2f(0.03)) * 0.03 * 0.061 + seed * 7.0).r) * amount; o.c *= 1.0 - 0.07 * again;
+    if (!phone) { o.c *= 1.0 - 0.07 * amount * smoothstep(0.605, 0.615, tnoise(floor(q / vec2f(0.03)) * 0.03 * 0.061 + seed * 7.0).r); }
     // Where the plaster came off, the gray one under it, with an edge
     let lost = mid.r * 0.62 + wide.g * 0.30 + 0.16 * smoothstep(1.4, 0.0, foot) + 0.05 * (g.lum - 0.5); let hole = smoothstep(0.715, 0.722 + px * 0.2, lost) * amount; let lip = smoothstep(0.690, 0.715, lost) * (1.0 - hole) * amount;
     o.c = mix(o.c, vec3f(0.30, 0.28, 0.25) * (0.5 + 0.9 * g.lum), hole); o.slope = mix(o.slope, o.slope * 2.2, hole); o.ao *= 1.0 - 0.25 * hole; o.c *= 1.0 + 0.10 * lip;
@@ -28,7 +31,7 @@ fn age(paint: vec3f, q: vec2f, seed: f32, under: f32, foot: f32, px: f32, amount
     let thread = smoothstep(0.45, 0.95, run.r) * exp(-max(under, 0.0) / (0.35 + 1.5 * run.g)) * step(0.0, under) * amount; o.c = mix(o.c, o.c * vec3f(0.40, 0.38, 0.34), thread * 0.60);
     let rust = smoothstep(0.80, 0.90, run.r) * step(0.62, wide.a) * exp(-max(under, 0.0) / 0.8) * step(0.0, under) * amount; o.c = mix(o.c, o.c * vec3f(0.78, 0.45, 0.22), rust * 0.6);
     // Cracks, splashes and moss at the foot, the white of the salt over it
-    let d = wander(q + seed * 40.0, 0.043, 0.535); let crack = (1.0 - smoothstep(0.0015, 0.0035 + px, d)) * min(1.0, 0.007 / px) * smoothstep(0.52, 0.62, wide.g) * amount; o.c *= 1.0 - 0.62 * crack;
+    if (!phone || px < 0.008) { let d = wander(q + seed * 40.0, 0.043, 0.535); let crack = (1.0 - smoothstep(0.0015, 0.0035 + px, d)) * min(1.0, 0.007 / px) * smoothstep(0.52, 0.62, wide.g) * amount; o.c *= 1.0 - 0.62 * crack; }
     let dirt = smoothstep(0.85, 0.0, foot + (mid.r - 0.5) * 0.9) * amount; o.c = mix(o.c, o.c * vec3f(0.42, 0.38, 0.31), dirt * 0.78); let salt = smoothstep(0.10, 0.0, abs(foot - 0.75 - (mid.g - 0.5) * 0.8)) * smoothstep(0.5, 0.7, mid.r) * amount; o.c = mix(o.c, vec3f(0.62, 0.60, 0.55), salt * 0.35);
     return o;
 }

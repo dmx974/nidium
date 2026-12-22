@@ -40,7 +40,7 @@ export const SOLID_VERTEX: GPUVertexBufferLayout = {
     ]
 };
 
-const CORNERS = 5_500_000, ROOM = 1_600_000, SLOTS = 64, RECORD = 256;
+const CORNERS = 5_500_000, ROOM = 1_600_000, SLOTS = 80, RECORD = 256;
 
 export class SolidMesher {
     private readonly field: GPUBuffer;

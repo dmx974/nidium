@@ -1,5 +1,5 @@
 /*
- * The meshes of the cars, made by the GPU when the game starts: four levels of detail for each type.
+ * The meshes of the cars, made by the GPU when the game starts: five levels of detail for each type.
  */
 import { CAR_TYPES } from "../physics/car-types.ts";
 import type { Gpu } from "./gpu.ts";
@@ -11,11 +11,13 @@ import { WGSL_SHAPE } from "./shaders/vehicles/shape.ts";
 import { SolidMesher } from "./solid/mesher.ts";
 import type { SolidMesh } from "./solid/mesher.ts";
 
-export const LEVELS = 4;
+export const LEVELS = 5;
+/* The first ones have all of their parts: their glass is drawn apart, and the sun goes through it */
+export const WHOLE = 3;
 
 export interface CarLibrary {
     readonly shapes: GPUBuffer;
-    /* For each type, its four levels are the ranges of its mesh */
+    /* For each type, its levels are the ranges of its mesh */
     readonly meshes: readonly SolidMesh[];
 }
 

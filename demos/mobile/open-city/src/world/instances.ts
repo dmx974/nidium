@@ -52,7 +52,7 @@ export class Instances {
 
     /* A box given by its center on the ground of its foot: most of a city */
     box(x: number, foot: number, z: number, sx: number, sy: number, sz: number, look: Look, color: Rgb, params?: readonly number[]): void {
-        this.add("box", { at: [x, foot + sy / 2, z], size: [sx, sy, sz], look, color, params });
+        this.add(look == Look.Rail ? "pane" : "box", { at: [x, foot + sy / 2, z], size: [sx, sy, sz], look, color, params });
     }
 
     private grow(): void {

@@ -129,6 +129,7 @@ export class Renderer {
         clock.begin();
         views.detail = this.quality.detail;
         passes.cars.setDetail(this.quality.detail);
+        passes.terrain.look(scene, targets.width / targets.height, this.quality.detail);
         views.alone = this.reconstruction == Reconstruction.Off;
 
         sky.update(encoder, scene, clock);

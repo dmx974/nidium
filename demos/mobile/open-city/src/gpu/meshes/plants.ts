@@ -44,16 +44,20 @@ function frond(mb: MeshBuilder, random: Random, f: number, fronds: number, leafl
         const r = length * t * Math.cos(up * 0.55 - droop * t * 0.35);
         return [0.7 + dx * r, TRUNK_HEIGHT + 0.12 + length * (Math.sin(up) * t - droop * 0.42 * t * t * t), dz * r];
     };
-    const steps = Math.max(4, Math.round(leaflets / 3));
+    /* The rib has a keel, or nothing of it would be seen from the side: the leaflets would hang in the air */
+    const steps = Math.max(4, Math.round(leaflets / 3)), least = leaflets > 45 ? 0.006 : leaflets > 25 ? 0.011 : 0.018;
     mb.paint(Material.Leaf, dead ? 0.42 : 0.33 * green, 0.36 * green, 0.12, 0.5);
     for (let k = 0, previous: number[] = []; k <= steps; k++) {
-        const t = k / steps, p = rib(t), w = 0.035 * (1 - t) + 0.006;
+        const t = k / steps, p = rib(t), w = 0.035 * (1 - t) + least;
         mb.setAlpha(0.45 + 0.45 * t);
-        const pair = [mb.vertex(p[0] - dz * w, p[1], p[2] + dx * w, 0, 1, 0), mb.vertex(p[0] + dz * w, p[1], p[2] - dx * w, 0, 1, 0)];
-        if (k) mb.quad(previous[0], previous[1], pair[1], pair[0]);
-        previous = pair;
+        const row = [
+            mb.vertex(p[0] - dz * w, p[1], p[2] + dx * w, -dz * 0.7, 0.7, dx * 0.7), mb.vertex(p[0] + dz * w, p[1], p[2] - dx * w, dz * 0.7, 0.7, -dx * 0.7),
+            mb.vertex(p[0] - dx * w, p[1] - w * 1.7, p[2] - dz * w, 0, -0.6, 0)
+        ];
+        if (k) for (let q = 0; q < 3; q++) mb.quad(previous[q], previous[(q + 1) % 3], row[(q + 1) % 3], row[q]);
+        previous = row;
     }
-    const fine = leaflets > 45, half = leaflets > 45 ? 0.016 : leaflets > 20 ? 0.021 : 0.06;
+    const fine = leaflets > 45, half = leaflets > 45 ? 0.016 : leaflets > 25 ? 0.021 : 0.040;
     for (let k = 0; k < leaflets; k++) {
         const t = 0.10 + 0.90 * (k + 0.5) / leaflets, p = rib(t), q = rib(Math.min(1, t + 0.05));
         const len = 0.78 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.10)), 0.7) + 0.08;
@@ -94,8 +98,27 @@ function frond(mb: MeshBuilder, random: Random, f: number, fronds: number, leafl
     }
 }
 
-/* A leaf: pointed, folded along its rib, that bends down. From its foot along (dx, dy, dz), its face up */
-function leaf(mb: MeshBuilder, x: number, y: number, z: number, dx: number, dy: number, dz: number, long: number, wide: number, bend: number, light: Point, fine = false): void {
+/* A palm from so far that a leaflet is less than a pixel: each frond is a strip folded in two. Also what casts its far shadow */
+export function palmLow(mb: MeshBuilder): void {
+    mb.paint(Material.Bark, 0.36, 0.31, 0.25, 0);
+    mb.sway = (p) => (p[1] / 9.5) ** 2 * 0.55;
+    mb.tube([[0, 0, 0, 0.24], [0.17, TRUNK_HEIGHT * 0.5, 0, 0.14], [0.7, TRUNK_HEIGHT, 0, 0.12]], 4);
+    mb.sway = null;
+    for (let f = 0; f < 18; f++) {
+        const a = f * 2.399963, dx = Math.cos(a), dz = Math.sin(a), age = f / 18, green = mix(1.0, 0.72, age), top = TRUNK_HEIGHT + 0.12;
+        let before: number[] = [];
+        for (const [out, up, w, t] of [[0.1, 0, 0.10, 0], [1.3, mix(1.25, -0.05, age), 0.42, 0.45], [2.3, mix(1.0, -0.95, age), 0.36, 0.75], [3.0, mix(0.35, -2.0, age), 0.05, 1]] as const) {
+            mb.paint(Material.Leaf, 0.15 * green, 0.24 * green, 0.053 * green, 0.5 + 0.45 * t);
+            const x = 0.7 + dx * out, z = dz * out, y = top + up, down = y - w * 0.55;
+            const row = [mb.vertex(x - dz * w, down, z + dx * w, -dz * 0.5, 1, dx * 0.5), mb.vertex(x, y, z, 0, 1, 0), mb.vertex(x + dz * w, down, z - dx * w, dz * 0.5, 1, -dx * 0.5)];
+            if (before.length) { mb.quad(before[0], before[1], row[1], row[0]); mb.quad(before[1], before[2], row[2], row[1]); }
+            before = row;
+        }
+    }
+}
+
+/* A leaf: pointed, folded along its rib, that bends down. From its foot along (dx, dy, dz), its face up. plain: two triangles, for the distance */
+function leaf(mb: MeshBuilder, x: number, y: number, z: number, dx: number, dy: number, dz: number, long: number, wide: number, bend: number, light: Point, fine = false, plain = false): void {
     const l = Math.hypot(dx, dz) || 1, sx = -dz / l * wide, sz = dx / l * wide, [cx, cy, cz, round] = light;
     /* Lit half as itself, half as the ball it's on */
     const at = (t: number, side: number): number => {
@@ -116,6 +139,11 @@ function leaf(mb: MeshBuilder, x: number, y: number, z: number, dx: number, dy: 
         mb.triangle(before[1], end, before[2]);
         return;
     }
+    if (plain) {
+        const foot = at(0, 0), a = at(0.44, 1), tip = at(1, 0), b = at(0.44, -1);
+        mb.quad(foot, a, tip, b);
+        return;
+    }
     const foot = at(0, 0), a = at(0.42, 1), m = at(0.45, 0), b = at(0.42, -1), tip = at(1, 0);
     mb.triangle(foot, a, m);
     mb.triangle(foot, m, b);
@@ -132,28 +160,34 @@ function clump(mb: MeshBuilder, random: Random, x: number, y: number, z: number,
     mb.quad(i, j, k, l);
 }
 
-/* A round tree of the avenues, 5.5 m high: true leaves on its twigs near the camera, clumps from afar */
-export function tree(mb: MeshBuilder, random: Random, leaves: number, sides: number): void {
-    const near = leaves > 1000;
-    const heads: Point[] = [[0, 4.1, 0, 1.75], [1.3, 3.6, 0.5, 1.25], [-1.2, 3.8, -0.6, 1.3], [0.2, 3.7, 1.35, 1.2], [-0.3, 3.5, -1.4, 1.15]];
+/* The balls a tree is made of */
+const HEADS: readonly Point[] = [[0, 4.1, 0, 1.75], [1.3, 3.6, 0.5, 1.25], [-1.2, 3.8, -0.6, 1.3], [0.2, 3.7, 1.35, 1.2], [-0.3, 3.5, -1.4, 1.15]];
+
+const LEAVES = 7200;
+
+/*
+ * A round tree of the avenues, 5.5 m high, with as many leaves as it's asked. The fewer, the larger: a tree is as dense
+ * and as dark from any distance. A few large clumps (low) from very far
+ */
+export function tree(mb: MeshBuilder, random: Random, leaves: number, sides: number, low = false): void {
+    const near = leaves == LEAVES, size = Math.sqrt(LEAVES / leaves), heads = HEADS;
     mb.paint(Material.Bark, 0.17, 0.13, 0.10, 0);
     mb.sway = (p) => p[1] / 9 * 0.25;
     mb.tube([[0, -0.05, 0, 0.30], [0.02, 0.18, 0, 0.21], [0.05, 1.2, 0, 0.17], [-0.05, 2.6, 0.08, 0.14]], sides);
-    for (const h of heads) mb.tube([[-0.03, 2.2, 0.05, 0.11], [h[0] * 0.35, h[1] - 1.0, h[2] * 0.35, 0.075], [h[0] * 0.75, h[1] - 0.2, h[2] * 0.75, 0.035]], near ? 7 : 4);
+    if (!low) for (const h of heads) mb.tube([[-0.03, 2.2, 0.05, 0.11], [h[0] * 0.35, h[1] - 1.0, h[2] * 0.35, 0.075], [h[0] * 0.75, h[1] - 0.2, h[2] * 0.75, 0.035]], near ? 7 : 4);
     if (near) for (const h of heads) for (let k = 0; k < 7; k++) {
         const a = random.next() * TAU, y = random.range(-0.2, 0.9), r = h[3] * 0.72;
         mb.tube([[h[0] * 0.5, h[1] - 0.6, h[2] * 0.5, 0.028], [h[0] + Math.cos(a) * r, h[1] + y * r * 0.7, h[2] + Math.sin(a) * r, 0.007]], 3);
     }
     mb.sway = null;
     for (let k = 0; k < leaves; k++) {
-        const h = heads[k % heads.length], y = random.range(-0.75, 1), a = random.next() * TAU, r = Math.sqrt(1 - y * y), d = near ? random.range(0.60, 1.05) : random.range(0.72, 1.05);
-        const nx = Math.cos(a) * r, nz = Math.sin(a) * r, t = random.range(0.6, 1.15) * (0.72 + 0.28 * y) * (near ? mix(0.55, 1.1, (d - 0.6) / 0.45) : 1);
+        const h = heads[k % heads.length], y = random.range(-0.75, 1), a = random.next() * TAU, r = Math.sqrt(1 - y * y), d = low ? random.range(0.72, 1.05) : random.range(0.60, 1.05);
+        const nx = Math.cos(a) * r, nz = Math.sin(a) * r, t = random.range(0.6, 1.15) * (0.72 + 0.28 * y) * (low ? 1 : mix(0.55, 1.1, (d - 0.6) / 0.45));
         const x = h[0] + nx * h[3] * d, top = h[1] + y * h[3] * 0.72 * d, z = h[2] + nz * h[3] * d;
         mb.paint(Material.Leaf, 0.105 * t, 0.175 * t, 0.045 * t, 0.42);
-        if (near) {
-            const turn = a + random.range(-1.3, 1.3);
-            leaf(mb, x, top, z, Math.cos(turn), random.range(-0.5, 0.45), Math.sin(turn), random.range(0.13, 0.22), random.range(0.034, 0.052), random.range(0.1, 0.5), [h[0], h[1] - 0.6, h[2], 0.7]);
-        } else clump(mb, random, x, top, z, nx, y + 0.35, nz, random.range(0.11, 0.21) * 2.6);
+        if (low) { clump(mb, random, x, top, z, nx, y + 0.35, nz, random.range(0.11, 0.21) * 4.6); continue; }
+        const turn = a + random.range(-1.3, 1.3);
+        leaf(mb, x, top, z, Math.cos(turn), random.range(-0.5, 0.45), Math.sin(turn), random.range(0.13, 0.22) * size, random.range(0.034, 0.052) * size, random.range(0.1, 0.5) / size, [h[0], h[1] - 0.6, h[2], 0.7], false, !near);
     }
 }
 

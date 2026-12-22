@@ -143,7 +143,7 @@ export function hydrant(mb: MeshBuilder): void {
     mb.lathe(0, 0, 0, [[0.165, 0], [0.165, 0.035], [0.115, 0.04], [0.105, 0.06], [0.105, 0.47], [0.115, 0.48]], 18);
     mb.lathe(0, 0.48, 0, [[0.15, 0], [0.15, 0.03], [0.118, 0.034], [0.112, 0.09], [0.085, 0.15], [0.035, 0.185], [0.033, 0.20], [0, 0.205]], 18, true);
     const mouth = (x: number, z: number, r: number, y: number): void => {
-        const n = (o: number): Point => [x * o, y, z * o, 0], p = [0.08, 0.145, 0.145, 0.185, 0.185].map((o, k): Point => { const q = n(o); return [q[0], q[1], q[2], k < 2 ? r * 0.85 : k < 4 ? r : 0.001]; });
+        const n = (o: number): Point => [x * o, y, z * o, 0], p = [0.08, 0.145, 0.146, 0.185, 0.186].map((o, k): Point => { const q = n(o); return [q[0], q[1], q[2], k < 2 ? r * 0.85 : k < 4 ? r : 0.001]; });
         mb.tube(p, 12);
         tube(mb, [[x * 0.18, y, z * 0.18], [x * 0.215, y, z * 0.215]], 0.016, 5);
     };

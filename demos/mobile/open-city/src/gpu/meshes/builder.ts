@@ -109,6 +109,8 @@ export class MeshBuilder {
         for (let i = from; i < this.vertexCount; i++) {
             radius = Math.max(radius, Math.hypot(this.floats[i * 5], this.floats[i * 5 + 1] - center, this.floats[i * 5 + 2]));
         }
+        /* The culling keeps what has no bounds in every view */
+        if (!Number.isFinite(center + radius)) throw new Error(`The mesh "${name}" has a vertex that is no number`);
         const mesh: Mesh = {
             id: this.meshes.length, name, first, count: this.indices.length - first, endVertex: this.vertexCount, center,
             radius: options.radius === undefined ? radius : options.radius,

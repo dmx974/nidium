@@ -22,6 +22,10 @@ const PLAIN: readonly [number, number] = [1.65, 1.95];
 /* The first level (0) or the second (1), from the volumes of a vehicle as they are written */
 export const sized = (list: Volume[], level: 0 | 1): Volume[] => list.map((v) => ({ ...v, cell: v.cell * (SIZES[v.kind as Part] || PLAIN)[level] }));
 
+/* The third level: all of the parts still, as fine as a small picture shows them from 3 m. A seat is as thin as its cells already */
+const LIGHTER: Partial<Record<Part, number>> = { [Part.Skin]: 1.25, [Part.Seats]: 1, [Part.Cabin]: 1.15, [Part.Steering]: 1.2, [Part.DoorCard]: 1.2, [Part.BikeSaddle]: 1.2 };
+export const lighter = (list: Volume[]): Volume[] => list.map((v) => ({ ...v, cell: v.cell * (LIGHTER[v.kind as Part] || 1.5) }));
+
 /* The cells of each level: near, middle, far (0: not there) */
 const BIKE: readonly Where[] = [
     [Part.BikeBody, [-0.30, 0.08, -1.10], [0.30, 1.06, 0.50], [0.0088, 0.021, 0.05]],
@@ -58,5 +62,6 @@ export function craftLevels(t: CarType, type: number, fine: number): Volume[][] 
     const [close, middle, far] = [0, 1, 2].map((level) => parts.filter(([, , , cells]) => cells[level]).map(([kind, from, to, cells, more, mirror]) => (
         { kind, type, from, to, cell: cells[level] * fine, mirror, coarse: level > 0, more: [more || 0, 0, 0, 0] as const }
     )));
-    return [sized(close, 0), sized(close, 1), middle, far];
+    const second = sized(close, 1), larger = (list: Volume[], by: number): Volume[] => list.map((v) => ({ ...v, cell: v.cell * by }));
+    return [sized(close, 0), second, lighter(second), larger(middle, 1.5), larger(far, 1.6)];
 }

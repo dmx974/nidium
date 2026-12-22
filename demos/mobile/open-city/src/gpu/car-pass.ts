@@ -4,7 +4,7 @@
  */
 import { CAR_TYPES } from "../physics/car-types.ts";
 import type { Gpu } from "./gpu.ts";
-import { LEVELS, makeCars } from "./car-library.ts";
+import { LEVELS, WHOLE, makeCars } from "./car-library.ts";
 import type { CarLibrary } from "./car-library.ts";
 import { INSTANCE } from "./city-pass.ts";
 import { CAR_FLOATS, MAX_CARS, MOVING_CARS } from "./limits.ts";
@@ -18,15 +18,22 @@ import { CULL_BYTES, EYE, ENVIRONMENT, VIEWS } from "./views.ts";
 import type { Views } from "./views.ts";
 
 const ARGS = 5, TYPES = CAR_TYPES.length, LISTS = TYPES * LEVELS;
-/* The levels that have all of their parts: their glass is drawn apart, and the sun goes through it */
-const WHOLE = 2, GLASS = TYPES * WHOLE;
+const GLASS = TYPES * WHOLE;
 /* Cars of one type a view shows at most at a level; storage buffers are bound by steps of 256 bytes */
 const ROOM = 256;
-/* For each view: until where a car is as fine as it gets, has all of its parts, has wheels, is there, and how softly they change */
-type Limits = readonly [number, number, number, number, number];
-const SHADOWS: readonly Limits[] = [[0, 7, 30, 60, 0], [0, 0, 45, 130, 0], [0, 0, 0, 280, 0]];
-/* What the eye asks, by how much detail the quality wants */
-const DETAILS: readonly Limits[] = [[0, 7, 40, 260, 0.15], [3.5, 14, 75, 420, 0.15], [6, 26, 130, 600, 0.15]];
+/*
+ * For each view, until where a car is as fine as it gets, has fine parts, has all of its parts, has round wheels,
+ * is there, and how softly they change. By how much detail the quality wants: a phone, whose picture has few pixels, is held up by the
+ * triangles
+ */
+type Limits = readonly [number, number, number, number, number, number];
+const DETAILS: readonly Limits[] = [[0, 2.5, 14, 50, 230, 0.15], [3.5, 10, 28, 130, 420, 0.15], [6, 20, 50, 240, 600, 0.15]];
+/* The cascades; the view right around the player has the limits of the first one */
+const SHADOWS: readonly (readonly Limits[])[] = [
+    [[0, 0, 8, 35, 60, 0], [0, 0, 0, 40, 100, 0], [0, 0, 0, 0, 140, 0]],
+    [[0, 7, 25, 60, 60, 0], [0, 0, 30, 70, 130, 0], [0, 0, 0, 0, 280, 0]],
+    [[0, 7, 30, 60, 60, 0], [0, 0, 45, 130, 130, 0], [0, 0, 0, 0, 280, 0]]
+];
 
 /* The vertices of the people */
 export const ACTOR: GPUVertexBufferLayout = {
@@ -98,8 +105,8 @@ export class CarPass {
     setDetail(detail: number): void {
         if (detail == this.detail) return;
         this.detail = detail;
-        const limits = new Float32Array(VIEWS * 64), eye = DETAILS[detail];
-        for (let v = 0; v < VIEWS; v++) limits.set(v == EYE ? eye : SHADOWS[v - 1] || SHADOWS[0], v * 64);
+        const limits = new Float32Array(VIEWS * 64), eye = DETAILS[detail], shadows = SHADOWS[detail];
+        for (let v = 0; v < VIEWS; v++) limits.set(v == EYE ? eye : shadows[v - 1] || shadows[0], v * 64);
         this.gpu.device.queue.writeBuffer(this.limits, 0, limits);
     }
 
@@ -126,10 +133,10 @@ export class CarPass {
     }
 
     draw(pass: GPURenderPassEncoder, view: number): void {
-        const eye = view == EYE, first = eye ? 0 : (SHADOWS[view - 1] || SHADOWS[0])[1] > 0 ? 1 : 2, { pipelines } = this;
+        const eye = view == EYE, { pipelines } = this, shadows = SHADOWS[this.detail], [, whole, wheels] = shadows[view - 1] || shadows[0], first = eye ? 0 : whole ? 1 : wheels ? 2 : 3;
         pass.setBindGroup(1, this.group);
         for (let level = first; level < LEVELS; level++) {
-            pass.setPipeline(eye ? pipelines.eye : level < WHOLE ? pipelines.nearShadow : pipelines.shadow);
+            pass.setPipeline(eye ? pipelines.eye : level < 2 ? pipelines.nearShadow : pipelines.shadow);
             for (let type = 0; type < TYPES; type++) {
                 this.bind(pass, type);
                 this.drawList(pass, view, type * LEVELS + level, view * LISTS + type * LEVELS + level);

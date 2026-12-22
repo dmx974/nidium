@@ -54,10 +54,13 @@ fn paint(i: COut, c: Car, s: Shape, coarse: bool, front: bool) -> Surf {
     let sill = s.wheel.w + s.trim.y + 0.03; let arch = archCut(p, s);
     // Under the tail, black plastic around the exhausts
     let under = max(p.y - s.wheel.w - 0.17 + 0.10 * ramp(hw * 0.70, hw * 0.92, abs(p.x)), p.z + hl * 0.80) + step(1.5, s.more.z) * 1.0;
+    let pipe = length(vec2f(select(abs(p.x) - hw * 0.60, abs(abs(p.x) - hw * 0.60) - 0.045, s.tailMore.w > 3.0) / 1.25, p.y - s.wheel.w - 0.09));
+    if (coarse && s.tailMore.w > 0.5 && pipe < 0.040 && p.z < -hl * 0.85) { var r = surf(vec3f(0.78, 0.78, 0.76) * step(0.028, pipe), 0.15, n); r.metal = 1.0; return r; }
     if (p.y < sill || under < 0.0 || (s.trim.y > 0.12 && arch < 0.055)) {
         var r = surf(vec3f(0.022), 0.62, n); r.n = normalize(n + (tnoise(p.zy * 3.0).a - 0.5) * 0.10); r.ao = i.ao;
         let dust = c.f.w * tnoise(p.zy * 0.8).r; r.albedo = mix(r.albedo, vec3f(0.20, 0.17, 0.13), dust * 0.6); return r;
     }
+    if (coarse && abs(p.x) < 0.166 && abs(p.y - select(s.tailMore.z, s.front.w, p.z > 0.0)) < 0.089 && abs(p.z) > hl * 0.8) { return part(i, c, s, ${S.Plate}u); }
     var col = livery(p, i.ln, c, s); let finish = i32(c.g.z + 0.5);
     let v = normalize(fr.cam.xyz - i.wp);
     if (finish == 3) { col = mix(col, col.brg, 0.35 * pow(1.0 - max(dot(n, v), 0.0), 1.5)); }
@@ -106,7 +109,7 @@ fn paint(i: COut, c: Car, s: Shape, coarse: bool, front: bool) -> Surf {
     return r;
 }
 fn darkGlass(i: COut, n: vec3f, v: vec3f) -> Surf {
-    var r = surf(vec3f(0.008, 0.010, 0.010), 0.05, n); r.coat = 1.0; r.f0 = 0.06; r.emit = light.horizon.rgb * 0.018 + vec3f(0.012, 0.010, 0.008) * fr.env.x; return r;
+    var r = surf(vec3f(0.008, 0.010, 0.010), 0.05, n); r.coat = 1.0; r.f0 = 0.0; r.emit = light.horizon.rgb * 0.018 + vec3f(0.012, 0.010, 0.008) * fr.env.x; return r;
 }
 // The bike, the boat, the helicopter
 fn craftPaint(i: COut, c: Car, s: Shape, base: Surf) -> Surf {
@@ -166,6 +169,7 @@ fn part(i: COut, c: Car, s: Shape, made: u32) -> Surf {
         case ${S.Amber}u: { r.albedo = vec3f(0.55, 0.22, 0.02); r.rough = 0.25; r.emit = vec3f(1.0, 0.42, 0.03) * turning(c, p.x) * 30.0 * whole; }
         case ${S.Tyre}u: {
             let q = onWheel(p, s); let d = length(q.yz); let a = atan2(q.z, q.y);
+            if (i.what.y > 127u && s.more.w < 0.5) { return wheelSide(q, c, s, r); }
             r.albedo = vec3f(0.017); r.rough = 0.86;
             let dust = 0.35 + 0.65 * c.f.w; r.albedo = mix(r.albedo, vec3f(0.10, 0.085, 0.065), dust * 0.35 * tnoise(vec2f(a * 0.4, d * 3.0)).r);
             if (d > 0.327) { let cut = fract(a * 11.0 + abs(q.x) * 22.0 + step(abs(q.x), 0.026) * 0.5); let k = step(cut, 0.16) * step(0.010, abs(q.x)); r.albedo *= 1.0 - 0.75 * k; r.ao *= 1.0 - 0.6 * k; r.albedo = mix(r.albedo, vec3f(0.055, 0.052, 0.048), 0.6 * (1.0 - k)); }
@@ -219,6 +223,17 @@ fn part(i: COut, c: Car, s: Shape, made: u32) -> Surf {
     return r;
 }
 // Seven bars that are on or off
+// A wheel painted on a flat side: its tyre, the spokes of its rim, what is dark between them
+fn wheelSide(q: vec3f, c: Car, s: Shape, base: Surf) -> Surf {
+    var r = base; let d = length(q.yz); let k = i32(s.trim.x); let px = max(length(fwidth(q.yz)) * fr.detail.w, 0.002);
+    var n = array<f32, 6>(5.0, 10.0, 5.0, 7.0, 6.0, 16.0); var wide = array<f32, 6>(0.42, 0.40, 0.46, 0.46, 0.60, 0.40); let j = clamp(k, 0, 5);
+    let step1 = 6.2831853 / n[j]; let b = abs(fract(atan2(q.z, q.y) / step1 + 0.5) - 0.5) * 2.0; let soft = px / max(d * step1, 0.02);
+    let spoke = max(1.0 - ramp(wide[j] - soft, wide[j] + soft, b), 1.0 - ramp(0.060, 0.060 + px, d)); let edge = ramp(0.205 - px, 0.205, d); let metal = max(spoke, edge);
+    let rim = 1.0 - ramp(0.224 - px * 0.5, 0.224 + px * 0.5, d); let tint = select(vec3f(0.62, 0.62, 0.63), vec3f(0.045), k == 0 || k == 2 || k == 4);
+    r.albedo = mix(vec3f(0.019), mix(vec3f(0.012), tint, metal), rim); r.metal = 0.9 * metal * rim; r.rough = mix(0.86, 0.38, metal * rim); r.ao = min(r.ao, mix(1.0, 0.45, rim * (1.0 - metal)));
+    r.albedo = mix(r.albedo, vec3f(0.12, 0.10, 0.07), c.f.w * 0.35);
+    return r;
+}
 // A point of a wheel, for a radius of 0.34
 fn onWheel(p: vec3f, s: Shape) -> vec3f { if (s.more.w > 0.5) { return vec3f(p.x, p.y - s.wheel.z, p.z - select(s.wheel.y, s.wheel.x, p.z > 0.0)) * (0.34 / s.wheel.z); } return vec3f(abs(p.x) - s.size.y * 0.5 + 0.115, p.y - s.wheel.z, p.z - select(s.wheel.y, s.wheel.x, p.z > 0.0)) * (0.34 / s.wheel.z); }
 fn digit(q: vec2f, k: i32) -> bool { var masks = array<i32, 10>(119, 36, 93, 109, 46, 107, 123, 37, 127, 111); return bars(q, masks[clamp(k, 0, 9)]); }

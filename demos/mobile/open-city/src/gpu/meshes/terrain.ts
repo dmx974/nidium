@@ -39,10 +39,11 @@ export function buildSea(): FlatMesh {
 }
 
 /* The sea along the beach, fine enough for a wave to stand up and fall: (offshore distance - 10000, z from the eye) */
-export function buildSurf(): FlatMesh {
+/* fine: 1, or how many times bigger its cells are. rows: the z of its lines, whose triangles follow each other */
+export function buildSurf(fine: number): FlatMesh & { readonly rows: Float32Array } {
     const us: number[] = [], zs: number[] = [0], points: number[] = [], indices: number[] = [];
-    for (let u = -12; u <= 64; u += u < 30 ? 0.28 : 0.5) us.push(u);
-    for (let z = 0.6, step = 0.6; z < 400; step *= 1.035, z += step) { zs.push(z); zs.unshift(-z); }
+    for (let u = -12; u <= 64; u += (u < 30 ? 0.28 : 0.5) * fine) us.push(u);
+    for (let z = 0.6 * fine, step = 0.6 * fine; z < 400; step *= 1.035, z += step) { zs.push(z); zs.unshift(-z); }
     zs.forEach((z, j) => us.forEach((u, i) => {
         points.push(u - 10000, z);
         if (i && j) {
@@ -50,5 +51,5 @@ export function buildSurf(): FlatMesh {
             indices.push(a - 1, b, b - 1, a - 1, a, b);
         }
     }));
-    return { points: new Float32Array(points), indices: new Uint32Array(indices) };
+    return { points: new Float32Array(points), indices: new Uint32Array(indices), rows: new Float32Array(zs) };
 }

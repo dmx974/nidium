@@ -146,6 +146,7 @@ fn tyre(p: vec3f) -> f32 {
     let groove = min(abs(x - 0.026), abs(x - 0.066)) - 0.0042; d = max(d, -max(groove, 0.332 - r));
     return d;
 }
+fn disc(p: vec3f) -> f32 { return smax(length(p.yz) - 0.335, abs(p.x) - 0.098, 0.02); }        // a wheel from across the street
 fn rim(p: vec3f, style: i32) -> vec2f {
     let r = length(p.yz); let a = atan2(p.z, p.y); let x = p.x;
     let wall = sheet(0.014); var d = max(abs(r - 0.250 + wall) - wall, abs(x) - 0.104);           // the barrel and its edge
@@ -188,7 +189,7 @@ fn both(p: vec3f) -> vec2f {
         case ${P.Plate}u: { return vec2f(plate(p, s), ${S.Plate}.0); }
         case ${P.Exhaust}u: { return vec2f(exhaust(p, s), ${S.Chrome}.0); }
         case ${P.Roof}u: { return roofThings(p, s); }
-        case ${P.Tyre}u: { return vec2f(tyre(hubPlace(p, s, vol.more.x)), ${S.Tyre}.0); }
+        case ${P.Tyre}u: { let q = hubPlace(p, s, vol.more.x); return vec2f(select(tyre(q), disc(q), vol.coarse == 1u && s.more.w < 0.5), ${S.Tyre}.0); }
         case ${P.Rim}u: { return rim(hubPlace(p, s, vol.more.x), i32(s.trim.x)); }
         default: { return brake(hubPlace(p, s, vol.more.x)); }
     }

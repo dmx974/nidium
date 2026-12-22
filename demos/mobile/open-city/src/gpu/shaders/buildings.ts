@@ -118,14 +118,16 @@ fn look(i: VOut, front: bool) -> Surf {
     if ((k > 0.5 && k < 4.5) || (k > 11.5 && k < 12.5)) { return rained(facade(i, v)); }
     return rained(generic(i, v, front, i.pos.xy));
 }
-@fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> GOut {
-    if (abs(i.kind.x - 7.0) < 0.1) {                                     // glass of a balcony: TAA makes it clear
-        if (ign(i.pos.xy) > 0.45 && abs(i.lp.y) < i.size.y * 0.5 - 0.05) { discard; }
-        var s = surf(vec3f(0.10, 0.16, 0.17), 0.05, normalize(i.n)); s.coat = 1.0; return gout(s, i.wp, i.pos.xy, i.cur, i.prev);
-    }
-    // Leaves the camera goes through get out of its way
+@fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> GOut { return gout(look(i, front), i.wp, i.pos.xy, i.cur, i.prev); }
+// The glass of a balcony: TAA makes it clear
+@fragment fn fsGlass(i: VOut) -> GOut {
+    if (ign(i.pos.xy) > 0.45 && abs(i.lp.y) < i.size.y * 0.5 - 0.05) { discard; }
+    var s = surf(vec3f(0.10, 0.16, 0.17), 0.05, normalize(i.n)); s.coat = 1.0; return gout(s, i.wp, i.pos.xy, i.cur, i.prev);
+}
+// Leaves the camera goes through get out of its way
+@fragment fn fsLeaves(i: VOut, @builtin(front_facing) front: bool) -> GOut {
     if (i.kind.y == 4.0 && i.kind.x != 14.0) { let near = distance(i.wp, fr.cam.xyz); if (near < 0.9 && ign(i.pos.xy) > smoothstep(0.30, 0.9, near)) { discard; } }
-    return gout(look(i, front), i.wp, i.pos.xy, i.cur, i.prev);
+    return gout(rained(generic(i, normalize(fr.cam.xyz - i.wp), front, i.pos.xy)), i.wp, i.pos.xy, i.cur, i.prev);
 }
 @fragment fn env(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     return envOut(look(i, front), i.wp);

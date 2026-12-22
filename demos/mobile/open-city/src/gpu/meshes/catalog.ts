@@ -7,13 +7,13 @@ import { Material, MeshBuilder, Views } from "./builder.ts";
 import type { Mesh, MeshOptions } from "./builder.ts";
 import * as fittings from "./city/fittings.ts";
 import * as furniture from "./city/furniture.ts";
-import { agave, bush, palm, tree } from "./plants.ts";
+import { agave, bush, palm, palmLow, tree } from "./plants.ts";
 import * as street from "./street.ts";
 
-export type MeshName = "box" | "cylinder" | "strip" | "block" | "palm" | "palmFar" | "tree" | "treeFar" | "bush" | "lamp" | "signal"
+export type MeshName = "box" | "pane" | "cylinder" | "strip" | "block" | "palm" | "palmFar" | "tree" | "treeFar" | "bush" | "lamp" | "signal"
     | "parasol" | "parasolFar" | "lounger" | "hut" | "bench" | "bin" | "hydrant" | "table" | "tableFar" | "machine" | "tank" | "boat"
     | "palmMiddle" | "treeMiddle" | "bushMiddle" | "bushFar" | "agave" | "planter" | "menu" | "news" | "meter" | "bicycle" | "rubbish"
-    | "cooler" | "pipe" | "wallLamp" | "meters" | "dish" | "pole" | "wire";
+    | "palmLow" | "treeLow" | "cooler" | "pipe" | "wallLamp" | "meters" | "dish" | "pole" | "wire";
 
 export interface Catalog {
     readonly builder: MeshBuilder;
@@ -30,6 +30,8 @@ export function buildCatalog(seed: number): Catalog {
     const { Eye, Near, Middle, Far, Env } = Views;
 
     add("box", { radius: 0 }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
+    /* A box one sees through: it has a pipeline of its own */
+    add("pane", { radius: 0 }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
     /* Its material (metal) tells the shader of the facades that the wall is round */
     add("cylinder", { radius: 0 }, () => mb.paint(Material.Metal, 1, 1, 1).lathe(0, -0.5, 0, [[0.5, 0], [0.5, 1], [0, 1]], 32));
     add("strip", { radius: 0, views: Eye | Env }, () => mb.paint(Material.Matte, 1, 1, 1).box(0, 0, 0, 1, 1, 1));
@@ -42,12 +44,14 @@ export function buildCatalog(seed: number): Catalog {
     chain(
         [add("palm", { views: Eye | Near }, () => palm(mb, random, 34, 58, 12)), 0],
         [add("palmMiddle", { views: Eye | Near | Middle }, () => palm(mb, random, 28, 42, 7)), 26],
-        [add("palmFar", { views: Eye | Middle | Far | Env }, () => palm(mb, random, 20, 13, 4)), 60]
+        [add("palmFar", { views: Eye | Middle }, () => palm(mb, random, 22, 22, 4)), 60],
+        [add("palmLow", { views: Eye | Far | Env }, () => palmLow(mb)), 190]
     );
     chain(
         [add("tree", { views: Eye | Near }, () => tree(mb, random, 7200, 10)), 0],
-        [add("treeMiddle", { views: Eye | Near | Middle }, () => tree(mb, random, 1500, 6)), 26],
-        [add("treeFar", { views: Eye | Middle | Far | Env, far: 520 }, () => tree(mb, random, 300, 4)), 55]
+        [add("treeMiddle", { views: Eye | Near | Middle }, () => tree(mb, random, 4000, 6)), 26],
+        [add("treeFar", { views: Eye | Middle }, () => tree(mb, random, 1000, 4)), 55],
+        [add("treeLow", { views: Eye | Far | Env, far: 520 }, () => tree(mb, new Random(seed + 1), 110, 3, true)), 170]
     );
     chain(
         [add("bush", { views: Eye | Near }, () => bush(mb, random, true, true)), 0],
