@@ -63,9 +63,43 @@ namespace Nidium {
     }
 }
 
+/*
+    A window nobody sees (NIDIUM_HIDDEN_WINDOW, NIDIUM_BACKGROUND : tests, tools) is a nidium that
+    runs for the system, which gives it what the user opens (the application itself, a file, a link)
+    instead of starting another one : nothing showed. It has it opened by a nidium of its own.
+*/
+- (BOOL)giveToAnother:(NSURL *)url
+{
+    if (!self->isRunning || (!getenv("NIDIUM_HIDDEN_WINDOW") && !getenv("NIDIUM_BACKGROUND"))) {
+        return NO;
+    }
+
+    NSURL *app = [[NSBundle mainBundle] bundleURL];
+    NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
+
+    configuration.createsNewApplicationInstance = YES;
+
+    if (url) {
+        [[NSWorkspace sharedWorkspace] openURLs:@[ url ] withApplicationAtURL:app configuration:configuration completionHandler:nil];
+    } else {
+        [[NSWorkspace sharedWorkspace] openApplicationAtURL:app configuration:configuration completionHandler:nil];
+    }
+
+    return YES;
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)visible
+{
+    return ![self giveToAnother:nil];
+}
+
 - (void)handleURLEvent:(NSAppleEventDescriptor*)event withReplyEvent:(NSAppleEventDescriptor*)replyEvent
 {
     NSString* filename = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
+
+    if ([self giveToAnother:[NSURL URLWithString:filename]]) {
+        return;
+    }
 
     NSString *f = [[[NSString alloc] initWithFormat:@"http%@", [filename substringFromIndex:sizeof("nidium")-1]] autorelease];
 
@@ -187,6 +221,10 @@ NSMenu *subMenu = [[[NSMenu alloc] initWithTitle:@"Testing!"] autorelease];
 - (BOOL)application:(NSApplication *)theApplication openFile:(NSString *)filename
 {
     NSLog(@"[Cocoa] application:openFile: <%@>", filename);
+
+    if ([self giveToAnother:[NSURL fileURLWithPath:filename]]) {
+        return true;
+    }
 
     self.appfile = filename;
 

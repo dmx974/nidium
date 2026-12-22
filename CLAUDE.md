@@ -332,6 +332,9 @@ front (`SDLUIInterface::createWindowNow()`; `NIDIUM_BACKGROUND=1`, what the tool
 with, is the same thing out of Windows since 2026-12-22: until then their windows showed on the desktop of a Mac): everything else runs as usual, frames are drawn at each refresh and the
 window can be read back (`getScreenData()`), so the tests that read pixels pass with it. For test runs on a
 desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
+On macOS such a window is still the nidium that runs for the system, which gives it what the user opens (the
+application, an NML, a link) and starts no other: since 2026-12-22 it has another one opened for it
+(`giveToAnother:` in `AppDelegate.mm`). Until then nothing showed for as long as a test ran.
 `NIDIUM_DEVICE_PIXEL_RATIO=2` makes `window.devicePixelRatio` answer 2 (`JSWindow::JSGetter_devicePixelRatio()`,
 0.125 to 8), whatever the display has: a canvas that asks for that ratio gets as many pixels and is stretched
 to the window, which keeps its own. It's how what an application draws for a Retina display is looked at, and
