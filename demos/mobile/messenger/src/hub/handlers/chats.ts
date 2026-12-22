@@ -117,9 +117,10 @@ export function mark(session: Session, o: Fields): void {
     }
     hub.commit({ op: "mark", c: room.id, u: me.id, read, got });
     if (room.members.size <= 50) {
-        hub.tell(room, { t: "marks", chat: room.id, user: me.id, read, got }, session);
+        hub.tell(room, { t: "marks", chat: room.id, user: me.id, read, got }, me);
     }
-    session.send({ t: "marks", chat: room.id, user: me.id, read, got, unread: hub.state.unread(room, seat) });
+    /* What is read on one device is read on the others */
+    hub.send(me, { t: "marks", chat: room.id, user: me.id, read, got, unread: hub.state.unread(room, seat) });
 }
 
 export function typing(session: Session, o: Fields): void {

@@ -1,12 +1,13 @@
 /*
     The server of Tern.
 
-        nidium-server server.ts [--port=9311] [--host=127.0.0.1] [--data=<directory>] [--no-bots] [--quiet]
+        nidium-server server.ts [--port=9311] [--lan] [--host=127.0.0.1] [--data=<directory>] [--no-bots] [--quiet]
 
     It listens on this machine only unless --host says otherwise. There is no TLS, and an account is a nickname with a
     secret its first client was given: see the README before another machine can reach it.
 */
 
+import OS from "OS";
 import { startBots } from "./src/bots/index.ts";
 import { postcard } from "./src/bots/postcard.ts";
 import { Hub } from "./src/hub/hub.ts";
@@ -35,7 +36,11 @@ function openDisk(): Disk {
 }
 
 const disk = openDisk();
-const hub = new Hub({ store: disk, random: newName, log: (text) => console.error("[tern] " + text) });
+const isLocal = /^(127\.|localhost$|::1$)/.test(options.host);
+/* Where the other devices of the network find this server: asked each time, a laptop changes of network */
+const addresses = (): string[] =>
+    (isLocal ? [] : options.host == "0.0.0.0" ? OS.addresses() : [options.host]).map((host) => `${host}:${options.port}`);
+const hub = new Hub({ store: disk, random: newName, addresses, log: (text) => console.error("[tern] " + text) });
 
 const lines = disk.readLog();
 if (lines.length) {
@@ -69,7 +74,8 @@ if (options.bots) {
     startBots(hub, { paint: () => postcard(Math.floor(Math.random() * 1e6)) });
 }
 
-const reach = options.host == "127.0.0.1"
+const reach = isLocal
     ? "(this machine only)" : "(without TLS: whoever is on this network can read it)";
 say(`listening on ws://${options.host}:${options.port} ${reach}`);
+addresses().forEach((address) => say("the other devices of this network connect to " + address));
 say("open index.nml, and more of them with --profile=<name> to talk to yourself. Ctrl+C stops the server");

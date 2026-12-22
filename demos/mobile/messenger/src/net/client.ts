@@ -15,13 +15,16 @@ import { ChatEvents } from "./chat-events.ts";
 import { Files } from "./files.ts";
 import { Outbox, newId } from "./outbox.ts";
 import { Questions, type AnswerTo } from "./questions.ts";
-import { Shelf, type KeyValue } from "./shelf.ts";
+import { shelfOf } from "./linking.ts";
+import type { KeyValue } from "./shelf.ts";
 import { connectSocket, type Connect } from "./transport.ts";
 
 export interface ClientOptions {
     url: string;
     nick: string;
     color?: number;
+    /* The name of this device, for the others of the same person */
+    device?: string;
     /* Where it's kept; nowhere by default */
     store?: KeyValue;
     connect?: Connect;
@@ -55,6 +58,8 @@ export type ClientEvents = {
     left: [chat: Chat];
     person: [person: Person];
     file: [id: string, ratio: number];
+    /* A device was linked to this account, or taken away */
+    relinked: [device: string, on: boolean];
     /* The server didn't do what was asked */
     refused: [text: string];
 };
@@ -76,7 +81,7 @@ export class Client extends Emitter<ClientEvents> {
 
     constructor(private readonly options: ClientOptions) {
         super();
-        const shelf = new Shelf(options.store || new Map(), `${options.url}|${options.nick.toLowerCase()}|`);
+        const shelf = shelfOf(options.store || new Map(), options.url, options.nick);
         const request = (o: Request): void => this.say(o);
 
         this.book = new Book(shelf);
@@ -128,8 +133,8 @@ export class Client extends Emitter<ClientEvents> {
         for (const chat of this.chats.values()) {
             have[chat.id] = chat.rev;
         }
-        const { nick, color = 0 } = this.options;
-        this.say({ t: "hello", v: VERSION, nick, color, token: this.book.token || undefined, have });
+        const { nick, color = 0, device } = this.options;
+        this.say({ t: "hello", v: VERSION, nick, color, device, token: this.book.token || undefined, have });
     }
 
     private stateChanged(state: ConnectionState): void {
@@ -198,6 +203,7 @@ export class Client extends Emitter<ClientEvents> {
     edit(chat: Chat, { seq }: Message, text: string): void { this.say({ t: "edit", chat: chat.id, seq, text }); }
     remove(chat: Chat, { seq }: Message): void { this.say({ t: "del", chat: chat.id, seq }); }
     pin(chat: Chat, { seq }: Message, on: boolean): void { this.say({ t: "pin", chat: chat.id, seq, on }); }
+    unlink(device: string): void { this.say({ t: "unlink", id: device }); }
     leave(chat: Chat): void { this.say({ t: "leave", chat: chat.id }); }
     invite(chat: Chat, user: string): void { this.say({ t: "invite", chat: chat.id, user }); }
     setProfile(profile: { color?: number; about?: string }): void { this.say({ t: "profile", ...profile }); }
@@ -258,7 +264,7 @@ export class Client extends Emitter<ClientEvents> {
             case "err": return this.wasRefused(event);
             case "up": return this.outbox.uploaded(event);
             case "chat": return this.events.news(event);
-            case "created": case "found": case "who": return this.questions.resolve(event);
+            case "created": case "found": case "who": case "pair": case "devices": return this.questions.resolve(event);
             case "presence": {
                 const person = this.book.people.get(event.user);
                 if (person) {
@@ -271,7 +277,10 @@ export class Client extends Emitter<ClientEvents> {
                 this.book.meet(event.people);
                 event.people.forEach((person) => this.emit("person", person));
                 return;
-            case "pong": return;
+            case "relinked":
+                this.emit("relinked", event.device, event.on);
+                return;
+            case "pong": case "linked": return;
         }
         const chat = this.chats.get(event.chat);
         if (chat) {

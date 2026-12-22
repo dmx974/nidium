@@ -1,0 +1,22 @@
+<template>
+    <section class="flex flex-row items-center w-full gap-3 shrink-0 px-4" style="height: 64">
+        <ui-icon :name="icon" size="26" :color="store.palette.accent"></ui-icon>
+        <section class="flex flex-col flex-1 justify-center" style="height: 60">
+            <one-line class="w-full" :words="props.device.name" size="16.5" weight="500" :tint="store.palette.text" line-height="22"></one-line>
+            <one-line class="w-full" :words="note" size="14" :tint="store.palette.muted" line-height="20"></one-line>
+        </section>
+        <ui-button n-if="!props.device.isThis" size="lg" variant="ghost" @press="emit('remove')">Remove</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+
+    /* A phone or a computer this account is used on */
+    const props = defineProps({ device: { type: Object } });
+    const emit = defineEmits(["remove"]);
+    const store = useAppStore();
+    const icon = computed((): string => /phone/i.test(props.device.name) ? "lucide:smartphone" : "lucide:monitor");
+    const note = computed((): string => props.device.isThis ? "This device" : props.device.on ? "Connected"
+        : "Linked on " + new Date(props.device.at).toLocaleDateString("en-US", { day: "numeric", month: "long" }));
+</script>

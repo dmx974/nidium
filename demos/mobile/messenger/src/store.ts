@@ -6,6 +6,7 @@
 
 import { defineStore } from "Store";
 import { paletteOf, wallColors, type FourColors, type Palette, type WallName } from "./design/palette.ts";
+import { DEFAULT_SERVER } from "./net/linking.ts";
 import type { ConnectionState } from "./net/connection.ts";
 import type { Status } from "./net/chat.ts";
 import type { ChatKind } from "./protocol/types.ts";
@@ -92,6 +93,8 @@ export interface AppState {
     viewer: string;
     /* The number of the message that goes to another chat, 0 for none */
     forwarding: number;
+    /* Another application ran this one: its button to go back is over the list */
+    canLeave: boolean;
 }
 
 export interface AppStore extends AppState {
@@ -110,7 +113,6 @@ export interface AppStore extends AppState {
     setQuoted(quoted: Quoted | null): void;
 }
 
-export const DEFAULT_SERVER = "127.0.0.1:9311";
 const WIDE = 700;
 
 export const useAppStore: () => AppStore = defineStore("tern", {
@@ -119,7 +121,7 @@ export const useAppStore: () => AppStore = defineStore("tern", {
         look: "auto", wall: "Dawn", sound: true, nick: "", color: 0, server: DEFAULT_SERVER, mode: "none",
         connection: "off", retryIn: 0, refusal: "",
         chats: [], archived: [], showsArchive: false,
-        chat: null, quoted: null, menu: null, viewer: "", forwarding: 0
+        chat: null, quoted: null, menu: null, viewer: "", forwarding: 0, canLeave: false
     }),
 
     getters: {

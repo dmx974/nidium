@@ -9,6 +9,7 @@ import { allowSounds } from "./audio/sounds.ts";
 import { useConversation } from "./conversation.ts";
 import { kitTheme } from "./design/palette.ts";
 import { launch } from "./launch.ts";
+import { followLinks } from "./links.ts";
 import { useAppRouter } from "./router.ts";
 import { useSession } from "./session.ts";
 import { keepSettings } from "./settings.ts";
@@ -42,7 +43,17 @@ window.on("ready", () => {
         session.enter(store.mode);
     }
 
-    BackButton.show();
+    followLinks(session, store);
+    /* The screens over the list have their own way back, at the same place */
+    const leave = BackButton.show();
+    store.canLeave = !!leave;
+    watchEffect(() => {
+        const page = router.name.value || "chats";
+        if (leave) {
+            leave.visible = !store.viewer && (store.mode == "none" || page == "chats" || (store.isWide && page == "chat"));
+        }
+    });
+
     if (launch.isTest) {
         setTimeout(() => void import("../tests/selftest.ts").then((test) => test.run()), 600);
     }

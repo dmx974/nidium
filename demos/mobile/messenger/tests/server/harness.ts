@@ -33,6 +33,10 @@ const disks = new Map<string, Map<string, string | ArrayBuffer>>();
 export function open(nick: string): Client {
     const store = disks.get(nick) || new Map<string, string | ArrayBuffer>();
     disks.set(nick, store);
+    return openWith(nick, store);
+}
+
+export function openWith(nick: string, store: Map<string, string | ArrayBuffer>): Client {
     const client = new Client({ url: SERVER, nick, store });
     client.start();
     return client;

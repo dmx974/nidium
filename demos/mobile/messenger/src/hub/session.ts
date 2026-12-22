@@ -31,6 +31,8 @@ const STRIKES = 8;
 export class Session {
     readonly trusted: boolean;
     user: User | null = null;
+    /* Which of the devices of the account it is */
+    device = "";
     heard: number;
     private closed = false;
     private strikes = 0;
@@ -140,7 +142,7 @@ export class Session {
         if (!handler) {
             refuse("bad", "unknown message");
         }
-        if (!this.user && type != "hello" && type != "ping") {
+        if (!this.user && type != "hello" && type != "ping" && type != "link") {
             refuse("hello", "say hello first");
         }
         handler(this, request);

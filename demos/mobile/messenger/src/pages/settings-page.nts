@@ -30,6 +30,11 @@
                 <ui-switch :checked="store.sound" @input="setSound"></ui-switch>
             </setting-line>
 
+            <span n-if="store.mode === 'server'" class="w-full text-[14px] font-semibold px-4 pt-5 pb-1" :style="{ color: palette.muted }">Devices</span>
+            <setting-line n-if="store.mode === 'server'" class="w-full" title="Your phones and computers">
+                <ui-button size="lg" variant="ghost" @press="router.push('/settings/devices')">Open</ui-button>
+            </setting-line>
+
             <section class="w-full shrink-0 px-4" :style="{ paddingTop: 22, paddingBottom: store.insets.bottom + 20 }">
                 <ui-button size="lg" variant="outline" style="width: '100%'" @press="leave">{{ store.mode === "demo" ? "Leave the demo mode" : "Disconnect" }}</ui-button>
             </section>

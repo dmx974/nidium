@@ -3,14 +3,16 @@
     chats of the store like the ones of the client: several changes in a row are written once.
 */
 
+import OS from "OS";
 import { rowOf } from "./rows.ts";
-import { DEFAULT_SERVER, useAppStore, type AppStore, type Mode } from "./store.ts";
+import { useAppStore, type AppStore, type Mode } from "./store.ts";
 import { openStorage } from "./launch.ts";
 import { VoicePlayer } from "./audio/player.ts";
 import { playSound } from "./audio/sounds.ts";
 import { Pictures } from "./media/pictures.ts";
 import { Client, type ClientEvents } from "./net/client.ts";
 import { Emitter } from "./net/emitter.ts";
+import { linkDevice, urlOf, type Invitation } from "./net/linking.ts";
 import { startLocalServer, type LocalServer } from "./net/local.ts";
 import type { Chat } from "./net/chat.ts";
 import type { KeyValue } from "./net/shelf.ts";
@@ -27,10 +29,8 @@ export type SessionEvents = ClientEvents & {
 
 const ROWS_MS = 60;
 
-function addressOf(server: string): string {
-    const address = (server.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
-    return /^wss?:\/\//.test(address) ? address + "/" : `ws://${address}/`;
-}
+/* What the other devices of the same person call this one */
+const DEVICE = { ios: "iPhone", mac: "Mac", windows: "Windows PC", linux: "Linux PC" }[OS.platform];
 
 export class Session extends Emitter<SessionEvents> {
     client: Client | null = null;
@@ -53,7 +53,7 @@ export class Session extends Emitter<SessionEvents> {
         const demo = mode == "demo";
         this.local = demo ? startLocalServer() : null;
         const client = new Client({
-            url: demo ? "demo" : addressOf(server), nick, color,
+            url: demo ? "demo" : urlOf(server), nick, color, device: DEVICE,
             store: demo ? undefined : this.storage, connect: this.local?.connect
         });
         this.client = client;
@@ -63,6 +63,13 @@ export class Session extends Emitter<SessionEvents> {
         this.emit("client", client);
         this.syncRows();
         client.start();
+    }
+
+    /* This device becomes one more of the person who shows the code */
+    async link(invitation: Invitation): Promise<void> {
+        const { server, nick } = await linkDevice(invitation, DEVICE, this.storage);
+        this.store.$patch({ server, nick });
+        this.enter("server");
     }
 
     leave(): void {
@@ -87,7 +94,7 @@ export class Session extends Emitter<SessionEvents> {
             });
         };
         const names: (keyof ClientEvents)[] = ["state", "added", "sent", "changed", "reset", "page", "marks", "pins", "typing", "chats",
-                                               "left", "person", "file", "refused"];
+                                               "left", "person", "file", "relinked", "refused"];
         client.on("sent", (_chat, message, draft) => {
             if (message.media && draft.media) {
                 this.pictures?.rename("local:" + draft.cid, message.media.id);

@@ -19,6 +19,9 @@
         <push-panel :open="name === 'settings'" :span="store.listWidth" @closed="router.back()">
             <settings-page class="flex-1 w-full"></settings-page>
         </push-panel>
+        <push-panel :open="name === 'devices'" :span="store.listWidth" @closed="router.back()">
+            <devices-page class="flex-1 w-full"></devices-page>
+        </push-panel>
         <chat-picker ref="picker" title="Forward to" @pick="forward" @closed="store.forwarding = 0"></chat-picker>
     </section>
 </template>

@@ -54,6 +54,8 @@
     <component src="src/pages/info-page.nts" />
     <component src="src/pages/new-page.nts" />
     <component src="src/pages/settings-page.nts" />
+    <component src="src/components/device-row.nts" />
+    <component src="src/pages/devices-page.nts" />
     <component src="src/pages/main-page.nts" />
 
     <script setup lang="ts">

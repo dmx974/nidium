@@ -9,6 +9,7 @@
 
 import { failed, ok, open, until, type Crew } from "./harness.ts";
 import { testHostile } from "./hostile.ts";
+import { testLinking } from "./linking.ts";
 import { testRestart } from "./restart.ts";
 import { testFiles } from "./sending-files.ts";
 import { testDirect, testGroups } from "./talking.ts";
@@ -20,6 +21,7 @@ async function run(): Promise<void> {
     const { a, b } = await testDirect(crew);
     const photo = await testFiles(crew, a, b);
     const group = await testGroups(crew, a);
+    await testLinking(crew);
     await testRestart(crew, group);
 
     crew.ben.files.forget(photo.id);

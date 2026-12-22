@@ -11,6 +11,7 @@ import type { Account, ChatSeed, NewEntry, Operation, Room, User } from "./state
 import type { Message } from "../protocol/types.ts";
 import { LIMITS } from "../protocol/wire.ts";
 import { refuse } from "./checks.ts";
+import { Links } from "./links.ts";
 import { Session, type SessionOptions } from "./session.ts";
 import { State } from "./state.ts";
 
@@ -26,6 +27,8 @@ export interface HubOptions {
     /* A string nobody can guess: the name of a file, the secret of an account */
     random(): string;
     now?(): number;
+    /* Where another device finds this server (host:port), nowhere when it only listens to its own machine */
+    addresses?(): string[];
     log?(text: string): void;
 }
 
@@ -39,6 +42,8 @@ export class Hub {
     readonly now: () => number;
     readonly log: (text: string) => void;
     readonly sessions = new Set<Session>();
+    readonly links: Links;
+    readonly addresses: () => string[];
     /* A new account: the bots say hello */
     onuser: ((user: User) => void) | null = null;
     private logBytes = 0;
@@ -48,6 +53,8 @@ export class Hub {
         this.random = options.random;
         this.now = options.now || Date.now;
         this.log = options.log || (() => {});
+        this.addresses = options.addresses || (() => []);
+        this.links = new Links(this);
     }
 
     /* {{{ The log */
@@ -92,12 +99,12 @@ export class Hub {
         }
     }
 
-    /* The same text for everyone in the chat, but |except| */
-    tell(room: Room, event: ServerEvent, except?: Session): void {
+    /* The same text for everyone in the chat, but |except|: a session, or a person on all their devices */
+    tell(room: Room, event: ServerEvent, except?: Session | User): void {
         const text = JSON.stringify(event);
         for (const id of room.members.keys()) {
             for (const session of this.state.users.get(id)?.online || []) {
-                if (session !== except) {
+                if (session !== except && session.user !== except) {
                     session.raw(text);
                 }
             }
@@ -139,7 +146,7 @@ export class Hub {
     /* }}} */
     /* {{{ What makes accounts, chats and messages */
 
-    createUser(nick: string, about: Partial<Pick<Account, "color" | "about" | "bot">> = {}): User {
+    createUser(nick: string, about: Partial<Pick<Account, "color" | "about" | "bot" | "device">> = {}): User {
         const id = this.state.newUserId();
         this.commit({
             op: "user",

@@ -13,6 +13,16 @@ window.on("resize", () => store.followWindow());
 window.on("safeareachange", () => store.followWindow());
 store.followWindow();
 
+/* The QR code of Tern, read by the camera of a phone, opens Tern: it reads the link itself */
+function followLink(): void {
+    if (window.openedURL.startsWith("nidium://tern/")) {
+        document.run("messenger/index.nml");
+    }
+}
+
+window.on("openurl", followLink);
+window.on("ready", followLink);
+
 if (process.argv.includes("--selftest")) {
     import("../tests/selftest.ts").then(({ selfTest }) => selfTest(store));
 }

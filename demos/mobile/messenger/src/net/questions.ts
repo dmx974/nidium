@@ -3,7 +3,7 @@
 import type { Answer, Question, Request } from "../protocol/types.ts";
 
 export type AnswerTo<T extends Question["t"]> =
-    Extract<Answer, { t: T extends "search" ? "found" : T extends "who" ? "who" : "created" }>;
+    Extract<Answer, { t: T extends "search" ? "found" : T extends "who" | "pair" | "devices" ? T : "created" }>;
 
 interface Waiting {
     resolve(answer: Answer): void;

@@ -26,7 +26,10 @@ export const LIMITS = {
     messages: 200000,
     range: 100,
     pins: 20,
-    sessions: 8
+    sessions: 12,
+    /* The devices of one account, and the length of their names */
+    devices: 8,
+    device: 30
 } as const;
 
 export const REACTIONS: readonly string[] = ["❤️", "👍", "😂", "🔥", "😮", "😢", "👏", "🎉"];

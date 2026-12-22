@@ -2,12 +2,13 @@
 
 import { createRouter, type RouterInstance } from "Router";
 
-export type PageName = "chats" | "new" | "settings" | "chat" | "info";
+export type PageName = "chats" | "new" | "settings" | "devices" | "chat" | "info";
 
 const ROUTES: { path: string; name: PageName }[] = [
     { path: "/", name: "chats" },
     { path: "/new", name: "new" },
     { path: "/settings", name: "settings" },
+    { path: "/settings/devices", name: "devices" },
     { path: "/chat/:id", name: "chat" },
     { path: "/chat/:id/info", name: "info" }
 ];

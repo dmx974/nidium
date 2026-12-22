@@ -5,7 +5,8 @@ import type { Shelf } from "./shelf.ts";
 import { Chat, type SavedChat } from "./chat.ts";
 
 interface SavedAccount {
-    me: Person;
+    /* null for a device that was just linked: it only has its secret */
+    me: Person | null;
     token: string;
     people: Person[];
     chats: string[];

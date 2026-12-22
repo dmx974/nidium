@@ -1,6 +1,6 @@
 <template>
     <section class="flex-1 flex flex-col w-full" :style="{ backgroundColor: palette.background }">
-        <section class="flex flex-row items-center w-full shrink-0 pr-2" :style="{ height: 56 + store.insets.top, paddingTop: store.insets.top, paddingLeft: 60 + store.insets.left }">
+        <section class="flex flex-row items-center w-full shrink-0 pr-2" :style="{ height: 56 + store.insets.top, paddingTop: store.insets.top, paddingLeft: (store.canLeave ? 60 : 16) + store.insets.left }">
             <span class="flex-1 text-[24px] font-bold" :style="{ color: palette.text }">{{ store.showsArchive ? "Archive" : "Chats" }}</span>
             <tap-icon icon="square-pen" @press="router.push('/new')"></tap-icon>
             <tap-icon icon="settings" @press="router.push('/settings')"></tap-icon>

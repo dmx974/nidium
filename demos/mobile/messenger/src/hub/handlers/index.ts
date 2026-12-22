@@ -11,6 +11,10 @@ export type Handler = (session: Session, request: Fields) => void;
 export const handlers: Record<string, Handler> = {
     ping: people.ping,
     hello: people.hello,
+    link: people.link,
+    pair: people.pair,
+    devices: people.devices,
+    unlink: people.unlink,
     who: people.who,
     profile: people.profile,
 

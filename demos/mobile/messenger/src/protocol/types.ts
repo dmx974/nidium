@@ -106,6 +106,17 @@ export interface Hit {
     m: Message;
 }
 
+/* A phone or a computer an account is used on */
+export interface Device {
+    id: string;
+    name: string;
+    /* When it was linked */
+    at: number;
+    on: boolean;
+    /* The one that asks */
+    isThis: boolean;
+}
+
 /* {{{ From the application */
 
 export interface NewMessage {
@@ -123,10 +134,16 @@ export type Question =
     | { t: "create"; kind: ChatKind; title?: string; color?: number; members: string[] }
     | { t: "join"; chat: string }
     | { t: "who"; text: string }
-    | { t: "search"; text: string; chat?: string };
+    | { t: "search"; text: string; chat?: string }
+    /* A code another device signs in with, once */
+    | { t: "pair" }
+    | { t: "devices" };
 
 export type Request =
-    | { t: "hello"; v: number; nick: string; token?: string; color: number; have: Record<string, number> }
+    | { t: "hello"; v: number; nick: string; token?: string; device?: string; color: number; have: Record<string, number> }
+    /* A new device: the code another one shows, for the nickname and a secret of its own */
+    | { t: "link"; v: number; code: string; device: string }
+    | { t: "unlink"; id: string }
     | { t: "ping" }
     | ({ t: "send" } & NewMessage)
     | { t: "edit"; chat: string; seq: number; text: string }
@@ -156,12 +173,19 @@ export interface Created { t: "created"; q: number; chat: string }
 export interface Found { t: "found"; q: number; hits: Hit[]; more: boolean }
 export interface Known { t: "who"; q: number; people: Person[]; chats: OpenChat[] }
 
-export type Answer = Created | Found | Known;
+/* |until| is on the clock of the server. No address: it only listens to its own machine */
+export interface PairCode { t: "pair"; q: number; code: string; until: number; addresses: string[] }
+export interface Devices { t: "devices"; q: number; devices: Device[] }
+
+export type Answer = Created | Found | Known | PairCode | Devices;
 
 export type ServerEvent =
     | Welcome
     | ChatNews
     | { t: "ready" }
+    | { t: "linked"; nick: string; token: string }
+    /* A device was linked to this account, or taken away */
+    | { t: "relinked"; device: string; on: boolean }
     | { t: "msg"; chat: string; m: Message }
     | { t: "ack"; chat: string; cid: string; m: Message }
     | Update

@@ -18,7 +18,7 @@ export function readOptions(argv: string[], home: string): ServerOptions {
     };
     return {
         port: Number(value("port", String(DEFAULT_PORT))),
-        host: value("host", "127.0.0.1"),
+        host: value("host", argv.includes("--lan") ? "0.0.0.0" : "127.0.0.1"),
         data: value("data", home + "/data").replace(/\/+$/, ""),
         bots: !argv.includes("--no-bots"),
         quiet: argv.includes("--quiet")

@@ -20,6 +20,16 @@ export interface Account {
     color: number;
     about: string;
     bot: boolean;
+    /* The secret of its first device, and its name */
+    token: string;
+    device?: string;
+    at: number;
+}
+
+/* A device of an account. The first one is made of the account itself */
+export interface LinkedDevice {
+    id: string;
+    name: string;
     token: string;
     at: number;
 }
@@ -47,6 +57,8 @@ export type NewEntry = Omit<Message, "seq" | "rev">;
 
 export type Operation =
     | { op: "user"; u: Partial<Account> & { id: string } }
+    | { op: "link"; u: string; d: LinkedDevice }
+    | { op: "unlink"; u: string; id: string }
     | { op: "seen"; u: string; at: number }
     | { op: "chat"; c: ChatSeed }
     | { op: "join"; c: string; u: string; role: Role }
@@ -65,6 +77,7 @@ export interface User extends Account {
     seen: number;
     chats: Set<string>;
     online: Set<Session>;
+    devices: Map<string, LinkedDevice>;
 }
 
 export interface Seat extends Member, Partial<ChatFlags> {}
@@ -93,6 +106,7 @@ export interface StoredFile {
 /* More changes than that, and a client gets the end of the chat instead */
 const CATCH_UP = 300;
 const LAST_PAGE = 40;
+const FIRST = "first";
 
 export class State {
     readonly users = new Map<string, User>();
@@ -123,6 +137,12 @@ export class State {
                 }
                 return;
             }
+            case "link":
+                this.users.get(op.u)?.devices.set(op.d.id, op.d);
+                return;
+            case "unlink":
+                this.users.get(op.u)?.devices.delete(op.id);
+                return;
             case "chat": return this.applyChat(op.c);
         }
 
@@ -166,7 +186,10 @@ export class State {
             Object.assign(old, u);
             return;
         }
-        const user = Object.assign({ seen: 0, chats: new Set(), online: new Set() }, u) as User;
+        const user = Object.assign({ seen: 0, chats: new Set(), online: new Set(), devices: new Map() }, u) as User;
+        if (!user.bot) {
+            user.devices.set(FIRST, { id: FIRST, name: user.device || "First device", token: user.token, at: user.at });
+        }
         this.users.set(user.id, user);
         this.nicks.set(user.nick.toLowerCase(), user);
         this.nextUser = Math.max(this.nextUser, parseInt(user.id.slice(1), 36) + 1);
