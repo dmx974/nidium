@@ -123,7 +123,7 @@ test("Box shadows given as numbers", async (t) => {
     const numbers = new Float64Array([10, 10, 0, 0, BoxStyle.color("red"), 0, 0, 6, 0, 0, BoxStyle.color("#0000ff"), 1]);
 
     Assert.equal(BoxStyle.color("rgba(0, 0, 0, 0.5)"), 0x80000000, "the number of a color");
-    Assert.equal(BoxStyle.color(), 0, "of nothing");
+    Assert.equal(BoxStyle.color(null), 0, "of nothing");
 
     const canvas = box(t, 20, 20, 60, 40, { background: "#ffffff", shadows: numbers });
 
