@@ -459,14 +459,50 @@ function keySource(target, key) {
 const s_KeySources = new WeakMap();
 const ITERATE = Symbol("iterate");
 
+/*
+    A native object (a canvas, an element, an Image, a Date, a Map, a typed array) works on itself only : its
+    methods refuse a proxy ("Illegal invocation"). It's kept as it is, and what it has isn't followed.
+*/
+const s_Natives = new WeakMap();
+
+function isNative(target) {
+    const prototype = Object.getPrototypeOf(target);
+
+    if (prototype === Object.prototype || prototype === null || Array.isArray(target)) {
+        return false;
+    }
+
+    let native = s_Natives.get(prototype);
+
+    if (native === undefined) {
+        let base = prototype;
+
+        for (let next; (next = Object.getPrototypeOf(base)) && next !== Object.prototype;) {
+            base = next;
+        }
+
+        const maker = Object.prototype.hasOwnProperty.call(base, "constructor") && base.constructor;
+
+        native = typeof maker == "function" && maker !== Object
+              && /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(maker));
+        s_Natives.set(prototype, native);
+    }
+
+    return native;
+}
+
 function reactive(target) {
-    if (!target || typeof target != "object" || target[IS_REACTIVE]) {
+    if (!target || typeof target != "object") {
         return target;
     }
 
     let proxy = s_Proxies.get(target);
     if (proxy) {
         return proxy;
+    }
+
+    if (target[IS_REACTIVE] || isNative(target)) {
+        return target;
     }
 
     proxy = new Proxy(target, {

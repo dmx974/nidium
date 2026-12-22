@@ -240,6 +240,18 @@ Tests.registerAsync("Reactive reactive() nested objects", function(next) {
     });
 }, 2000);
 
+Tests.register("Reactive reactive() leaves the native objects as they are", function() {
+    class Point { constructor() { this.x = 1; } }
+    const canvas = new Canvas(10, 20), date = new Date(0), map = new Map([["a", 1]]);
+    const state = R.reactive({ canvas, date, map, bytes: new Uint8Array(3), point: new Point() });
+
+    Assert.strictEqual(state.canvas, canvas);
+    Assert.equal(state.canvas.width, 10);
+    Assert.equal(state.date.getTime() + state.map.get("a") + state.bytes.byteLength, 4);
+    Assert(R.isReactive(state.point), "an object of a class of JS is followed");
+    Assert(!R.isReactive(state.map));
+});
+
 Tests.registerAsync("Reactive reactive() of an object doesn't change the raw one", function(next) {
     const raw = { n: 1 };
     const state = R.reactive(raw);
