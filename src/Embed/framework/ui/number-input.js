@@ -33,6 +33,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this._repeat = null;
         }
 

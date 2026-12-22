@@ -1218,6 +1218,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             /* format(value) -> text, if the units don't say enough */
             this.format = null;
             this.on("dblclick", () => this.reset());
@@ -1238,6 +1239,14 @@
                     this.setNorm(this.norm + d * (fine ? 0.0001 : 0.0008) * this.sensitivity, true);
                 }
             });
+        }
+
+        propChanged(name, value, old, initial) {
+            super.propChanged(name, value, old, initial);
+            /* Without it the wheel is for what is around */
+            if (name == "wheel") {
+                this.scrollableY = value;
+            }
         }
 
         get norm() {
@@ -1999,6 +2008,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this._down = new Map();      // note -> velocity, what is lit
             this._mouseNote = -1;
             this._typed = new Map();     // keyCode -> note
@@ -2934,6 +2944,7 @@
         }
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this._trail = [];
             this._fade = 0;
         }
@@ -3176,6 +3187,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this.scrollableY = true;
             this.on("scroll", (e) => {
                 this.scrollTop = 0;

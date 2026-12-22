@@ -31,6 +31,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this.style.position = "absolute";
             this.style.flexDirection = "column";
             this.coating = 30;

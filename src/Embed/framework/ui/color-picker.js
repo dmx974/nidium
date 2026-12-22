@@ -47,6 +47,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this.coating = 4;
             this.style.flexShrink = 0;
             this._h = 0; this._s = 0; this._v = 0; this._a = 1;

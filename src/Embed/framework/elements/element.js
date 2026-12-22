@@ -798,6 +798,8 @@
         shadowOffsetY :     { inherit:false,    repaint:true},
         /* false : painted by JS (see Elements.nativePaint) */
         nativePaint :       { inherit:false,    repaint:true},
+        /* What a finger may scroll from here : "auto", "none", "pan-x", "pan-y" (core/touch.js) */
+        touchAction :       { inherit:false,    repaint:false},
     };
 
     for (var k in properties) {

@@ -18,6 +18,7 @@ load("embed://framework/elements/slot.js");
  * Native UI elements (low level)
  */
 load("embed://framework/elements/canvas.js");
+load("embed://framework/core/touch.js");
 load("embed://framework/elements/textnode.js");
 load("embed://framework/elements/comment.js");
 load("embed://framework/elements/nodeoverlay.js");

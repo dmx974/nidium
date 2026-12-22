@@ -539,13 +539,14 @@ bool JSWindow::finger(int phase, int id, float x, float y, int *pan)
 
     this->fireJSEvent("finger", evVal);
 
-    /* What the finger may scroll (touch-action : pan-x, pan-y), set on the event by the document */
+    /* What the finger may scroll (touch-action : "x", "y", "none"), set on the event by the document */
     v8::Local<v8::Value> axis;
 
     if (pan && JSUtils::GetProperty(m_Cx, obje, "pan", &axis) && axis->IsString()) {
         JSAutoByteString value(m_Cx, axis.As<v8::String>());
 
-        *pan = value.ptr() && strcmp(value.ptr(), "x") == 0 ? 1 : value.ptr() && strcmp(value.ptr(), "y") == 0 ? 2 : 0;
+        *pan = value.ptr() && strcmp(value.ptr(), "x") == 0 ? 1 : value.ptr() && strcmp(value.ptr(), "y") == 0 ? 2
+               : value.ptr() && strcmp(value.ptr(), "none") == 0 ? 3 : 0;
     }
 
     v8::Local<v8::Value> prevented;

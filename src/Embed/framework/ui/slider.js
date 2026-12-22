@@ -28,6 +28,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "pan-y";
             this.coating = 4;
             this.style.flexShrink = 0;
             this._active = "value";

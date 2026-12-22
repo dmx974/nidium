@@ -146,6 +146,19 @@ For text with several styles in a paragraph, columns, text around shapes, select
 | `scrollLeft`, `scrollTop` | number | How far the content is scrolled |
 | `allowNegativeScroll` | boolean | Lets `scrollLeft` and `scrollTop` go under 0 |
 
+### What a finger scrolls
+
+On a touch screen, a finger that moves over something that scrolls scrolls it, and what it pressed is let go. An element that is dragged says so with `touchAction`, as in CSS:
+
+| Value | A finger that comes down on the element |
+|---|---|
+| `"auto"` | Scrolls what is around, if anything does (the default) |
+| `"none"` | Scrolls nothing: every move is a drag (a knob, a map, a curve) |
+| `"pan-y"` | Scrolls up and down, and drags sideways (a slider, a carousel) |
+| `"pan-x"` | Scrolls sideways, and drags up and down |
+
+What an element and its parents say is put together, up to the first one that scrolls. `touchAction` is also a property of an element or of a `Canvas`. The controls of the UI kit that are dragged already have it.
+
 ## Transformations
 
 Applied when the window is composed: nothing is laid out again, so they are the cheapest way to animate an element. The children follow their parent, and the mouse hits the transformed shape.

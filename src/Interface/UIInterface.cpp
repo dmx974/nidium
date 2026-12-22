@@ -385,7 +385,8 @@ void UIInterface::finger(int phase, uint64_t id, float x, float y)
     /* What it does to what scrolls : nothing, when the application keeps it */
     m_TouchScroll.finger(static_cast<TouchScroll::Finger>(phase), id, x, y - NIDIUM_TITLEBAR_HEIGHT);
 
-    if (kept) {
+    if (kept || pan == 3) {
+        /* (pan is "none" : it scrolls nothing, and is the mouse) */
         m_TouchScroll.hold(id);
     } else if (pan != 0) {
         m_TouchScroll.pan(id, pan == 1 ? TouchScroll::kPan_Horizontal : TouchScroll::kPan_Vertical);

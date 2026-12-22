@@ -38,6 +38,7 @@
             this.page = 1;
             this.invert = false;
             viewport.scrollableY = true;
+            viewport.uiScroller = this;
             viewport.on("scroll", e => this.wheel(e));
         }
 
@@ -45,6 +46,15 @@
             // CanvasHandler applies the native step *after* listeners run.
             // Smooth scroll owns that step, including over the overlay bar.
             e.preventDefault?.();
+            if (this.max <= 0) {
+                /* Nothing to scroll here : it's for the area around, if any */
+                for (let node = this.viewport.getParent(); node; node = node.getParent()) {
+                    if (node.uiScroller) {
+                        node.uiScroller.wheel(e);
+                        return;
+                    }
+                }
+            }
             this.by(this.invert || Scroller.invert ? -e.relY : e.relY);
         }
 
@@ -115,6 +125,7 @@
             this.style.height = "100%";
             this.owner = null;
             this.scrollableY = true;
+            this.touchAction = "none";
             this.on("scroll", e => this.owner?.scroller?.wheel(e));
             this._thumb = { y: 0, h: 0 };
         }
