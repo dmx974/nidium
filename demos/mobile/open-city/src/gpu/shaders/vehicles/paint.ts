@@ -45,7 +45,8 @@ fn drops(p: vec3f, n: vec3f, amount: f32) -> vec3f {             // the normal o
     let t = q / max(r, 1e-3) * step(d, r) * f; let e = select(vec3f(t.x, 0.0, t.y), select(vec3f(0.0, t.y, t.x), vec3f(t.x, t.y, 0.0), abs(n.z) > abs(n.x)), abs(n.y) < 0.6);
     return normalize(n + e * 0.55);
 }
-fn paint(i: COut, c: Car, s: Shape, coarse: bool, front: bool) -> Surf {
+// hole: what is seen there instead of the skin (0 to 2: what behind() takes, 3: the plate), 4 when it's the skin
+fn paint(i: COut, c: Car, s: Shape, coarse: bool, front: bool, hole: ptr<function, u32>) -> Surf {
     let p = i.lp; var n = normalize(i.n); let hw = s.size.y * 0.5; let hl = s.size.x * 0.5; let px = max(length(fr.detail.w * fwidth(p)), 1e-5);
     if (!front) { var inside = surf(vec3f(0.055, 0.052, 0.048), 0.92, -n); inside.ao = 0.35; if (p.y > s.size.z - 0.14) { inside.albedo = vec3f(0.30, 0.28, 0.25); } return inside; }
     let opening = sideOpening(p, s); let wind = windshield(p, s); let back = rearWindow(p, s);
@@ -60,7 +61,7 @@ fn paint(i: COut, c: Car, s: Shape, coarse: bool, front: bool) -> Surf {
         var r = surf(vec3f(0.022), 0.62, n); r.n = normalize(n + (tnoise(p.zy * 3.0).a - 0.5) * 0.10); r.ao = i.ao;
         let dust = c.f.w * tnoise(p.zy * 0.8).r; r.albedo = mix(r.albedo, vec3f(0.20, 0.17, 0.13), dust * 0.6); return r;
     }
-    if (coarse && abs(p.x) < 0.166 && abs(p.y - select(s.tailMore.z, s.front.w, p.z > 0.0)) < 0.089 && abs(p.z) > hl * 0.8) { return part(i, c, s, ${S.Plate}u); }
+    if (coarse && abs(p.x) < 0.166 && abs(p.y - select(s.tailMore.z, s.front.w, p.z > 0.0)) < 0.089 && abs(p.z) > hl * 0.8) { *hole = 3u; return surf(vec3f(0.0), 0.5, n); }
     var col = livery(p, i.ln, c, s); let finish = i32(c.g.z + 0.5);
     let v = normalize(fr.cam.xyz - i.wp);
     if (finish == 3) { col = mix(col, col.brg, 0.35 * pow(1.0 - max(dot(n, v), 0.0), 1.5)); }
@@ -76,10 +77,10 @@ fn paint(i: COut, c: Car, s: Shape, coarse: bool, front: bool) -> Surf {
         r.n = normalize(n + (g.x * vec3f(0.6, 0.8, 0.0) + g.y * vec3f(0.0, 0.6, -0.8)) * 0.42 * seen);
     }
     if (!coarse) {
-        if (headCut(p, s) < 0.0) { return behind(i, c, s, n, 0u); }
-        if (tailCut(p, s) < 0.0) { return behind(i, c, s, n, 1u); }
-        if (grilleCut(p, s) < 0.0) { return behind(i, c, s, n, 2u); }
-        let rim = min(headCut(p, s), tailCut(p, s)); if (rim < 0.004) { var k = surf(vec3f(0.01), 0.7, n); k.ao = 0.4; return k; }
+        let head = headCut(p, s); let tail = tailCut(p, s);
+        *hole = select(select(select(4u, 2u, grilleCut(p, s) < 0.0), 1u, tail < 0.0), 0u, head < 0.0);
+        if (*hole < 3u) { return r; }
+        let rim = min(head, tail); if (rim < 0.004) { var k = surf(vec3f(0.01), 0.7, n); k.ao = 0.4; return k; }
     }
     if (finish == 2) { r.coat = 0.0; r.rough = 0.46; r.metal = 0.25; }
     // The seams: a dark line a few millimeters wide, and the panel that turns down into it

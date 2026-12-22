@@ -24,6 +24,19 @@ export interface PipelineSpec {
     readonly strip?: boolean;
 }
 
+/* The first pipeline of each shader. Asked together, the ones that share it would each have it compiled: they wait */
+const firsts = new WeakMap<GPUShaderModule, Map<string, Promise<unknown>>>();
+
+function once<T>(module: GPUShaderModule, entry: string, make: () => Promise<T>): Promise<T> {
+    let made = firsts.get(module);
+    if (!made) firsts.set(module, made = new Map());
+    const first = made.get(entry);
+    if (first) return first.then(make, make);
+    const pipeline = make();
+    made.set(entry, pipeline);
+    return pipeline;
+}
+
 export function scenePipeline(gpu: Gpu, spec: PipelineSpec): Promise<GPURenderPipeline> {
     const { device } = gpu, module = gpu.module(spec.code, spec.label), { target } = spec;
     const blend: GPUBlendState = {
@@ -36,7 +49,7 @@ export function scenePipeline(gpu: Gpu, spec: PipelineSpec): Promise<GPURenderPi
         [Target.Blend]: [{ format: HDR, blend }]
     };
     const entry = spec.fragment || (target == Target.Environment ? "env" : "fs");
-    return gpu.count(device.createRenderPipelineAsync({
+    return gpu.count(once(module, `${target} ${entry}`, () => device.createRenderPipelineAsync({
         label: spec.label,
         layout: device.createPipelineLayout({ bindGroupLayouts: [...spec.layouts] }),
         vertex: { module, entryPoint: spec.vertex || "vs", buffers: [...(spec.buffers || [])] },
@@ -49,5 +62,5 @@ export function scenePipeline(gpu: Gpu, spec: PipelineSpec): Promise<GPURenderPi
         depthStencil: target == Target.Shadow
             ? { format: DEPTH, depthWriteEnabled: true, depthCompare: "less", depthBias: 1, depthBiasSlopeScale: 1.6 }
             : { format: DEPTH, depthWriteEnabled: target != Target.Blend && !spec.behind, depthCompare: spec.behind ? "greater-equal" : "greater" }
-    }));
+    })));
 }

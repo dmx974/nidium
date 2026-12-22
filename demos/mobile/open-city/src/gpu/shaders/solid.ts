@@ -33,10 +33,8 @@ const FIELD = `
 }`;
 
 const VERTICES = `
-fn slope(p: vec3f, e: f32) -> vec3f {
-    let k = vec2f(1.0, -1.0);
-    return (k.xyy * solid(p + k.xyy * e) + k.yyx * solid(p + k.yyx * e) + k.yxy * solid(p + k.yxy * e) + k.xxx * solid(p + k.xxx * e)) / (4.0 * e);
-}
+// Four corners of a cube: the slope of a function is worked out from its values there
+fn cornerOf(k: i32) -> vec3f { return select(vec3f(-1.0), vec3f(1.0), vec3<bool>(k == 0 || k == 3, k > 1, k == 1 || k == 3)); }
 fn oct(n: vec3f) -> vec2f {
     let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
     return select((1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0)), p, n.z >= 0.0);
@@ -56,14 +54,23 @@ fn oct(n: vec3f) -> vec2f {
             sum += q; n += 1.0;
         }
     }
-    let middle = placeOf(vec3f(c) + sum / n); var p = middle; let e = vol.cell * 0.12;
-    for (var k = 0; k < 3; k++) { let g = slope(p, e); p -= g * (solid(p) / max(dot(g, g), 0.05)); }
-    p = middle + clamp(p - middle, vec3f(-0.75 * vol.cell), vec3f(0.75 * vol.cell));
-    let normal = normalize(slope(p, vol.cell * 0.3) + vec3f(0.0, 1e-6, 0.0));
-    let mask = layers(p, vol.cell);
+    let middle = placeOf(vec3f(c) + sum / n); var p = middle; var e = vol.cell * 0.12;
+    // solid() is called from one place: a compiler writes it again for each call, and FXC took half a minute for ten.
+    // Three steps to the surface (the slope, then the distance), the slope there, then four places over it
+    var g = vec3f(0.0); var normal = vec3f(0.0); var mask = 0u; var hidden = 0.0;
+    for (var k = 0; k < 23; k++) {
+        let step = select(k % 5, k - 15, k > 14); let h = f32(k - 18) * 0.035; var away = vec3f(0.0);
+        if (step < 4) { away = cornerOf(step) * e; } else if (k > 18) { away = normal * h; }
+        let far = solid(p + away);
+        if (step < 4) {
+            g += cornerOf(step) * far / (4.0 * e);
+            if (k == 18) { normal = normalize(g + vec3f(0.0, 1e-6, 0.0)); mask = layers(p, vol.cell); if (mask == 0u) { break; } }
+        } else if (k < 15) {
+            p -= g * (far / max(dot(g, g), 0.05)); g = vec3f(0.0);
+            if (k == 14) { p = middle + clamp(p - middle, vec3f(-0.75 * vol.cell), vec3f(0.75 * vol.cell)); e = vol.cell * 0.3; }
+        } else { hidden += clamp(h - far, 0.0, h) / h * 0.3 / f32(k - 18); }       // how much of the sky the solid itself hides
+    }
     if (mask == 0u) { cells[here] = 0u; return; }
-    // How much of the sky is hidden by the solid itself
-    var hidden = 0.0; for (var k = 1; k <= 4; k++) { let h = f32(k) * 0.035; hidden += clamp(h - solid(p + normal * h), 0.0, h) / h * 0.3 / f32(k); }
     let ao = u32(31.0 * clamp(1.0 - hidden, 0.0, 1.0) + 0.5);
     let sides = 1u + vol.mirror; let each = countOneBits(mask);
     let at = atomicAdd(&counts[vol.slot * 4u], each * sides);

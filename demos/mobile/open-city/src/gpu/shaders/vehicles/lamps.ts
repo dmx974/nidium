@@ -78,17 +78,29 @@ fn inside(p: vec3f, s: Shape, which: u32) -> vec2f {
 }
 fn toWorld(n: vec3f, c: Car) -> vec3f { return rotY(rotZ(rotX(n, -c.q.x), c.q.y), c.p.w); }
 fn toCar(n: vec3f, c: Car) -> vec3f { return rotX(rotZ(rotY(n, -c.p.w), -c.q.y), c.q.x); }
-// What the ray of a pixel finds behind the skin: 0 a head lamp, 1 a tail lamp, 2 the grille
-fn behind(i: COut, c: Car, s: Shape, n: vec3f, which: u32) -> Surf {
+// What the ray of a pixel finds behind the skin: 0 a head lamp, 1 a tail lamp, 2 the grille. Where it is, what it is
+// (Stuff) and how deep. The shader calls part() and this once each: a compiler writes a function again for each call
+struct Found { at: COut, what: u32, deep: f32 };
+fn behind(i: COut, c: Car, s: Shape, which: u32) -> Found {
     let dir = toCar(normalize(i.wp - fr.cam.xyz), c); let far = distance(i.wp, fr.cam.xyz); let least = max(0.0004, far * 0.0005);
     // The glass bends the ray inwards
     let d = select(normalize(dir - i.ln * 0.35), dir, which == 2u); var t = 0.001; var hit = vec2f(0.0);
     let steps = select(26, 14, far > 6.0);
-    for (var k = 0; k < steps; k++) { hit = inside(i.lp + d * t, s, which); if (hit.x < least || t > 0.40) { break; } t += hit.x * 0.92; }
-    let p = i.lp + d * t; let e = vec2f(max(0.0009, least), 0.0);
-    let g = normalize(vec3f(inside(p + e.xyy, s, which).x, inside(p + e.yxy, s, which).x, inside(p + e.yyx, s, which).x) - vec3f(inside(p, s, which).x) + vec3f(1e-7));
-    let m = u32(hit.y + 0.5); var o = i; o.lp = p; o.n = toWorld(g, c); o.ln = g; let deep = clamp(-hull(p, s) / 0.12, 0.0, 1.0);
-    var r = part(o, c, s, m);
+    // The ray goes on until it's there, then what is around says how it's turned: x, y, z, the point itself (j)
+    var p = i.lp + d * t; let e = max(0.0009, least); var around = vec4f(0.0); var j = -1;
+    for (var k = 0; k < steps + 4; k++) {
+        let found = inside(p + e * vec3f(f32(j == 0), f32(j == 1), f32(j == 2)), s, which);
+        if (j >= 0) { around[j] = found.x; j++; if (j > 3) { break; } continue; }
+        hit = found; let there = hit.x < least || t > 0.40;
+        if (!there) { t += hit.x * 0.92; p = i.lp + d * t; }
+        if (there || k == steps - 1) { j = 0; }
+    }
+    let g = normalize(around.xyz - around.w + vec3f(1e-7));
+    let m = u32(hit.y + 0.5); var o = i; o.lp = p; o.n = toWorld(g, c); o.ln = g; return Found(o, m, clamp(-hull(p, s) / 0.12, 0.0, 1.0));
+}
+// The same as it's seen, under its glass; n: the normal of the skin over it
+fn glazed(seen: Surf, m: u32, deep: f32, c: Car, n: vec3f, which: u32) -> Surf {
+    var r = seen;
     if (m == ${S.Plastic}u) { r.albedo = select(vec3f(0.012), vec3f(0.02), which == 2u); r.rough = select(0.30, 0.45, which == 2u); }
     r.ao = min(r.ao, mix(1.0, 0.22, deep)); if (which == 2u) { return r; }
     if (which == 1u && m != ${S.Amber}u) { r.albedo *= vec3f(1.0, 0.05, 0.04); r.emit *= vec3f(1.0, 0.25, 0.25); }

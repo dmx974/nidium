@@ -43,11 +43,15 @@ export const WGSL_CARS = WGSL_LIGHT + WGSL_SHAPE + WGSL_CAR_DATA + WGSL_BODY + W
     let c = cars[carOf(i.id)]; let s = shapes[i.what.w]; let what = i.what.y & 127u; let coarse = i.what.y > 127u;
     if (faded(i.id, i.pos.xy)) { discard; }
     if (offCraft(what, i.lp, s)) { discard; }
-    var r: Surf;
+    var r: Surf; var hole = 4u; var found = Found(i, what, 0.0);
     if (what == ${Stuff.Skin}u) {
         if (coarse) { if (archCut(i.lp, s) < 0.0) { discard; } } else if (cutSkin(i.lp, i.what.x, s)) { discard; }
-        r = paint(i, c, s, coarse, front);
-    } else { r = part(i, c, s, what); if (!front) { r.n = -r.n; } }
+        r = paint(i, c, s, coarse, front, &hole);
+        if (hole < 3u) { found = behind(i, c, s, hole); } else if (hole == 3u) { found.what = ${Stuff.Plate}u; }
+    }
+    if (what != ${Stuff.Skin}u || hole < 4u) { r = part(found.at, c, s, found.what); }
+    if (hole < 3u) { r = glazed(r, found.what, found.deep, c, normalize(i.n), hole); }
+    if (what != ${Stuff.Skin}u && !front) { r.n = -r.n; }
     let rain = fr.env.y; let out = front && (what == ${Stuff.Skin}u || what == ${Stuff.Painted}u || what == ${Stuff.Hull}u);
     if (rain > 0.05 && out && r.coat > 0.0) { let n = drops(i.lp, i.ln, rain); r.n = normalize(r.n + rotY(n - i.ln, c.p.w)); r.rough = mix(r.rough, 0.25, rain * 0.5); r.albedo *= 1.0 - 0.15 * rain; }
     return gout(r, i.wp, i.pos.xy, i.cur, i.prev);
