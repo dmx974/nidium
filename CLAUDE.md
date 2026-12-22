@@ -602,7 +602,11 @@ Other tools:
   December 2026): `require()` takes a native module (`require("OS")`), a file, or a package of the `node_modules`
   of the parent directories, in a classic script as in a module. What a name resolves to is kept by where it's
   asked from (`JSModules::m_Resolved`: the current directory, the file or the module that asks, the name), so a
-  `require()` inside a function costs a lookup from the second time on. `import` takes a CommonJS file as its default
+  `require()` inside a function costs a lookup from the second time on. A CommonJS file is a function whose
+  arguments are `require`, `exports` and `module` (`RunCommonJS()`, since 2026-12-22): until then they were found in
+  an object before the global one, as `with()` does, and every global name such a file read (`Map`, `Math`: the whole
+  framework is such files) was looked for by the runtime of V8, a hundred times slower. A file that replaces `module`,
+  or declares one of the three names, still runs that way. `import` takes a CommonJS file as its default
   export when it's a `.cjs` file, or a file of a package (`node_modules`, `modules`) whose `package.json` says
   `"type": "commonjs"` or which reads like one (`module.exports`, `exports.`, `require(`, and no `import` nor
   `export`): React from npm is imported as it's published. Any other file is read as a module, where `module`

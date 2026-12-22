@@ -950,10 +950,16 @@ v8::Local<v8::Function> JSUtils::CompileFunction(v8::Isolate *cx,
                                                  size_t len,
                                                  v8::Local<v8::Object> scope,
                                                  int line,
-                                                 bool cached)
+                                                 bool cached,
+                                                 std::initializer_list<const char *> params)
 {
     v8::Local<v8::String> code;
     v8::Local<v8::Function> fn;
+    std::vector<v8::Local<v8::String>> names;
+
+    for (const char *name : params) {
+        names.push_back(NewString(cx, name));
+    }
 
     if (!FitsInString(len)
         || !v8::String::NewFromUtf8(cx, body, v8::NewStringType::kNormal,
@@ -967,13 +973,15 @@ v8::Local<v8::Function> JSUtils::CompileFunction(v8::Isolate *cx,
                             line - 1);
     /* Kept on the disk if |cached| (Binding/JSCodeCache.h) */
     JSCodeCache::Compilation cache(cx, cached ? body : nullptr, len,
-                                   scope.IsEmpty()
-                                       ? JSCodeCache::Compilation::kKind_Function
-                                       : JSCodeCache::Compilation::kKind_ScopedFunction);
+                                   !scope.IsEmpty()
+                                       ? JSCodeCache::Compilation::kKind_ScopedFunction
+                                       : (names.empty()
+                                              ? JSCodeCache::Compilation::kKind_Function
+                                              : JSCodeCache::Compilation::kKind_CommonJS));
     v8::ScriptCompiler::Source source(code, origin, cache.data());
 
     if (v8::ScriptCompiler::CompileFunction(cx->GetCurrentContext(), &source,
-                                            0, nullptr,
+                                            names.size(), names.data(),
                                             scope.IsEmpty() ? 0 : 1, &scope,
                                             cache.options())
             .ToLocal(&fn)) {

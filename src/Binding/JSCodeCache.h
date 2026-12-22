@@ -103,7 +103,9 @@ public:
             kKind_Module = 'm',
             kKind_Function = 'f',
             /* A function with an object before the global one */
-            kKind_ScopedFunction = 'g'
+            kKind_ScopedFunction = 'g',
+            /* A function that has arguments : require, exports and module */
+            kKind_CommonJS = 'c'
         };
 
         Compilation(v8::Isolate *cx, const char *data, size_t len, Kind kind);

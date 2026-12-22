@@ -47,6 +47,37 @@ Tests.register("Global.require (module overwritten)", function() {
     Assert.strictEqual(require('./overwritten_module.js'), undefined);
 });
 
+Tests.register("Global.require (the names a file is given, or declares)", function() {
+    var given = require('./given_names.js'), own = require('./own_names.js');
+
+    Assert.strictEqual(given.same, true, "this has them too");
+    Assert.strictEqual(given.id, "string");
+    Assert.strictEqual(given.replaced, true, "module.exports is what is exported");
+    Assert.strictEqual(JSON.stringify(own), '{"require":1,"exports":2,"id":"string"}');
+});
+
+// The runtime of V8 looked for Math at each read, as in a with() : 100 times slower than here
+Tests.register("Global.require (a file reads the globals as any code does)", function() {
+    var given = require('./given_names.js').globals;
+    var plain = new Function("return " + given.toString().replace("globals", "function"))();
+    var time = function(fn) {
+        var best = Infinity;
+
+        for (var i = 0; i < 5; i++) {
+            var start = performance.now();
+            fn(200000);
+            best = Math.min(best, performance.now() - start);
+        }
+
+        return best;
+    };
+
+    Assert.strictEqual(given(10), plain(10));
+
+    var ratio = time(given) / time(plain);
+    Assert(ratio < 8, "as fast as a function of its own : " + ratio.toFixed(1) + " times its time");
+});
+
 Tests.register("Global.require (a name from two directories)", function() {
     load('Global/sub/caller.js');
 

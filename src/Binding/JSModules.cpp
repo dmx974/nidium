@@ -67,6 +67,103 @@ static bool ModuleExports(v8::Isolate *cx,
 
     return JSUtils::GetProperty(cx, module.As<v8::Object>(), "exports", out);
 }
+
+/*
+    Whether a file gives another value to the |module| it was given, as
+    "module = 5" does. One that declares its own (const module = ...) doesn't.
+*/
+static bool ReplacesModule(const char *source, size_t len)
+{
+    static const std::string_view kName("module");
+    std::string_view code(source, len);
+
+    auto isWord = [](char c) {
+        return isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$';
+    };
+    auto isSpace = [](char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    };
+
+    for (size_t at = code.find(kName); at != std::string_view::npos;
+         at        = code.find(kName, at + kName.size())) {
+        size_t end = at + kName.size();
+
+        while (end < len && isSpace(code[end])) end++;
+
+        if (end >= len || code[end] != '='
+            || (end + 1 < len && (code[end + 1] == '=' || code[end + 1] == '>'))
+            || (at > 0 && (isWord(code[at - 1]) || code[at - 1] == '.'))) {
+            continue;
+        }
+
+        size_t before = at;
+
+        while (before > 0 && isSpace(code[before - 1])) before--;
+
+        std::string_view head = code.substr(0, before);
+        bool declared         = false;
+
+        for (std::string_view keyword : { "const", "let", "var" }) {
+            size_t start = head.size() - std::min(head.size(), keyword.size());
+
+            if (before != at && head.substr(start) == keyword
+                && (start == 0 || !isWord(head[start - 1]))) {
+                declared = true;
+            }
+        }
+
+        if (!declared) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+    Runs a CommonJS file : a function whose arguments are what |scope| has
+    (require, exports and module), so that the engine knows what every other
+    name is. The ones that can't be such a function see |scope| as with()
+    shows it, as every file did until 2026-12-22 : the ones that replace
+    |module| (what they export is read from there), and the ones that declare
+    one of the three names at their top level (a SyntaxError for an argument).
+*/
+static bool RunCommonJS(v8::Isolate *cx,
+                        const char *path,
+                        const char *source,
+                        size_t len,
+                        v8::Local<v8::Object> scope)
+{
+    static const char *const kNames[] = { "require", "exports", "module" };
+    v8::Local<v8::Value> args[3];
+    v8::Local<v8::Function> fn;
+    v8::Local<v8::Value> rval;
+
+    if (!ReplacesModule(source, len)) {
+        v8::TryCatch tc(cx);
+
+        fn = JSUtils::CompileFunction(cx, path, source, len,
+                                      v8::Local<v8::Object>(), 1, true,
+                                      { kNames[0], kNames[1], kNames[2] });
+    }
+
+    if (fn.IsEmpty()) {
+        /* What isn't valid throws its SyntaxError here */
+        fn = JSUtils::CompileFunction(cx, path, source, len, scope, 1, true);
+
+        return !fn.IsEmpty()
+               && JSUtils::CallFunctionValue(cx, scope, fn, JSCallValues(),
+                                             &rval);
+    }
+
+    for (int i = 0; i < 3; i++) {
+        if (!JSUtils::GetProperty(cx, scope, kNames[i], &args[i])) {
+            return false;
+        }
+    }
+
+    return JSUtils::CallFunctionValue(cx, scope, fn, args, &rval);
+}
 // }}}
 
 // {{{ JSModule
@@ -438,16 +535,7 @@ bool JSModule::require(const char *name, v8::Local<v8::Value> *out)
                     }
                 }
 
-                v8::Local<v8::Function> fn = JSUtils::CompileFunction(
-                    cx, fpath, srcData, srcLen, expObj, 1, true);
-                v8::Local<v8::Value> rval;
-
-                if (fn.IsEmpty()) {
-                    return false;
-                }
-
-                if (!JSUtils::CallFunctionValue(cx, expObj, fn, JSCallValues(),
-                                                &rval)) {
+                if (!RunCommonJS(cx, fpath, srcData, srcLen, expObj)) {
                     return false;
                 }
             } else {

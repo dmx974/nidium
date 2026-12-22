@@ -716,8 +716,11 @@ public:
     // }}}
 
     /*
-        Compile the body of a function, without arguments, encoded in UTF-8.
-        If |scope| is given, it's added to the scope of the function.
+        Compile the body of a function, encoded in UTF-8, whose arguments have
+        the names |params|. If |scope| is given, its properties are found
+        before the global ones, as with(scope) does : each name the function
+        doesn't declare, Map or Math included, is then looked for at each
+        read by the runtime of V8, a hundred times slower. Give arguments.
         Empty when it doesn't compile : a SyntaxError was thrown. |cached| :
         what V8 compiled is kept on the disk (for the files of require())
     */
@@ -728,7 +731,8 @@ public:
                     size_t len,
                     v8::Local<v8::Object> scope = v8::Local<v8::Object>(),
                     int line                    = 1,
-                    bool cached                 = false);
+                    bool cached                 = false,
+                    std::initializer_list<const char *> params = {});
 
     /*
         Structured clone algorithm, with the additions of nidium (see
