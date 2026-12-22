@@ -216,6 +216,8 @@
         let start = 0, samples = [];
         const ctl = {
             dragStart() {
+                /* It goes on closing : nothing would start it again */
+                if (closing) return;
                 stop();
                 start = shown;
                 samples = [{ t: Date.now(), v: shown }];
@@ -234,8 +236,8 @@
                 while (samples.length > 2 && t - samples[0].t > 100) samples.shift();
             },
             dragEnd() {
-                panel.style.cursor = "grab";
                 if (closing) return;
+                panel.style.cursor = "grab";
                 const a = samples[0], b = samples[samples.length - 1];
                 velocity = b && a && b.t > a.t ? (b.v - a.v) / (b.t - a.t) : 0;
                 /* Held still before the release : no throw */

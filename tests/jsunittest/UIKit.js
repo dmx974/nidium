@@ -2177,6 +2177,44 @@ Tests.registerAsync("UIKit tree : 10 000 nodes, wheel, keys, clicks and lazy chi
     });
 }, 5000);
 
+Tests.registerAsync("UIKit drawer : a finger on one that closes doesn't keep it", function(next) {
+    const d = UI.drawer({ side: "bottom", size: 200, title: "Drawer" });
+
+    setTimeout(() => d.close(), 400);
+    setTimeout(() => { d.ctl.dragStart(); d.ctl.dragEnd(); }, 440);
+    setTimeout(() => {
+        const left = !!d.backdrop.getParent();
+
+        left && d.backdrop.removeFromParent();
+        Assert(!left, "it went on closing");
+        next();
+    }, 1200);
+}, 5000);
+
+Tests.registerAsync("The click after a long press that moved isn't lost", function(next) {
+    const box = Elements.Create("section", { style: "position: 'absolute', left: 20, top: 20, width: 200, height: 60" });
+    let clicks = 0;
+
+    document.canvas.add(box);
+    box.on("click", () => clicks++);
+    const wait = (n) => Array.from({ length: n }, () => () => {});
+    MouseSteps([
+        ...wait(2),
+        () => window.simulateMouse("down", 40, 40),
+        ...wait(26),
+        () => window.simulateMouse("move", 90, 40),
+        () => window.simulateMouse("up", 90, 40),
+        ...wait(2),
+        () => window.simulateMouse("down", 60, 40),
+        () => window.simulateMouse("up", 60, 40),
+        ...wait(3)
+    ], () => {
+        box.removeFromParent();
+        Assert.equal(clicks, 1);
+        next();
+    });
+}, 6000);
+
 Tests.registerAsync("UIKit drawer : a slow drag snaps, a throw dismisses", function(next) {
     const d = UI.drawer({ side: "bottom", size: 400, snapPoints: [0.5, 1], title: "Drawer" });
     let closed = false;
