@@ -1,0 +1,167 @@
+<template>
+    <section ref="plot" class="grid"></section>
+</template>
+
+<script setup lang="ts">
+    import { send } from "../audio/bridge.ts";
+    import * as session from "../audio/session.ts";
+    import { CHORD_TYPES, degreeName } from "../audio/theory.ts";
+    import { BASS, SYNTH, TEXTURE, TRACKS } from "../data/tracks.ts";
+    import type { TrackSteps } from "../data/types.ts";
+    import { useGroove } from "../store.ts";
+    import { alpha, box, ring, text, FAINT } from "../ui/draw.ts";
+    import { addSurface } from "../ui/fingers.ts";
+
+    /* The sixteen steps of the chosen track. A finger paints over the ones it crosses */
+    const props = defineProps({ mode: { type: String, default: "on" } });
+    const store = useGroove();
+    const plot = ref<NidiumElement | null>(null);
+    const GAP = 6;
+
+    interface Gesture { k: number; x: number; y: number; from: number; paint: number | null; last: number }
+    const gestures = new Map<number | string, Gesture>();
+    let width = 0, height = 0;
+
+    const steps = (): TrackSteps => session.pattern().t[store.track];
+
+    function cell(k: number): { x: number; y: number; w: number; h: number } {
+        const cols = width / Math.max(1, height) > 2 ? 8 : 4, rows = 16 / cols;
+        const w = (width - (cols - 1) * GAP) / cols, h = (height - (rows - 1) * GAP) / rows;
+        return { x: (k % cols) * (w + GAP), y: Math.floor(k / cols) * (h + GAP), w, h };
+    }
+
+    function at(px: number, py: number): number {
+        for (let k = 0; k < 16; k++) {
+            const c = cell(k);
+            if (px >= c.x - 3 && px < c.x + c.w + 3 && py >= c.y - 3 && py < c.y + c.h + 3) return k;
+        }
+        return -1;
+    }
+
+    function paint(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        width = w;
+        height = h;
+        const t = store.track, data = steps(), color = TRACKS[t].color;
+        for (let k = 0; k < 16; k++) drawCell(ctx, k, data, color, t);
+        if (store.playing && store.step >= 0) {
+            const c = cell(store.step);
+            box(ctx, c.x, c.y, c.w, c.h, 10, "rgba(255,255,255,0.14)");
+            ring(ctx, c.x - 1.5, c.y - 1.5, c.w + 3, c.h + 3, 12, "#ffffff", 2);
+        }
+    }
+
+    function drawCell(ctx: CanvasRenderingContext2D, k: number, d: TrackSteps, color: string, t: number): void {
+        const { x, y, w, h } = cell(k);
+        const v = d.v[k];
+        if (v) {
+            const g = ctx.createLinearGradient(0, y, 0, y + h);
+            g.addColorStop(0, alpha(color, 0.45 + v * 0.55));
+            g.addColorStop(1, alpha(color, 0.18 + v * 0.4));
+            box(ctx, x, y, w, h, 10, g);
+            ring(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 10, v >= 1 ? "#ffffff" : "rgba(255,255,255,0.3)", v >= 1 ? 1.5 : 1);
+        } else {
+            box(ctx, x, y, w, h, 10, (k >> 2) % 2 === 0 ? "#181824" : "#12121b");
+            ring(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 10, "rgba(255,255,255,0.06)");
+        }
+        /* A small light at the top of the key, as on the machines */
+        box(ctx, x + w / 2 - 8, y + 5, 16, 3, 1.5, v ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.09)");
+        text(ctx, String(k + 1), x + 9, y + h - 9, 9, v ? "rgba(0,0,0,0.6)" : FAINT, 700);
+        if (!v) return;
+        const dark = "#140c10";
+        if (t >= BASS) {
+            text(ctx, noteLabel(d, k, t), x + w / 2, y + h / 2, Math.min(17, w * 0.3, h * 0.42), dark, 800);
+            const length = Math.min(w - 26, d.l[k] * 3);
+            if (d.l[k] > 1) box(ctx, x + w - 10 - length, y + h - 10, length, 3, 1.5, dark);
+            if (d.s[k]) text(ctx, "~", x + w - 10, y + 13, 14, dark, 800);
+        } else if (d.r[k] > 1) {
+            for (let i = 0; i < d.r[k]; i++) box(ctx, x + w / 2 - d.r[k] * 4 + i * 8 + 1.5, y + h / 2 - 7, 4, 14, 2, dark);
+        }
+        if (d.p[k] < 1) text(ctx, Math.round(d.p[k] * 100) + "%", x + w - 14, y + h - 9, 9, dark, 800);
+    }
+
+    function noteLabel(d: TrackSteps, k: number, t: number): string {
+        if (t === TEXTURE) return (d.n[k] > 0 ? "+" : "") + d.n[k];
+        const song = session.song();
+        const name = degreeName(song.root, song.scale, d.n[k]);
+        const chord = t === SYNTH && d.c[k] !== "t" ? { 7: "7", s: "s", 9: "9", 1: "'", t: "" }[d.c[k]] : "";
+        return name + chord;
+    }
+
+    /* {{{ Gestures */
+    function setStep(d: TrackSteps, k: number, v: number): void {
+        d.v[k] = v;
+        if (!v) return;
+        d.p[k] = 1;
+        d.r[k] = 1;
+        if (store.track >= BASS && !d.l[k]) d.l[k] = 1;
+    }
+
+    /* A step that is set says how it sounds, while nothing plays */
+    function audition(d: TrackSteps, k: number): void {
+        if (!store.playing) store.preview(store.track, d.n[k], d.c[k]);
+    }
+
+    function down(x: number, y: number, id: number | string): void {
+        const k = at(x, y);
+        if (k < 0) return;
+        const d = steps(), mode = props.mode;
+        session.checkpoint();
+        const g: Gesture = { k, x, y, from: 0, paint: null, last: k };
+        gestures.set(id, g);
+        if (mode === "on") {
+            g.paint = d.v[k] ? 0 : 0.75;
+            setStep(d, k, g.paint);
+            if (g.paint) audition(d, k);
+        } else if (mode === "accent") {
+            d.v[k] = d.v[k] === 0 ? 1 : d.v[k] >= 1 ? 0.42 : d.v[k] > 0.6 ? 1 : 0.75;
+        } else {
+            if (!d.v[k]) setStep(d, k, 0.75);
+            if (mode === "chance") d.p[k] = d.p[k] >= 1 ? 0.75 : d.p[k] >= 0.75 ? 0.5 : d.p[k] >= 0.5 ? 0.25 : 1;
+            else if (mode === "roll") d.r[k] = (d.r[k] % 4) + 1;
+            else if (mode === "slide") d.s[k] = d.s[k] ? 0 : 1;
+            else if (mode === "type") {
+                d.c[k] = CHORD_TYPES[(CHORD_TYPES.findIndex((c) => c.id === d.c[k]) + 1) % CHORD_TYPES.length].id;
+                audition(d, k);
+            } else {
+                g.from = mode === "len" ? d.l[k] : d.n[k];
+                if (mode === "note") audition(d, k);
+            }
+        }
+        store.changed();
+    }
+
+    function move(x: number, y: number, id: number | string): void {
+        const g = gestures.get(id);
+        if (!g) return;
+        const d = steps(), mode = props.mode;
+        if (mode === "on" && g.paint !== null) {
+            const k = at(x, y);
+            if (k >= 0 && k !== g.last) { g.last = k; setStep(d, k, g.paint); store.changed(); }
+        } else if (mode === "len") {
+            const v = Math.max(1, Math.min(16, g.from + Math.round((g.y - y + x - g.x) / 18)));
+            if (v !== d.l[g.k]) { d.l[g.k] = v; store.changed(); }
+        } else if (mode === "note") {
+            const [low, high] = store.track === TEXTURE ? [-12, 12] : [-7, 14];
+            const v = Math.max(low, Math.min(high, g.from + Math.round((g.y - y) / 14)));
+            if (v !== d.n[g.k]) { d.n[g.k] = v; audition(d, g.k); store.changed(); }
+        }
+    }
+    /* }}} */
+
+    let remove = () => {};
+    onMounted(() => {
+        const el = plot.value!;
+        el.paint = paint;
+        remove = addSurface({ element: el, down, move, up: (_x, _y, id) => { gestures.delete(id); } });
+        watchEffect(() => {
+            void [store.revision, store.track, store.scene, store.step, store.playing];
+            el.requestPaint();
+        });
+    });
+    onUnmounted(() => remove());
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexDirection: "column" },
+    grid: { flexGrow: 1, width: "100%" }
+</style>

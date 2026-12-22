@@ -1,0 +1,24 @@
+<template>
+    <section n-for="tab in tabs" :key="tab.id" class="tab" :background-color="store.tab === tab.id ? '#242434' : 'rgba(0, 0, 0, 0)'" @click="store.tab = tab.id">
+        <span class="label" :color="store.tab === tab.id ? '#f1edfa' : '#8f8ba8'">{{ tab.label }}</span>
+        <section class="mark" :background-color="store.tab === tab.id ? '#e8c77a' : 'rgba(0, 0, 0, 0)'"></section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGroove } from "../store.ts";
+
+    const store = useGroove();
+    const tabs = [
+        { id: "steps", label: "Steps" }, { id: "pads", label: "Pads" }, { id: "keys", label: "Keys" },
+        { id: "sound", label: "Sound" }, { id: "fx", label: "FX" }, { id: "mix", label: "Mix" }
+    ];
+</script>
+
+<style>
+    ":host": { flexDirection: "row", height: 50, padding: 3, gap: 2, radius: 16, backgroundColor: "#0d0d14",
+               borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.08)" },
+    tab: { flexGrow: 1, flexBasis: 0, alignItems: "center", justifyContent: "center", radius: 12, gap: 3 },
+    label: { fontSize: 12, fontWeight: 700, height: 15, textAlign: "center", width: "100%" },
+    mark: { width: 18, height: 3, radius: 1.5 }
+</style>

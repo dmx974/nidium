@@ -1,0 +1,69 @@
+<template>
+    <section class="row">
+        <pk-button n-for="t in targets" :key="t.track" theme="black" shape="key" :size="44" :label="t.label" :checked="store.keyTarget === t.track" :color="color" @toggle="aim(t.track, $el)"></pk-button>
+        <pk-button theme="black" shape="key" :size="44" label="Rec" :checked="store.recording" color="#ff5d5d" @toggle="record($el)"></pk-button>
+    </section>
+    <section class="row">
+        <pk-button theme="black" shape="key" :size="44" label="<" :momentary="true" @toggle="$event.on && transpose(-1)"></pk-button>
+        <pk-button theme="black" shape="key" :size="44" :label="tonality" :momentary="true" @toggle="$event.on && nextScale()"></pk-button>
+        <pk-button theme="black" shape="key" :size="44" label=">" :momentary="true" @toggle="$event.on && transpose(1)"></pk-button>
+        <pk-button n-if="store.keyTarget === 8" theme="black" shape="key" :size="44" label="Slide" :checked="store.keySlide" color="#e8c77a" @toggle="store.keySlide = $event.on"></pk-button>
+        <pk-button n-else-if="store.keyTarget === 9" theme="black" shape="key" :size="44" :label="chord" :momentary="true" @toggle="$event.on && nextChord()"></pk-button>
+    </section>
+    <section class="boards">
+        <scale-keys :octave="1" :key-width="keyWidth" :key-height="keyHeight"></scale-keys>
+        <scale-keys :octave="0" :key-width="keyWidth" :key-height="keyHeight"></scale-keys>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { sendSong, song } from "../audio/session.ts";
+    import { CHORD_TYPES, NOTE_NAMES, SCALES } from "../audio/theory.ts";
+    import { BASS, SYNTH, TEXTURE, TRACKS } from "../data/tracks.ts";
+    import type { ScaleName } from "../data/types.ts";
+    import { useGroove } from "../store.ts";
+
+    const store = useGroove();
+    const targets = [{ track: BASS, label: "Bass" }, { track: SYNTH, label: "Chords" }, { track: TEXTURE, label: "Sample" }];
+    const color = computed(() => TRACKS[store.keyTarget].color);
+    const tonality = computed(() => NOTE_NAMES[store.song().root % 12] + " " + store.song().scale);
+    const chord = computed(() => CHORD_TYPES.find((c) => c.id === store.keyChord)!.label);
+    /* A key is at least the 44 points a finger needs */
+    const keyWidth = computed(() => Math.floor(Math.min(88, store.layout.contentWidth / 8)));
+    const keyHeight = computed(() => Math.floor(Math.max(56, Math.min(200, (store.layout.contentHeight - 2 * 44 - 3 * 8 - 2 * 12 - 6) / 2))));
+
+    function aim(track: number, button: any): void {
+        store.keyTarget = track;
+        nextTick(() => { button.checked = store.keyTarget === track; });
+    }
+
+    function record(button: any): void {
+        store.toggleRecord();
+        nextTick(() => { button.checked = store.recording; });
+    }
+
+    /* The key of the pattern: its sampler texture is tuned to it, so everything is sent again */
+    function transpose(by: number): void {
+        store.edit(() => {
+            const s = song();
+            s.root = 24 + ((s.root - 24 + by + 12) % 12);
+        });
+        sendSong();
+    }
+
+    function nextScale(): void {
+        const names = Object.keys(SCALES) as ScaleName[];
+        store.edit(() => { const s = song(); s.scale = names[(names.indexOf(s.scale) + 1) % names.length]; });
+    }
+
+    function nextChord(): void {
+        const i = CHORD_TYPES.findIndex((c) => c.id === store.keyChord);
+        store.keyChord = CHORD_TYPES[(i + 1) % CHORD_TYPES.length].id;
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, gap: 8 },
+    row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 44 },
+    boards: { flexDirection: "column", flexGrow: 1, justifyContent: "space-evenly", alignItems: "center" }
+</style>

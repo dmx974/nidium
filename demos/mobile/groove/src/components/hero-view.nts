@@ -1,0 +1,82 @@
+<template>
+    <section class="hero">
+        <section ref="sky" class="sky"></section>
+        <transport-bar />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { levels, bridge } from "../audio/bridge.ts";
+    import { useGroove } from "../store.ts";
+    import { Visualizer } from "../visual/visualizer.ts";
+
+    /* The sky follows the sound: a loop of its own, asleep when nothing has moved for a while */
+    const store = useGroove();
+    const sky = ref<NidiumElement | null>(null);
+    let visual: Visualizer | null = null;
+    let running = false, alive = true, last = 0, restUntil = 0;
+    let frames = 0, spent = 0, skip = false;
+
+    function fit(): void {
+        const el = sky.value!, d = el.getDimensions();
+        if (!visual || !(d.width > 0) || (d.width === visual.canvas.width && d.height === visual.canvas.height)) return;
+        visual.size(d.width, d.height);
+    }
+
+    function loop(t: number): void {
+        const dt = Math.min(0.1, (t - last) / 1000) || 0.016;
+        last = t;
+        const sounding = store.playing || levels.master[0] > 0.004 || levels.master[1] > 0.004;
+        const awake = sounding || performance.now() < restUntil;
+        if (visual && alive) {
+            fit();
+            if (store.playing) visual.beat = (visual.beat + dt * store.song().bpm / 60) % 1;
+            /* A machine that can't keep up draws one frame in two */
+            frames++;
+            if (!skip || frames & 1) visual.frame(skip ? dt * 2 : dt, sounding && !!bridge.graph);
+            if (frames > 30 && frames <= 90) spent += dt;
+            if (frames === 90) skip = spent / 60 > 0.024;
+        }
+        if (awake && alive) requestAnimationFrame(loop);
+        else running = false;
+    }
+
+    function wake(duration = 1500): void {
+        restUntil = Math.max(restUntil, performance.now() + duration);
+        if (running || !alive) return;
+        running = true;
+        last = performance.now();
+        requestAnimationFrame(loop);
+    }
+
+    onMounted(() => {
+        const el = sky.value!;
+        visual = new Visualizer(el);
+        const layout = store.layout;
+        visual.free = layout.two ? 0.86 : 1 - (store.insets.top + 56) / layout.heroHeight + 0.16;
+        visual.setHue(store.song().hue);
+        watch(() => [store.width, store.height, store.insets.top], () => {
+            const l = store.layout;
+            visual!.free = l.two ? 0.86 : 1 - (store.insets.top + 56) / l.heroHeight + 0.16;
+            wake();
+        });
+        watch(() => [store.index, store.revision], () => { visual!.setHue(store.song().hue); wake(); });
+        watch(() => store.playing, () => wake());
+        /* The kick lights the sun as it is heard */
+        watch(() => store.step, (step) => {
+            if (step < 0) return;
+            const tracks = store.song().scenes[store.scene].t;
+            if (tracks[0].v[step]) visual!.kick = tracks[0].v[step];
+            else if (tracks[1].v[step] || tracks[2].v[step]) visual!.kick = 0.35;
+            wake();
+        });
+        wake(5000);
+    });
+    onUnmounted(() => { alive = false; });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1 },
+    hero: { flexGrow: 1, flexDirection: "column" },
+    sky: { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

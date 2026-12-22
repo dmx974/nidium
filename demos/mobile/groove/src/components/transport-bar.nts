@@ -1,0 +1,35 @@
+<template>
+    <section class="bar" :style="{ marginTop: store.insets.top + 4, marginLeft: store.insets.left + 12 }">
+        <section class="title" :style="{ marginLeft: corner }" @click="store.library = true">
+            <span class="name">{{ name }}</span>
+            <span class="style">{{ detail }}</span>
+        </section>
+        <ui-button variant="secondary" size="icon" icon="ion-reply" style="width: 44, height: 44" :disabled="!store.undoable" @press="store.undo()"></ui-button>
+        <ui-button :variant="store.muted ? 'destructive' : 'secondary'" size="icon" :icon="store.muted ? 'ion-volume-mute' : 'ion-volume-high'" style="width: 44, height: 44" @press="store.toggleMuted()"></ui-button>
+        <pk-button shape="key" :size="44" :label="store.playing ? 'Stop' : 'Play'" :checked="store.playing" color="#e8c77a" @toggle="store.togglePlay()"></pk-button>
+    </section>
+    <section class="beats" :style="{ marginLeft: store.insets.left + 23 + corner }">
+        <section n-for="i in 4" :key="i" class="beat" :background-color="store.playing && store.step >= 0 && (store.step >> 2) === i - 1 ? '#ffffff' : 'rgba(255, 255, 255, 0.16)'"></section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGroove } from "../store.ts";
+
+    const store = useGroove();
+    /* The top left corner is left to the button that goes back to the home screen */
+    const corner = computed(() => (store.layout.two && store.insets.left > 20 ? 0 : 46));
+    const name = computed(() => store.song().name);
+    const detail = computed(() => store.song().style + "  " + store.song().bpm + " BPM");
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%" },
+    bar: { flexDirection: "row", alignItems: "center", gap: 6, height: 48, marginRight: 12 },
+    title: { flexGrow: 1, flexShrink: 1, height: 44, paddingLeft: 11, justifyContent: "center", radius: 13,
+             backgroundColor: "rgba(12, 12, 20, 0.6)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
+    name: { fontSize: 15, fontWeight: 800, color: "#f1edfa", height: 19, whiteSpace: "nowrap" },
+    style: { fontSize: 11, color: "#8f8ba8", height: 14, whiteSpace: "nowrap" },
+    beats: { flexDirection: "row", gap: 5, height: 4, marginTop: 4 },
+    beat: { width: 8, height: 4, radius: 2 }
+</style>

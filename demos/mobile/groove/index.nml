@@ -1,0 +1,71 @@
+<!--
+    Groove, a pocket groovebox: eleven tracks, sixteen steps, eight patterns. Everything it plays is
+    synthesized when it starts. Double-click this file, or run nidium index.nml.
+-->
+<application safearea="manual">
+    <meta>
+        <title>Groove</title>
+        <viewport>402x874</viewport>
+        <minsize>360x360</minsize>
+        <resizable>true</resizable>
+        <identifier>org.nidium.mobile.groove</identifier>
+        <statusbar>light</statusbar>
+        <orientation>portrait landscape</orientation>
+        <access>../../audio/lib</access>
+    </meta>
+
+    <assets>
+        <!-- The knobs, faders, meters and keys of the audio demos -->
+        <script src="../../audio/lib/plugin-ui.js"></script>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/hero-view.nts" />
+    <component src="src/components/transport-bar.nts" />
+    <component src="src/components/scene-bar.nts" />
+    <component src="src/components/tab-bar.nts" />
+    <component src="src/components/track-chips.nts" />
+    <component src="src/components/step-grid.nts" />
+    <component src="src/components/drum-pads.nts" />
+    <component src="src/components/scale-keys.nts" />
+    <component src="src/components/mix-strip.nts" />
+    <component src="src/components/pattern-sheet.nts" />
+    <component src="src/components/toast-note.nts" />
+    <component src="src/pages/steps-page.nts" />
+    <component src="src/pages/pads-page.nts" />
+    <component src="src/pages/keys-page.nts" />
+    <component src="src/pages/sound-page.nts" />
+    <component src="src/pages/fx-page.nts" />
+    <component src="src/pages/mix-page.nts" />
+
+    <script setup lang="ts">
+        import { useGroove } from "./src/store.ts";
+
+        /* One column upright; the hero and the scenes on the left when the window is wide */
+        const store = useGroove();
+        const layout = computed(() => store.layout);
+        const bottom = computed(() => Math.max(store.insets.bottom, 8));
+    </script>
+
+    <layout>
+        <view style="backgroundColor: '#07070b'" :flex-direction="layout.two ? 'row' : 'column'">
+            <section style="flexDirection: 'column'" :width="layout.two ? layout.leftWidth : '100%'" :height="layout.two ? '100%' : layout.heroHeight + 52">
+                <hero-view></hero-view>
+                <scene-bar style="marginLeft: 12, marginRight: 12" :margin-left="store.insets.left + 12" :margin-bottom="layout.two ? bottom : 0"></scene-bar>
+            </section>
+            <section style="flexDirection: 'column', flexGrow: 1, flexShrink: 1" :padding-left="layout.two ? 10 : store.insets.left + 12" :padding-right="layout.two ? store.insets.right + 10 : store.insets.right + 12" :padding-top="layout.two ? store.insets.top + 6 : 0" :padding-bottom="bottom">
+                <section style="flexDirection: 'column', flexGrow: 1, flexShrink: 1, paddingBottom: 8">
+                    <steps-page n-if="store.tab === 'steps'"></steps-page>
+                    <pads-page n-else-if="store.tab === 'pads'"></pads-page>
+                    <keys-page n-else-if="store.tab === 'keys'"></keys-page>
+                    <sound-page n-else-if="store.tab === 'sound'"></sound-page>
+                    <fx-page n-else-if="store.tab === 'fx'"></fx-page>
+                    <mix-page n-else></mix-page>
+                </section>
+                <tab-bar></tab-bar>
+            </section>
+            <toast-note style="position: 'absolute', left: 0, width: '100%', alignItems: 'center'" :top="store.height - bottom - 120"></toast-note>
+            <pattern-sheet n-if="store.library"></pattern-sheet>
+        </view>
+    </layout>
+</application>

@@ -1,0 +1,13 @@
+{
+  "name": "nidium-groove",
+  "version": "1.0.0",
+  "description": "A pocket groovebox: drum machine, bass, synth, sampler and mixer, all synthesized",
+  "identifier": "org.nidium.mobile.groove",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check",
+    "test": "nidium-cli test"
+  },
+  "targets": ["macos", "linux", "win64", "ios"],
+  "dependencies": {}
+}

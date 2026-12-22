@@ -1,0 +1,57 @@
+<template>
+    <section class="sheet" :width="store.width" :height="store.height" :padding-top="store.insets.top + 8" :padding-bottom="Math.max(store.insets.bottom, 10)">
+        <section class="head">
+            <span class="title">Patterns</span>
+            <ui-button variant="secondary" style="height: 44" @press="store.library = false">Done</ui-button>
+        </section>
+        <section class="cards">
+            <section n-for="(pattern, i) in patterns" :key="pattern.name" class="card" :width="cardWidth" :height="cardHeight" :background-color="tints[i]" :border-color="store.index === i ? colors[i] : 'rgba(255, 255, 255, 0.1)'" @click="store.loadPattern(i)">
+                <span class="name">{{ pattern.name }}</span>
+                <span class="detail">{{ pattern.style }}  {{ pattern.bpm }}</span>
+            </section>
+        </section>
+        <section class="actions">
+            <ui-button variant="secondary" style="height: 44" @press="store.save()">Save</ui-button>
+            <ui-button variant="secondary" style="height: 44" @press="store.restore()">Load</ui-button>
+            <ui-button variant="secondary" style="height: 44" @press="store.factoryReset()">Reset</ui-button>
+            <ui-button style="height: 44" @press="store.export()">Export WAV</ui-button>
+            <ui-button variant="outline" style="height: 44" @press="store.haptics = !store.haptics">{{ store.haptics ? "Haptics on" : "Haptics off" }}</ui-button>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { TRACKS } from "../data/tracks.ts";
+    import { useGroove } from "../store.ts";
+    import { alpha } from "../ui/draw.ts";
+    import * as session from "../audio/session.ts";
+
+    /* The eight patterns, and the files */
+    const store = useGroove();
+    const colors = [7, 6, 1, 0, 5, 8, 9, 2].map((t) => TRACKS[t].color);
+    const tints = colors.map((c) => alpha(c, 0.28));
+    const patterns = computed(() => {
+        void store.revision;
+        return session.session.bank.map((s) => ({ name: s.name, style: s.style, bpm: s.bpm }));
+    });
+    const columns = computed(() => (store.layout.two ? 4 : 2));
+    const cardWidth = computed(() => (store.width - 32 - store.insets.left - store.insets.right - (columns.value - 1) * 10) / columns.value);
+    const cardHeight = computed(() => {
+        const rows = 8 / columns.value;
+        const room = store.height - store.insets.top - store.insets.bottom - 56 - 8 - (store.layout.two ? 52 : 156) - 20;
+        return Math.max(52, Math.min(112, (room - (rows - 1) * 10) / rows));
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0 },
+    sheet: { flexDirection: "column", justifyContent: "space-between", paddingLeft: 16, paddingRight: 16,
+             backgroundColor: "#07070b" },
+    head: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 48 },
+    title: { width: 200, fontSize: 24, fontWeight: 800, color: "#f1edfa", marginLeft: 48, height: 36, lineHeight: 36 },
+    cards: { flexDirection: "row", flexWrap: "wrap", gap: 10, justifyContent: "flex-start" },
+    card: { flexDirection: "column", justifyContent: "center", paddingLeft: 12, radius: 16, borderWidth: 2 },
+    name: { fontSize: 15, fontWeight: 800, color: "#f1edfa", height: 20 },
+    detail: { fontSize: 11, color: "#c9c5dc", height: 15 },
+    actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "flex-start" }
+</style>

@@ -1,0 +1,37 @@
+<template>
+    <section class="row">
+        <pk-button theme="black" shape="key" :size="44" label="Mute keys" :checked="!soloing" color="#ff5d5d" @toggle="choose(false, $el)"></pk-button>
+        <pk-button theme="black" shape="key" :size="44" label="Solo keys" :checked="soloing" color="#ffd24d" @toggle="choose(true, $el)"></pk-button>
+    </section>
+    <section class="desk">
+        <section n-for="(row, r) in rows" :key="r + '-' + row.length" class="line">
+            <mix-strip n-for="t in row" :key="t" :track="t" :length="length" :soloing="soloing"></mix-strip>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGroove } from "../store.ts";
+
+    /* Eleven channels and the master, on one line when there is room for them, else on two */
+    const store = useGroove();
+    const soloing = ref(false);
+    const columns = computed(() => (store.layout.contentWidth >= 12 * 54 ? 12 : 6));
+    const rows = computed(() => {
+        const all = Array.from({ length: 12 }, (_, i) => i);
+        return columns.value === 12 ? [all] : [all.slice(0, 6), all.slice(6)];
+    });
+    const length = computed(() => Math.floor(Math.max(40, (store.layout.contentHeight - 52) / rows.value.length - 6 - 30 - 24)));
+
+    function choose(solo: boolean, button: any): void {
+        soloing.value = solo;
+        nextTick(() => { button.checked = soloing.value === solo; });
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, gap: 8 },
+    row: { flexDirection: "row", justifyContent: "center", gap: 10, height: 44 },
+    desk: { flexDirection: "column", flexGrow: 1, gap: 6 },
+    line: { flexDirection: "row", flexGrow: 1, flexBasis: 0, gap: 4 }
+</style>
