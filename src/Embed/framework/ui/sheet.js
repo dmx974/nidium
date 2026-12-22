@@ -25,7 +25,15 @@
         const side = options.side || "right";
         const vertical = side == "top" || side == "bottom";
         const win = O.windowSize();
-        const size = options.size || (vertical ? Math.round(win.height * 0.4) : 380);
+        /* What the system covers of the edges it touches (a phone whose application draws there : zeros otherwise) */
+        const covered = Object.assign({ top: 0, right: 0, bottom: 0, left: 0 }, window.safeAreaInsets);
+        const insets = {
+            top: side == "bottom" ? 0 : covered.top, right: side == "left" ? 0 : covered.right,
+            bottom: side == "top" ? 0 : covered.bottom, left: side == "right" ? 0 : covered.left
+        };
+        /* What it asks for is what it shows, and it's never larger than the window */
+        const size = Math.min((options.size || (vertical ? Math.round(win.height * 0.4) : 380)) + insets[side],
+                              vertical ? win.height : win.width);
         const dismissible = options.dismissible !== false;
 
         const backdrop = O.backdrop();
@@ -36,6 +44,10 @@
         panel.title = options.title || "";
         panel.description = options.description || "";
         const s = panel.style;
+        panel.insets = insets;
+        s.paddingLeft = panel.padding + insets.left;
+        s.paddingRight = panel.padding + insets.right;
+        s.paddingBottom = panel.padding + insets.bottom;
         s.position = "absolute";
         s.width = vertical ? win.width : size;
         s.height = vertical ? size : win.height;
@@ -53,7 +65,7 @@
         let body = options.body;
         if (typeof body == "string") {
             body = O.textBody(body);
-            body.style.height = UI.wrapText(options.body, panel.cardWidth - 48, { fontSize: 14 }).length * 21;
+            body.style.height = UI.wrapText(options.body, panel.cardWidth - insets.left - insets.right - 48, { fontSize: 14 }).length * 21;
         }
         if (body) {
             body.style.flexGrow = 1;

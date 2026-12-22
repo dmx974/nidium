@@ -11,8 +11,9 @@
     A file is loaded the first time something it adds is read: a tag
     (Elements["ui-button"], what <ui-button> and UI.create() ask for) or a name
     of UI (UI.Button, UI.dialog()). Loading the 77 files at startup cost 40 ms.
-    FILES is what each one adds, [names added to UI, names added to Elements],
-    and the "UI kit" test checks that the table is complete.
+    FILES is what each one adds, [names added to UI, names added to Elements,
+    names added to UI.Overlays], and the "UI kit" test checks that the table is
+    complete.
 */
 load("embed://framework/ui/base.js");
 
@@ -69,7 +70,7 @@ load("embed://framework/ui/base.js");
     "stepper": [ "Stepper", "ui-stepper" ],
     "tooltip": [ "TooltipBubble tooltip Tooltip", "ui-tooltip-bubble ui-tooltip" ],
     "popover": [ "Overlays PopoverPanel popover Popover", "ui-popover-panel ui-popover" ],
-    "dialog": [ "DialogSurface dialog Dialog", "ui-dialog-surface ui-dialog" ],
+    "dialog": [ "DialogSurface dialog Dialog", "ui-dialog-surface ui-dialog", "Surface actionsRow textBody backdrop" ],
     "sheet": [ "sheet Sheet", "ui-sheet" ],
     "dropdown-menu": [ "MenuPanel menu DropdownMenu", "ui-menu-panel ui-dropdown-menu" ],
     "context-menu": [ "contextMenu ContextMenu", "ui-context-menu" ],
@@ -115,6 +116,13 @@ load("embed://framework/ui/base.js");
         } catch (e) {
             /* One component that fails does not take the others with it */
             console.error(`framework/ui/${file}.js : ${e}`);
+        }
+
+        /* What the other files add to UI.Overlays, which this one makes: a sheet uses the backdrop of the dialogs */
+        if (file == "popover") {
+            for (const other in FILES) {
+                for (const name of (FILES[other][2] || "").split(" ")) if (name) lazy(UI.Overlays, name, other);
+            }
         }
     }
 

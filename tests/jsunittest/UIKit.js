@@ -74,6 +74,54 @@ Tests.register("A file of the UI kit loads whatever the global load() became", f
     }
 });
 
+/* What a file adds to UI.Overlays is in the table too: a sheet opened before any dialog had no backdrop */
+Tests.register("The overlays of the UI kit load what they share", function() {
+    const table = UI.files();
+
+    for (const file in table) {
+        if (file == "popover") {
+            continue; /* It makes UI.Overlays */
+        }
+        const source = File.readSync("embed://framework/ui/" + file + ".js", { encoding: "utf8" });
+        const listed = (table[file][2] || "").split(" ");
+        for (const [, name] of source.matchAll(/\bO\.(\w+)\s*=(?!=)/g)) {
+            Assert(listed.includes(name), "UI.Overlays." + name + " is in the table, for " + file + ".js");
+        }
+        for (const name of listed) {
+            if (name) Assert.equal(typeof UI.Overlays[name], "function", "UI.Overlays." + name);
+        }
+    }
+});
+
+Tests.registerAsync("A sheet keeps out of what the system covers, and in the window", function(next) {
+    const before = window.safeAreaInsets;
+    const plain = UI.sheet({ side: "left", size: 200, title: "Title" });
+
+    window._systemEvent("safearea", 20, 5, 34, 7);
+    const covered = window.safeAreaInsets;
+    const sheet = UI.sheet({ side: "left", size: 200, title: "Title" });
+    const large = UI.sheet({ side: "right", size: 100000 });
+
+    setTimeout(() => {
+        try {
+            const s = sheet.panel.style;
+            /* (the top is 0 here: the application is already under it, unless it says safearea="manual") */
+            Assert.equal(s.paddingTop, plain.panel.style.paddingTop + covered.top, "the title is under the status bar");
+            Assert.equal(s.paddingBottom, 24 + 34, "the bottom");
+            Assert.equal(s.paddingLeft, 24 + 7, "the side it touches");
+            Assert.equal(s.width, 200 + 7, "is as much wider");
+            Assert.equal(s.paddingRight, 24, "not the other one");
+            Assert.equal(large.panel.style.width, window.innerWidth, "never larger than the window");
+        } finally {
+            plain.close();
+            sheet.close();
+            large.close();
+            window._systemEvent("safearea", before.top, before.right, before.bottom, before.left);
+            setTimeout(next, 300);
+        }
+    }, 50);
+}, 5000);
+
 /*
     The files of the kit are loaded when something they add is read: the table of
     framework/ui/index.js must list every tag and every name of UI that a file adds.

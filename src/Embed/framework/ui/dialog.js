@@ -52,6 +52,8 @@
             this.radius = UI.theme.radius + 4;
             this.padding = 24;
             this.cardWidth = 440;
+            /* What the system covers of a panel that touches the edges of the window (a sheet on a phone) */
+            this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
             const s = this.style;
             s.flexDirection = "column";
             s.gap = 16;
@@ -72,7 +74,7 @@
         }
 
         headerLines() {
-            const width = this.cardWidth - this.padding * 2 - (this.closable ? 28 : 0);
+            const width = this.cardWidth - this.insets.left - this.insets.right - this.padding * 2 - (this.closable ? 28 : 0);
             return {
                 title: this.title ? UI.wrapText(this.title, width, titleFont()) : [],
                 description: this.description ? UI.wrapText(this.description, width, descFont()) : []
@@ -80,33 +82,35 @@
         }
 
         measure() {
-            const { title, description } = this.headerLines();
+            /* Asked by the constructor of the component, before this one has set anything */
             if (!this.closeButton) {
                 return;
             }
+            const { title, description } = this.headerLines();
             let header = title.length * 24 + (description.length ? 6 + description.length * 19 : 0);
-            this.style.paddingTop = this.padding + header + (header ? 4 : 0);
-            this.closeButton.style.left = this.cardWidth - 30 - 12;
-            this.closeButton.style.top = 12;
+            this.style.paddingTop = this.insets.top + this.padding + header + (header ? 4 : 0);
+            this.closeButton.style.left = this.cardWidth - this.insets.right - 30 - 12;
+            this.closeButton.style.top = this.insets.top + 12;
         }
 
         paint(ctx, w, h) {
             const t = UI.theme;
             O.paintCard(ctx, w, h, { radius: this.radius, background: t.card, shadow: 40 });
             const { title, description } = this.headerLines();
-            let y = this.padding;
+            const x = this.insets.left + this.padding;
+            let y = this.insets.top + this.padding;
             ctx.textBaseline = "middle";
             UI.setFont(ctx, titleFont());
             ctx.fillStyle = t.cardForeground;
             for (const line of title) {
-                ctx.fillText(line, this.padding, y + 12);
+                ctx.fillText(line, x, y + 12);
                 y += 24;
             }
             y += 6;
             UI.setFont(ctx, descFont());
             ctx.fillStyle = t.mutedForeground;
             for (const line of description) {
-                ctx.fillText(line, this.padding, y + 9.5);
+                ctx.fillText(line, x, y + 9.5);
                 y += 19;
             }
         }
