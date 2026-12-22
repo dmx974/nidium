@@ -46,6 +46,8 @@ FieldDoc( "Image.src", """What to load: the path or the URL of an image file, a 
 
 The bytes are copied, and the `load` or `error` event is fired later, as for a path. Giving another value before the event replaces what was being loaded.
 
+`null` gives the pixels back at once: a picture that was only read to make a texture of it holds them until the image is collected otherwise, and the next ones wait for the room (256 MB of decoded pixels, then a picture is decoded by its first draw).
+
 Reading `src` gives the path, or `undefined` for bytes.""",
     SeesDocs( "Image.src|Image.heigth|Image.width" ),
     [ExampleDoc( """var bytes = File.readSync("logo.png");   // an ArrayBuffer
@@ -55,7 +57,7 @@ img.onload = function() {
 };
 img.src = bytes;""")],
     IS_Dynamic, IS_Public, IS_ReadWrite,
-    "string|File|ArrayBuffer|ArrayBufferView",
+    "string|File|ArrayBuffer|ArrayBufferView|null",
     "unknown"
 )
 

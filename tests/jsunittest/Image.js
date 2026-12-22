@@ -343,3 +343,27 @@ Tests.registerAsync("Image.src (more pictures than the budget of decoded pixels)
         }, 300);
     }, 5000);
 })();
+
+Tests.registerAsync("Image.src = null gives the pixels back", function(next) {
+    const bytes = File.readSync("images/colors.png"), img = new Image();
+    let loads = 0;
+    img.onload = function() {
+        if (++loads > 1) {
+            Assert(img.width > 0, "the image is loaded again");
+            next();
+            return;
+        }
+        const width = img.width;
+        Assert(width > 0, "the image is loaded");
+        img.src = null;
+        Assert(!img.width, "nothing is left of it");
+        /* One that is being decoded is dropped: only the next one fires */
+        img.src = bytes;
+        img.src = null;
+        setTimeout(function() {
+            Assert.equal(loads, 1, "what was dropped fired nothing");
+            img.src = bytes;
+        }, 200);
+    };
+    img.src = bytes;
+}, 5000);

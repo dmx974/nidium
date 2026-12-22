@@ -348,6 +348,21 @@ bool JSImage::JSSetter_src(v8::Isolate *cx, v8::Local<v8::Value> vp)
         delete(m_Path);
         m_Path = nullptr;
     }
+    if (vp->IsNull()) {
+        /*
+            Its pixels are given back now, not once the collector finds the image dead : a picture that
+            was read to make a texture of it has nothing else to do, and what it holds of the budget
+            (kPinnedBudget) is what the next ones need to be decoded by a worker.
+        */
+        this->cancelLoad();
+        this->unroot();
+        delete m_Image;
+        m_Image = nullptr;
+        ReleasePinned(m_Pinned);
+        m_Pinned = 0;
+
+        return true;
+    }
     if (vp->IsObject()) {
         v8::Local<v8::Object> bytesObj = vp.As<v8::Object>();
         if (bytesObj->IsArrayBuffer()
