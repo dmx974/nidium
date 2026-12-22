@@ -1,0 +1,24 @@
+<template>
+    <section class="stage">
+        <channel-strip n-for="number in strips" :key="number" :number="number" />
+        <grain class="grain"></grain>
+        <sliding-panel n-for="number in panels" :key="number" :number="number" />
+        <light class="light" :style="{ left: store.lamp.x - LIGHT / 2, top: store.lamp.y - LIGHT / 2 }"></light>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { LIGHT, PANELS, STRIPS } from "../../../shared/console.js";
+    import { useConsole } from "../store.ts";
+
+    const store = useConsole();
+    const strips = Array.from({ length: STRIPS }, (_, number) => number);
+    const panels = Array.from({ length: PANELS }, (_, number) => number);
+</script>
+
+<style>
+    ":host": { width: 1920, height: 1000, flexShrink: 0 },
+    stage: { width: 1920, height: 1000, overflow: false, backgroundColor: "#dcdee1", fontFamily: "Segoe UI" },
+    light: { position: "relative", width: 4000, height: 4000 },
+    grain: { position: "relative", left: 0, top: 0, width: 1920, height: 1000 }
+</style>

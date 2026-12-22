@@ -1,0 +1,25 @@
+<!-- The page of index.html on the DOM of nidium: the same script, the same stylesheets -->
+<application dom="standard">
+    <meta>
+        <title>Console: HTML</title>
+        <viewport>1920x1080</viewport>
+        <identifier>com.nidium.benchmarks.console.html</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script type="module" src="app.js"></script>
+    </assets>
+
+    <layout>
+        <link rel="stylesheet" href="../shared/console.css"/>
+        <link rel="stylesheet" href="../shared/materials.css"/>
+        <div class="header">
+            <div id="title" class="title"></div>
+            <div class="version">HTML + CSS</div>
+            <div id="stats" class="stats"></div>
+        </div>
+        <div id="stage" class="stage"></div>
+    </layout>
+</application>

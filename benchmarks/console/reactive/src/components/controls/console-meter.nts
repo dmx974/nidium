@@ -1,0 +1,20 @@
+<template>
+    <span
+        n-for="(segment, i) in segments"
+        :key="i"
+        class="segment"
+        :style="{ left: x, top: segment.y - 3, backgroundColor: i < lit ? segment.color : SEGMENT_OFF }"></span>
+</template>
+
+<script setup lang="ts">
+    import { SEGMENTS, SEGMENT_OFF, segmentColor, segmentPlace } from "../../../../shared/console.js";
+
+    defineProps({ x: { type: Number, required: true }, lit: { type: Number, required: true } });
+
+    const segments = Array.from({ length: SEGMENTS }, (_, i) => ({ y: segmentPlace(i).y, color: segmentColor(i) }));
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0 },
+    segment: { position: "relative", width: 4, height: 12 }
+</style>

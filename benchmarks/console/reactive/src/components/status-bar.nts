@@ -1,0 +1,24 @@
+<template>
+    <section class="header">
+        <span class="title">{{ title }}</span>
+        <span class="version">Reactive nidium: store + .nts components</span>
+        <span class="stats">{{ rate }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { PANELS, STRIPS } from "../../../shared/console.js";
+    import { useConsole } from "../store.ts";
+
+    const store = useConsole();
+    const title = PANELS ? `${PANELS} panels sliding over ${STRIPS} strips` : `${STRIPS} channel strips`;
+    const rate = computed((): string => `${store.stats.fps} fps, ${store.stats.ms} ms`);
+</script>
+
+<style>
+    ":host": { width: 1920, height: 80, flexShrink: 0 },
+    header: { width: 1920, height: 80, backgroundColor: "#23272e", fontFamily: "Segoe UI" },
+    title: { position: "relative", left: 28, top: 14, width: 900, height: 28, lineHeight: 28, fontSize: 20, color: "#e8ebef" },
+    version: { position: "relative", left: 28, top: 44, width: 900, height: 20, lineHeight: 20, fontSize: 13, color: "#98a2b1" },
+    stats: { position: "relative", left: 1592, top: 26, width: 300, height: 28, lineHeight: 28, fontSize: 18, textAlign: "right", color: "#35e07a" }
+</style>

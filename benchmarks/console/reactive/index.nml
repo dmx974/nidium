@@ -1,0 +1,37 @@
+<!-- The console, with the reactive platform of nidium: a typed store and .nts components -->
+<application>
+    <meta>
+        <title>Console: reactive nidium</title>
+        <titlebar>system</titlebar>
+        <viewport>1920x1080</viewport>
+        <identifier>com.nidium.benchmarks.console.reactive</identifier>
+        <access>../shared</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script src="../shared/surface.js"></script>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/status-bar.nts" />
+    <component src="src/components/console-stage.nts" />
+    <component src="src/components/channel-strip.nts" />
+    <component src="src/components/sliding-panel.nts" />
+    <component src="src/components/controls/console-knob.nts" />
+    <component src="src/components/controls/console-key.nts" />
+    <component src="src/components/controls/console-fader.nts" />
+    <component src="src/components/controls/console-meter.nts" />
+    <component src="src/components/controls/console-slider.nts" />
+
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#c4c7cb" }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <status-bar />
+            <console-stage />
+        </view>
+    </layout>
+</application>

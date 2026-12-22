@@ -1,0 +1,11 @@
+{
+  "name": "console-reactive",
+  "version": "0.1.0",
+  "description": "The console with the reactive platform of nidium",
+  "identifier": "com.nidium.benchmarks.console.reactive",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check"
+  },
+  "dependencies": {}
+}

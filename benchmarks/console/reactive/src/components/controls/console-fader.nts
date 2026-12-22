@@ -1,0 +1,24 @@
+<template>
+    <span class="slot" :style="{ boxShadow: relief.slot }"></span>
+    <span class="fill" :style="{ top: 293 + top, height: 182 - top, backgroundColor: accent }"></span>
+    <span class="cap" :style="{ top: 281 + top, boxShadow: relief.cap }"><span class="mark"></span></span>
+</template>
+
+<script setup lang="ts">
+    import { capTop } from "../../../../shared/console.js";
+
+    const props = defineProps({
+        value: { type: Number, required: true },
+        accent: { type: String, required: true },
+        relief: { type: Object, required: true }
+    });
+    const top = computed((): number => capTop(props.value));
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0 },
+    slot: { position: "relative", left: 5, top: 281, width: 6, height: 196, radius: 3, backgroundColor: "#15181d" },
+    fill: { position: "relative", left: 7, width: 2, radius: 1 },
+    cap: { position: "relative", left: 1, width: 14, height: 24, radius: 2.5, backgroundColor: "#3b424e" },
+    mark: { position: "relative", left: 1, top: 11, width: 12, height: 2, backgroundColor: "#f2f4f7" }
+</style>

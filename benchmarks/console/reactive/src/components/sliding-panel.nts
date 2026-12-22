@@ -1,0 +1,25 @@
+<template>
+    <section class="panel" :style="{ left: state.x, top: state.y, boxShadow: relief.panel }">
+        <span class="title">Channel processor {{ number + 1 }}</span>
+        <console-knob n-for="(value, i) in state.knobs" :key="i" :place="panelKnobPlace(i)" :value="value" :accent="accent" :relief="relief" />
+        <console-slider n-for="(value, i) in state.sliders" :key="i" :place="panelSliderPlace(i)" :value="value" :accent="accent" :relief="relief" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { PANEL_HEIGHT, PANEL_WIDTH, panelAccentOf, panelAt, panelKnobPlace, panelSliderPlace, type PanelState } from "../../../shared/console.js";
+    import { panelRelief, type Relief } from "../relief.ts";
+    import { useConsole } from "../store.ts";
+
+    const props = defineProps({ number: { type: Number, required: true } });
+    const store = useConsole();
+    const accent = panelAccentOf(props.number);
+    const state = computed((): PanelState => panelAt(props.number, store.frame));
+    const relief = computed((): Relief => panelRelief(state.value.x + PANEL_WIDTH / 2, state.value.y + PANEL_HEIGHT / 2, store.lamp));
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0 },
+    panel: { position: "relative", width: 460, height: 250, radius: 12, backgroundColor: "rgba(226, 229, 233, 0.62)", backdropFilter: "blur(12px)" },
+    title: { position: "relative", left: 18, top: 10, width: 300, height: 20, lineHeight: 20, fontSize: 13, color: "#2c323c" }
+</style>

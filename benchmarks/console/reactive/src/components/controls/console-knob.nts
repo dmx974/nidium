@@ -1,0 +1,31 @@
+<template>
+    <section class="knob" :style="{ left: place.x, top: place.y }">
+        <span n-for="(led, i) in LED_PLACES" :key="i" class="led" :style="{ left: led.x, top: led.y, backgroundColor: i < lit ? accent : LED_OFF }"></span>
+        <span class="skirt" :style="{ boxShadow: relief.skirt }"></span>
+        <span class="body" :style="{ boxShadow: relief.body }">
+            <span class="dimple" :style="{ left: dimple.x, top: dimple.y, boxShadow: relief.dimple }"></span>
+        </span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { LED_OFF, LED_PLACES, dimplePlace, litLeds } from "../../../../shared/console.js";
+
+    const props = defineProps({
+        place: { type: Object, required: true },
+        value: { type: Number, required: true },
+        accent: { type: String, required: true },
+        relief: { type: Object, required: true }
+    });
+    const lit = computed((): number => litLeds(props.value));
+    const dimple = computed(() => dimplePlace(props.value));
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0 },
+    knob: { position: "relative", width: 28, height: 28 },
+    led: { position: "relative", width: 3, height: 3, radius: 1.5 },
+    skirt: { position: "relative", left: 3, top: 3, width: 22, height: 22, radius: 11, backgroundColor: "#c3c7cc" },
+    body: { position: "relative", left: 5, top: 5, width: 18, height: 18, radius: 9, backgroundColor: "#e9ebed" },
+    dimple: { position: "relative", width: 6, height: 6, radius: 3, backgroundColor: "#c9ccd1" }
+</style>

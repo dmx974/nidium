@@ -1,0 +1,19 @@
+<template>
+    <span class="key" :style="{ left: place.x, top: place.y, backgroundColor: lit ? accent : BUTTON_OFF, boxShadow: relief.key }">{{ place.label }}</span>
+</template>
+
+<script setup lang="ts">
+    import { BUTTON_OFF } from "../../../../shared/console.js";
+
+    defineProps({
+        place: { type: Object, required: true },
+        lit: { type: Boolean, required: true },
+        accent: { type: String, required: true },
+        relief: { type: Object, required: true }
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0 },
+    key: { position: "relative", width: 13, height: 13, radius: 3, lineHeight: 13, fontSize: 8, textAlign: "center", color: "#f2f4f7" }
+</style>
