@@ -9,6 +9,7 @@
 #include <memory>
 #include <vector>
 
+#include "Graphics/BoxBatch.h"
 #include "Graphics/CanvasContext.h"
 #include "Graphics/SkiaContext.h"
 
@@ -62,9 +63,11 @@ struct BoxStyle
 /*
     The context of a canvas that is a box of CSS (CanvasHandler::setBox()) :
     it paints a background, borders, shadows, an outline and a text from a
-    style, and nothing of it is JS. It only keeps what it painted, a record
-    the frame draws in the window like the one of a 2D context without
-    surface : a box that was never shown has none.
+    style, and nothing of it is JS. It only keeps what the frame draws in the
+    window : the quads of its style (BoxBatch), and a record of its text like
+    the one of a 2D context without surface. All of it is in the record when
+    the quads can't be used (another style, a canvas that is transformed or
+    translucent). A box that was never shown has none.
 */
 class BoxContext : public CanvasContext
 {
@@ -84,6 +87,13 @@ public:
     }
 
     void paint() override;
+
+    /*
+        What the frame draws without a record of the style : its quads, and
+        the record of its text or null. False when it's to be composed as any
+        context (composePicture()).
+    */
+    bool composeQuads(const std::vector<BoxQuad> **quads, sk_sp<SkPicture> *text, SkRect *area, uint64_t *content) const;
 
     sk_sp<SkPicture> composePicture(double opacity, bool *flat) override;
     sk_sp<SkImage> composeImage(Composed *info) override;
@@ -111,11 +121,19 @@ public:
 
 private:
     static void PaintStyle(SkiaContext *skia, const BoxStyle &style, double width, double height);
+    /* The record of the text, after the one of the style if |whole| */
+    void record(bool whole);
 
     std::shared_ptr<const BoxStyle> m_Style;
     std::shared_ptr<Paragraph> m_Text;
     float m_ScaleX = 1, m_ScaleY = 1;
     CanvasRecord m_Record;
+    /* The quads of the style, when they can draw it. |m_Record| only has the text then, unless |m_Whole| */
+    std::vector<BoxQuad> m_Quads;
+    bool m_Batched = false, m_Whole = false;
+    /* What quads can change : the canvas with its coating, in pixels. Another number each time it's painted */
+    SkRect m_Area      = SkRect::MakeEmpty();
+    uint64_t m_Content = 0;
 };
 
 } // namespace Graphics

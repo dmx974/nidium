@@ -131,6 +131,36 @@ void BoxContext::PaintStyle(SkiaContext *skia, const BoxStyle &style, double wid
 void BoxContext::paint()
 {
     float width, height, left, top;
+    static uint64_t s_Content = 0;
+
+    if (!m_Handler || !m_Handler->getDimensions(&width, &height, &left, &top)) {
+        return;
+    }
+
+    const float coating = m_Handler->p_Coating;
+
+    m_Quads.clear();
+    m_Batched = BoxBatch::IsEnabled() && m_ScaleX == 1 && m_ScaleY == 1
+                && (!m_Style || BoxBatch::Quads(*m_Style, { coating * m_PixelRatio, coating * m_PixelRatio }, width, height,
+                                                m_PixelRatio, &m_Quads));
+    /* As SkiaContext::CreateRecording() */
+    m_Area    = SkRect::MakeWH(ceilf(std::max(width + coating * 2, 1.f) * m_PixelRatio),
+                               ceilf(std::max(height + coating * 2, 1.f) * m_PixelRatio));
+    m_Content = ++s_Content;
+
+    this->record(!m_Batched);
+}
+
+void BoxContext::record(bool whole)
+{
+    float width, height, left, top;
+
+    m_Whole  = whole;
+    m_Record = CanvasRecord();
+
+    if (!whole && !(m_Text && m_Text->hasText())) {
+        return;
+    }
 
     if (!m_Handler || !m_Handler->getDimensions(&width, &height, &left, &top)) {
         return;
@@ -148,7 +178,7 @@ void BoxContext::paint()
         skia->scale(m_ScaleX, m_ScaleY);
     }
 
-    if (m_Style) {
+    if (m_Style && whole) {
         PaintStyle(skia.get(), *m_Style, width, height);
     }
 
@@ -165,8 +195,27 @@ void BoxContext::paint()
     m_Record = skia->record().draws > 0 ? skia->takeRecord() : CanvasRecord();
 }
 
+bool BoxContext::composeQuads(const std::vector<BoxQuad> **quads, sk_sp<SkPicture> *text, SkRect *area, uint64_t *content) const
+{
+    if (!m_Batched || m_Whole || (m_Quads.empty() && !m_Record.picture)) {
+        return false;
+    }
+
+    *quads   = &m_Quads;
+    *text    = m_Record.picture;
+    *area    = m_Area;
+    *content = m_Content;
+
+    return true;
+}
+
 sk_sp<SkPicture> BoxContext::composePicture(double opacity, bool *flat)
 {
+    if (m_Batched && !m_Whole && !m_Quads.empty()) {
+        /* Asked for the whole of it : it stays so until it's painted again */
+        this->record(true);
+    }
+
     *flat = !m_Record.needsLayer();
 
     /* Costly to draw again, it's kept as an image : composeImage() has it */

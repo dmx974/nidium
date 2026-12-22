@@ -37,6 +37,7 @@
 #include "Binding/JSPath2D.h"
 #include "Binding/JSTextLayout.h"
 
+#include "Graphics/BoxContext.h"
 #include "Graphics/CanvasHandler.h"
 #include "Graphics/SkiaContext.h"
 #include "Graphics/GLHeader.h"
@@ -1087,7 +1088,18 @@ bool Context::frame(bool draw)
                 key.kind   |= 8;
                 key.content = 1;
             }
-        } else if ((item.picture = canvasctx->composePicture(com.opacity, &item.flat))) {
+        } else if (com.handler->getBoxContext() && !com.transformed
+                   && com.handler->getBoxContext()->composeQuads(&item.quads, &item.picture, &area, &key.content)
+                   && (com.opacity >= 1.0 || (item.quads->size() == 1 && !item.picture))) {
+            /* A box of CSS : its style is drawn with the other boxes, then its text */
+            key.kind |= 32;
+
+            area.offset(com.left * ratio, com.top * ratio);
+
+            if (clipHere && !area.intersect(item.clip)) {
+                area.setEmpty();
+            }
+        } else if ((item.quads = nullptr, item.picture = canvasctx->composePicture(com.opacity, &item.flat))) {
             /* Another record each time something is drawn */
             key.kind |= 2;
             key.content = item.picture->uniqueID();
@@ -1685,87 +1697,11 @@ bool Context::frame(bool draw)
                 canvas->clipRRect(windowRR, SkClipOp::kIntersect, true);
             }
 
-            for (size_t i = 0; i < compList.size(); i++) {
+            /* Draws a canvas over what was drawn before it */
+            auto drawCanvas = [&](size_t i) {
                 const ComposeContext &com = compList[i];
                 CanvasContext *canvasctx  = com.handler->m_Context;
                 Composed &item            = composed[i];
-
-                if (area && !SkIRect::Intersects(item.bounds, *area)) {
-                    /* Not in this part of the window */
-                    continue;
-                }
-
-                m_Stats.composed++;
-
-                if (item.effect) {
-                    drawImages();
-
-                    BackgroundEffect::Backdrop apart;
-                    /* |fresh| : with nothing of what was kept, nor anything kept */
-                    BackgroundEffect::Backdrop &kept = fresh ? apart : com.handler->backdrop();
-
-                    if (!item.backdrop.isEmpty()
-                        && (fresh || item.under == 0 || kept.signature != item.under || !kept.image)) {
-                        kept.image     = item.effect->filter(canvas->getSurface(), item.backdrop, ratio, &kept);
-                        kept.signature = item.under;
-
-                        if (!fresh) {
-                            m_BackdropCount++;
-                        }
-                    }
-
-                    canvas->save();
-
-                    if (com.needClip && item.transformed) {
-                        /* In the space of its clip */
-                        canvas->setMatrix(item.clipMatrix);
-                        canvas->clipRect(item.clip, !item.clipMatrix.isIdentity());
-                        canvas->resetMatrix();
-                    } else if (com.needClip) {
-                        canvas->clipRect(item.clip);
-                    }
-
-                    /* From the points of the box to the pixels of the window */
-                    SkMatrix toWindow = item.transformed ? item.matrix : SkMatrix::I();
-                    SkMatrix fromWindow;
-
-                    toWindow.preTranslate(item.effectBox.left(), item.effectBox.top());
-                    toWindow.preScale(ratio, ratio);
-
-                    if (toWindow.invert(&fromWindow)) {
-                        /*
-                            What was read stays where it was in the window, whatever the transformation of
-                            the canvas is : only its shape follows it
-                        */
-                        fromWindow.preTranslate(item.backdrop.left(), item.backdrop.top());
-
-                        canvas->concat(toWindow);
-                        item.effect->draw(canvas, item.effectBox.width() / ratio, item.effectBox.height() / ratio,
-                                          com.handler->getBackgroundRadius(),
-                                          item.backdrop.isEmpty() ? nullptr : kept.image, fromWindow,
-                                          static_cast<float>(com.opacity));
-                    }
-
-                    canvas->restore();
-                }
-
-                if (item.late && !item.image && !item.hidden && canvasctx) {
-                    /*
-                        Its image is made of what the window shows by now, its own effect included : once
-                        for the frame, the part that draws it has all of what it reads (see the areas)
-                    */
-                    CanvasContext::Backdrop reads;
-
-                    drawImages();
-
-                    reads.window     = canvas->getSurface();
-                    reads.windowSize = windowSize;
-                    reads.rect       = item.reads;
-                    reads.at         = item.readsAt;
-                    reads.under      = item.readsUnder;
-
-                    item.image = canvasctx->composeLate(reads);
-                }
 
                 /* |needClip| : the clip of the canvas is to be applied by what draws it */
                 auto drawItem = [&](bool needClip) {
@@ -1955,7 +1891,7 @@ bool Context::frame(bool draw)
 
                 if (!item.transformed) {
                     drawItem(effectiveNeedClip);
-                    continue;
+                    return;
                 }
 
                 /* Transformed : fast path when unclipped, else clip in clip space */
@@ -1965,7 +1901,7 @@ bool Context::frame(bool draw)
                     drawItem(false);
                     drawImages();
                     canvas->resetMatrix();
-                    continue;
+                    return;
                 }
 
                 canvas->save();
@@ -1975,7 +1911,134 @@ bool Context::frame(bool draw)
                 drawItem(false);
                 drawImages();
                 canvas->restore();
+            };
+
+            /* The boxes that wait, and what waits because it's over them (see BoxBatch) */
+            auto drawWaiting = [&]() {
+                if (!m_Boxes.empty()) {
+                    drawImages();
+                    m_Boxes.flush(canvas, drawCanvas, drawImages);
+                }
+            };
+
+            m_Boxes.begin(canvas->getBaseLayerSize());
+
+            for (size_t i = 0; i < compList.size(); i++) {
+                const ComposeContext &com = compList[i];
+                CanvasContext *canvasctx  = com.handler->m_Context;
+                Composed &item            = composed[i];
+
+                if (area && !SkIRect::Intersects(item.bounds, *area)) {
+                    /* Not in this part of the window */
+                    continue;
+                }
+
+                m_Stats.composed++;
+
+                /* What reads the window, has a matrix or its own OpenGL program : everything before it is drawn */
+                const bool alone = item.effect || item.late || item.transformed
+                                   || !(item.box || item.quads || item.picture || item.image || item.empty);
+
+                if (alone) {
+                    drawWaiting();
+                }
+
+                if (item.effect) {
+                    drawImages();
+
+                    BackgroundEffect::Backdrop apart;
+                    /* |fresh| : with nothing of what was kept, nor anything kept */
+                    BackgroundEffect::Backdrop &kept = fresh ? apart : com.handler->backdrop();
+
+                    if (!item.backdrop.isEmpty()
+                        && (fresh || item.under == 0 || kept.signature != item.under || !kept.image)) {
+                        kept.image     = item.effect->filter(canvas->getSurface(), item.backdrop, ratio, &kept);
+                        kept.signature = item.under;
+
+                        if (!fresh) {
+                            m_BackdropCount++;
+                        }
+                    }
+
+                    canvas->save();
+
+                    if (com.needClip && item.transformed) {
+                        /* In the space of its clip */
+                        canvas->setMatrix(item.clipMatrix);
+                        canvas->clipRect(item.clip, !item.clipMatrix.isIdentity());
+                        canvas->resetMatrix();
+                    } else if (com.needClip) {
+                        canvas->clipRect(item.clip);
+                    }
+
+                    /* From the points of the box to the pixels of the window */
+                    SkMatrix toWindow = item.transformed ? item.matrix : SkMatrix::I();
+                    SkMatrix fromWindow;
+
+                    toWindow.preTranslate(item.effectBox.left(), item.effectBox.top());
+                    toWindow.preScale(ratio, ratio);
+
+                    if (toWindow.invert(&fromWindow)) {
+                        /*
+                            What was read stays where it was in the window, whatever the transformation of
+                            the canvas is : only its shape follows it
+                        */
+                        fromWindow.preTranslate(item.backdrop.left(), item.backdrop.top());
+
+                        canvas->concat(toWindow);
+                        item.effect->draw(canvas, item.effectBox.width() / ratio, item.effectBox.height() / ratio,
+                                          com.handler->getBackgroundRadius(),
+                                          item.backdrop.isEmpty() ? nullptr : kept.image, fromWindow,
+                                          static_cast<float>(com.opacity));
+                    }
+
+                    canvas->restore();
+                }
+
+                if (item.late && !item.image && !item.hidden && canvasctx) {
+                    /*
+                        Its image is made of what the window shows by now, its own effect included : once
+                        for the frame, the part that draws it has all of what it reads (see the areas)
+                    */
+                    CanvasContext::Backdrop reads;
+
+                    drawImages();
+
+                    reads.window     = canvas->getSurface();
+                    reads.windowSize = windowSize;
+                    reads.rect       = item.reads;
+                    reads.at         = item.readsAt;
+                    reads.under      = item.readsUnder;
+
+                    item.image = canvasctx->composeLate(reads);
+                }
+
+                m_BoxQuads.clear();
+
+                const std::vector<BoxQuad> *quads = item.quads;
+
+                if (item.box && !item.transformed && BoxBatch::IsEnabled()
+                    && com.handler->boxQuads(ratio, static_cast<float>(com.opacity), &m_BoxQuads)) {
+                    quads = &m_BoxQuads;
+                }
+
+                if (quads) {
+                    m_Boxes.add(*quads, { com.left * ratio, com.top * ratio }, SkRect::Make(item.bounds),
+                                static_cast<float>(com.opacity));
+
+                    if (!item.quads || !item.picture) {
+                        continue;
+                    }
+                }
+
+                if (alone || m_Boxes.empty()) {
+                    drawCanvas(i);
+                } else {
+                    m_Boxes.wait(i, item.bounds);
+                }
             }
+
+            drawWaiting();
 
             drawImages();
             if (softRound) {

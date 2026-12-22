@@ -21,6 +21,7 @@
 #include "Binding/NidiumJS.h"
 #include "Binding/ThreadLocalContext.h"
 
+#include "Graphics/BoxBatch.h"
 #include "Graphics/GLResources.h"
 #include "Graphics/Geometry.h"
 
@@ -556,6 +557,8 @@ private:
         */
         bool box = false;
         SkRect boxArea = SkRect::MakeEmpty();
+        /* A box of CSS (BoxContext::composeQuads()) : its quads, |picture| is its text */
+        const std::vector<Graphics::BoxQuad> *quads = nullptr;
         /* A record that draws nothing over itself */
         bool flat = false;
         /*
@@ -592,6 +595,9 @@ private:
     };
 
     std::vector<Composition> m_Drawn;
+    /* The boxes of the frame that is drawn, and where the ones of a canvas are made */
+    Graphics::BoxBatch m_Boxes;
+    std::vector<Graphics::BoxQuad> m_BoxQuads;
     /*
         The lists of a frame are the same size as the one before : a frame
         takes these (its own locals), and gives them back when it ends. A

@@ -54,6 +54,7 @@ class Paragraph;
 class SkiaContext;
 class CanvasContext;
 class BoxContext;
+struct BoxQuad;
 class DisplayNode;
 class DisplayTree;
 struct BoxStyle;
@@ -897,6 +898,11 @@ public:
     {
         return m_HasBox;
     }
+    /* The box of CSS it was given (setBox(style, text)), which is its context, or null */
+    const BoxContext *getBoxContext() const
+    {
+        return m_Box.get();
+    }
     /* Composed as a box : no context */
     bool composesBox() const
     {
@@ -930,6 +936,11 @@ public:
         is drawn as a whole, translucent with a shadow (drawBox()).
     */
     bool drawPlainBox(SkCanvas *canvas, float ratio, float opacity, float x, float y) const;
+    /*
+        The same box as quads (BoxBatch), whose area starts at the origin.
+        Returns false for the one that is drawn as a whole (drawBox()).
+    */
+    bool boxQuads(float ratio, float opacity, std::vector<BoxQuad> *quads) const;
     /*
         What both draw : the shadow, the background and the border of the
         box, whose area starts at |x, y|, each with |opacity|

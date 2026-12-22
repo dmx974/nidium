@@ -648,4 +648,41 @@ Tests.registerAsync("NSS text shown after display none is broken for its width",
     });
 }, 2000);
 
+/*
+    The boxes nidium paints are drawn together (Graphics/BoxBatch), and what isn't one is drawn between
+    them : each pixel shows what comes last in the order of the elements, whoever painted it
+*/
+Tests.registerAsync("NSS boxes and what JS paints keep their order", function(next) {
+    const id = name("order"), SIZE = 60, COLORS = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff"];
+    /* For each row, who paints an element : one in two, one in three, two in four, one in two */
+    const NATIVE = [(i) => i % 2 === 0, (i) => i % 3 === 0, (i) => (i >> 1) % 2 === 0, (i) => i % 2 === 1];
+
+    create(`<section id="${id}" style="{position: 'relative', left: 0, top: 0, width: 200, height: 80}"></section>`, function(container) {
+        const box = find(container, id);
+
+        NATIVE.forEach((isNative, row) => COLORS.forEach((color, i) => {
+            /* A staircase : each one covers a part of the ones before */
+            const element = Elements.Create("span");
+
+            Object.assign(element.style, {
+                nativePaint: isNative(i), position: "relative", left: i * 10, top: row * 18, width: SIZE, height: 16, backgroundColor: color
+            });
+            box.add(element);
+        }));
+
+        readScreen(function(screen) {
+            try {
+                Assert.equal(box.getChildren().filter((element) => element.__nativeBox).length, 12, "One in two is painted by nidium");
+                NATIVE.forEach((isNative, row) => COLORS.forEach((color, i) => {
+                    const shown = screen(i * 10 + 5, row * 18 + 8).slice(0, 3);
+
+                    Assert.equal("#" + shown.map((v) => v.toString(16).padStart(2, "0")).join(""), color, `Row ${row}, element ${i}`);
+                }));
+            } finally {
+                done(container, next);
+            }
+        });
+    });
+}, 2000);
+
 })();

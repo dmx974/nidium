@@ -2015,6 +2015,55 @@ bool CanvasHandler::drawPlainBox(SkCanvas *canvas,
     return true;
 }
 
+bool CanvasHandler::boxQuads(float ratio, float opacity, std::vector<BoxQuad> *quads) const
+{
+    const Box &box     = m_FrameBox;
+    const bool shadow  = box.fills() && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
+    const float width  = this->getComputedWidth() * ratio;
+    const float height = this->getComputedHeight() * ratio;
+    const SkRect rect  = SkRect::MakeXYWH(p_Coating * ratio, p_Coating * ratio, width, height);
+
+    if (opacity < 1.0f && shadow) {
+        return false;
+    }
+
+    auto add = [&](BoxQuad::Kind kind, const SkRect &shape, float radius, uint32_t color, float reach) {
+        BoxQuad quad;
+
+        quad.kind   = kind;
+        quad.shape  = shape;
+        quad.box    = SkRect::MakeEmpty();
+        quad.radius = nidium_max(nidium_min(radius, nidium_min(shape.width(), shape.height()) / 2), 0.f);
+        quad.color  = color;
+        quad.bounds = SkRect::Make(shape.makeOutset(reach + 0.5f, reach + 0.5f).roundOut());
+        quads->push_back(quad);
+    };
+
+    if (shadow) {
+        const float sigma = BoxBlurToSigma(box.shadowBlur) * ratio;
+
+        /* Also under the box, which can be translucent : as much as it is */
+        add(BoxQuad::kShadow, rect.makeOffset(box.shadowX * ratio, box.shadowY * ratio), box.radius * ratio,
+            SkColorSetA(box.shadowColor, SkColorGetA(box.shadowColor) * SkColorGetA(box.background) / 255), sigma * 3);
+        quads->back().sigma = sigma;
+    }
+
+    if (box.fills()) {
+        add(BoxQuad::kFill, rect, box.radius * ratio, box.background, 0);
+    }
+
+    if (box.strokes()) {
+        /* Around the box */
+        const float line = box.borderWidth * ratio;
+
+        add(BoxQuad::kRing, rect.makeOutset(line, line), box.radius >= 0 ? box.radius * ratio + line : 0, box.borderColor, 0);
+        quads->back().box       = rect;
+        quads->back().boxRadius = nidium_max(nidium_min(box.radius * ratio, nidium_min(width, height) / 2), 0.f);
+    }
+
+    return true;
+}
+
 void CanvasHandler::paint()
 {
     Args arg;

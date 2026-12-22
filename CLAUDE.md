@@ -653,6 +653,15 @@ Other tools:
   shader that works out each pixel alone (`DrawAnalyticalShadow()`), on both paths: the blurred mask Skia
   makes otherwise is made for what is drawn of it, and a part of the window drawn again then differed from
   the whole by a level or two.
+  The boxes of a frame are drawn together (`Graphics/BoxBatch`, since 2026-12-22): the ones of the framework
+  (`CanvasHandler::boxQuads()`) and the ones of a `BoxStyle` (`BoxBatch::Quads()`, kept by the `BoxContext`, whose
+  record only has the text then) are quads, one per fill, border, outline and shadow, in one mesh of Skia whose
+  shader works out each pixel alone (the blur is a formula, no mask is made). A wall of 14 000 boxes with 15 500
+  shadows went from 122 ms of drawing to 10. What isn't a box (a text, an image, what JS paints) is put on levels
+  with them (`BoxBatch::add()`, `wait()`): on each level the boxes come first, and a canvas is on the lowest level
+  that keeps it over everything it covers. A canvas with an effect, a transformation or its own OpenGL program
+  ends the batch. Not in it, painted by Skia as before: a `BoxStyle` whose borders differ, a box that is
+  translucent and draws several things, a transformed one. `NIDIUM_NO_BOX_BATCH=1` draws every box so, to compare.
   A 2D canvas with `ownSurface = false` (every element of the framework but `<canvas>`) has no surface: its
   `SkiaContext` records what is drawn (`CreateRecording()`), and the frame draws the record on the window
   (`composePicture()`), clipped to the size the surface would have. Repainting it costs no render pass, and it has no
