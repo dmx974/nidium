@@ -147,8 +147,9 @@
             window.openFileDialog(["mp4", "mkv", "webm", "mov", "ogg", "avi", "m4v"], (files) => {
                 if (!files || !files.length) return;
                 let firstNew = null;
-                for (const fp of files) {
-                    const name = String(fp).split(/[\\/]/).pop() || fp;
+                for (const file of files) {
+                    const fp = file.filename;
+                    const name = fp.split(/[\\/]/).pop() || fp;
                     const id = "user-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
                     const entry = {
                         id,
