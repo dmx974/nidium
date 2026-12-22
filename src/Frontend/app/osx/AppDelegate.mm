@@ -74,16 +74,26 @@ namespace Nidium {
         return NO;
     }
 
-    NSURL *app = [[NSBundle mainBundle] bundleURL];
-    NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
+    /* By open(1), and without the variables of this one : what is opened inherits them, and would be hidden too */
+    NSMutableDictionary *environment = [[[[NSProcessInfo processInfo] environment] mutableCopy] autorelease];
 
-    configuration.createsNewApplicationInstance = YES;
+    for (NSString *name in [environment allKeys]) {
+        if ([name hasPrefix:@"NIDIUM_"]) {
+            [environment removeObjectForKey:name];
+        }
+    }
+
+    NSMutableArray *arguments = [NSMutableArray arrayWithObjects:@"-n", @"-a", [[NSBundle mainBundle] bundlePath], nil];
 
     if (url) {
-        [[NSWorkspace sharedWorkspace] openURLs:@[ url ] withApplicationAtURL:app configuration:configuration completionHandler:nil];
-    } else {
-        [[NSWorkspace sharedWorkspace] openApplicationAtURL:app configuration:configuration completionHandler:nil];
+        [arguments addObject:[url isFileURL] ? [url path] : [url absoluteString]];
     }
+
+    NSTask *task       = [[[NSTask alloc] init] autorelease];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+    task.arguments     = arguments;
+    task.environment   = environment;
+    [task launchAndReturnError:nil];
 
     return YES;
 }

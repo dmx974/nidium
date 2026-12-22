@@ -335,6 +335,9 @@ desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
 On macOS such a window is still the nidium that runs for the system, which gives it what the user opens (the
 application, an NML, a link) and starts no other: since 2026-12-22 it has another one opened for it
 (`giveToAnother:` in `AppDelegate.mm`). Until then nothing showed for as long as a test ran.
+What is opened inherits the variables of who opens it: `giveToAnother:` takes the `NIDIUM_*` ones out. And no
+window is restored by the system (`main.mm`): after a few crashes it asked "reopen its windows?" before anything
+of nidium ran, and a hidden one waited for the answer forever.
 `NIDIUM_DEVICE_PIXEL_RATIO=2` makes `window.devicePixelRatio` answer 2 (`JSWindow::JSGetter_devicePixelRatio()`,
 0.125 to 8), whatever the display has: a canvas that asks for that ratio gets as many pixels and is stretched
 to the window, which keeps its own. It's how what an application draws for a Retina display is looked at, and
@@ -1444,7 +1447,9 @@ headers from its root (`"include/core/SkCanvas.h"`).
 - An `Image` is decoded by a worker before its `load` event (`JSImage::DecodeTask()`: the pixels and their
   mipmaps, so that the first `drawImage()` only uploads them), within a budget of 256 MB of decoded pixels for
   the process (`kPinnedBudget`, given back when the `Image` goes or gets another `src`). Over it an image stays
-  lazy, decoded by its first draw, as all were. A file whose header reads and whose data is cut gives `error`
+  lazy, decoded by its first draw, as all were. `image.src = null` gives the
+  pixels back at once: what reads pictures only to make textures of them does it, or the next ones are decoded by
+  the frame that uploads them. A file whose header reads and whose data is cut gives `error`
   when it's decoded there, and `load` when it's over the budget.
 - Text: `Graphics::Paragraph` is the rich text of Skia (skparagraph: styles, line breaking, bidi, fonts with fallback,
   placeholders, shaped by HarfBuzz), exposed to JS as `Paragraph` and `TextStyle` (`Binding/JSParagraph.cpp`,
@@ -1609,6 +1614,9 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   the user kept there too, and the next start is a first one.
   An application asks for all its pipelines at the start, with `createRenderPipelineAsync()`, together: one asked after another waits
   for it, and one made by `createRenderPipeline()` stops everything meanwhile.
+  An application that goes (`document.run()`, the back button, a reload) leaves requests Dawn answers later, while
+  the next one runs: `JSWebGPU::Shutdown()` ends them before the engine goes (`Request::ended()`, which each callback
+  asks first; what Dawn gives is released). Until 2026-12-22 that ended the process (`tests/replace/run.sh`).
 - Errors: what the conversions refuse throws a `TypeError` at once; what Dawn refuses (validation) goes to
   the error scopes, then to the `uncapturederror` event of the device, then to the console
   (`WebGPU: ...`). The label of an object is in the messages: set them.
