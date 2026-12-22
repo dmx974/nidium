@@ -793,7 +793,8 @@ function camel(name) {
 /*
     :style : the properties of an object. One the object before had and this one hasn't goes back
     to what it is without it : the class, the style attribute, else the default of the element.
-    Nothing is read nor kept but the names until one goes.
+    Only what changed since is set : what a script gave the element meanwhile (an animation of its
+    opacity) stays when another property of the object changes.
 */
 const s_Styled = Symbol("TemplateStyle");
 const UNSET = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "flexBasis",
@@ -801,18 +802,26 @@ const UNSET = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "
 let s_Plain = null;            /* An element nothing was given to */
 
 function setStyle(el, value) {
-    const names = Object.keys(value);
-    const gone = (el[s_Styled] || []).filter((name) => !(name in value));
+    const before = el[s_Styled] || {}, now = { ...value };
+    const gone = Object.keys(before).filter((name) => !(name in now));
 
-    el[s_Styled] = names;
+    el[s_Styled] = now;
     if (gone.length) {
         s_Plain = s_Plain || Elements.Create("section");
         for (const name of gone) {
             el.style[name] = UNSET.has(name) ? undefined : s_Plain.style[name];
         }
+        /* The class is applied again, over what the object gives */
         restyle(el);
+        Object.assign(el.style, now);
+        return;
     }
-    Object.assign(el.style, value);
+    for (const name in now) {
+        /* An object (a list of margins) can have changed inside */
+        if (!(name in before) || before[name] !== now[name] || typeof now[name] == "object") {
+            el.style[name] = now[name];
+        }
+    }
 }
 
 function setProp(el, name, value) {
@@ -1044,6 +1053,22 @@ function place(parent, el, ref) {
 /* }}} */
 /* {{{ n-if / n-else-if / n-else */
 
+/* The elements of |nodes| with |scope|, for who puts them in a parent */
+function walkIn(scope, nodes, shadowRoot) {
+    const previous = s_Current;
+    s_Current = scope;
+    try {
+        return Template.walk(nodes, null, shadowRoot);
+    } finally {
+        s_Current = previous;
+    }
+}
+
+/* What a <template> of the markup groups : nodes, without an element around them */
+function grouped(node) {
+    return (NML.parse(textOf(node)) || []).filter((n) => n.type != "comment" && (n.type != "textNode" || n.text.trim()));
+}
+
 function mountIf(chain, parent, shadowRoot, scope, out) {
     const mark = anchor(shadowRoot, "n-if");
     parent ? parent.add(mark) : out.push(mark);
@@ -1060,7 +1085,7 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
         return Object.assign({}, n, { attributes });
     });
 
-    let shown = -1, el = null;
+    let shown = -1, el = null, group = null;     /* The anchor before a group */
     const owner = parent || mark;
     own(owner, () => R.watchEffect(() => {
         let which = -1;
@@ -1075,20 +1100,39 @@ function mountIf(chain, parent, shadowRoot, scope, out) {
         }
         shown = which;
         R.untrack(() => {
+            const p = mark.getParent();
             if (el) {
                 el.removeFromParent();
                 el = null;
             }
-            if (which >= 0) {
-                el = create(nodes[which], shadowRoot, scope);
-                const p = mark.getParent();
+            if (group) {
+                /* All there is up to the mark : its own n-if and n-for made some of it since */
                 if (p) {
-                    place(p, el, mark);
+                    for (let c = group, next; c && c !== mark; c = next) {
+                        next = c.getNextSibling();
+                        c.removeFromParent();
+                    }
                 } else {
-                    out.splice(out.indexOf(mark), 0, el);
+                    out.splice(out.indexOf(group), out.indexOf(mark) - out.indexOf(group));
                 }
-                createChildren(el, scope);
+                group = null;
             }
+            if (which < 0) {
+                return;
+            }
+            if (nodes[which].type == "template") {
+                group = anchor(shadowRoot, "group");
+                const made = [group, ...walkIn(scope, grouped(nodes[which]), shadowRoot)];
+                p ? made.forEach((c) => place(p, c, mark)) : out.splice(out.indexOf(mark), 0, ...made);
+                return;
+            }
+            el = create(nodes[which], shadowRoot, scope);
+            if (p) {
+                place(p, el, mark);
+            } else {
+                out.splice(out.indexOf(mark), 0, el);
+            }
+            createChildren(el, scope);
         });
     }));
 }
@@ -1112,7 +1156,16 @@ function mountFor(node, parent, shadowRoot, scope, out) {
     const attributes = Object.assign({}, a);
     delete attributes["n-for"];
     delete attributes[":key"];
-    const rowNode = Object.assign({}, node, { attributes });
+    let rowNode = Object.assign({}, node, { attributes });
+
+    if (node.type == "template") {
+        const inside = grouped(node);
+        if (inside.length != 1 || inside[0].type == "textNode") {
+            console.error(`Template: <template n-for="${a["n-for"]}"> : a row is one element, put them in a <section>`);
+            return;
+        }
+        rowNode = inside[0];
+    }
 
     const mark = anchor(shadowRoot, "n-for");
     parent ? parent.add(mark) : out.push(mark);

@@ -100,6 +100,15 @@ The UI kit components emit `press` for a click; plain elements (`<section>`, `<s
 
 Only the branch whose condition is true is in the tree. A branch that goes is removed with its bindings; one that comes is created again (its state is new).
 
+A `<template>` groups several elements under one condition, without an element around them:
+
+```xml
+<template n-if="user">
+    <span>{{ user.name }}</span>
+    <ui-button label="Sign out" @press="signOut()"></ui-button>
+</template>
+```
+
 ### `n-show`
 
 ```xml
@@ -117,7 +126,7 @@ Hides or shows the element: it stays in the tree, with its state. It sets `style
 <span n-for="n in 5">{{ n }}</span>
 ```
 
-One element per item of an array (or anything iterable), per property of an object (`value, key, index`), or per number from 1 to n. `in` and `of` are the same.
+One element per item (a `<template n-for>` takes the only element it has) of an array (or anything iterable), per property of an object (`value, key, index`), or per number from 1 to n. `in` and `of` are the same.
 
 With `:key`, the rows are keyed: when the list changes, a row whose key is still there is the same element (its state and its children stay, its variables change), the others are created or removed, and only the rows out of place move (a longest increasing subsequence: moving one row moves one element, a reverse moves n - 1). Without `:key`, the rows are matched by their index. 10 000 keyed rows: about 120 ms to create, 90 ms to reverse.
 

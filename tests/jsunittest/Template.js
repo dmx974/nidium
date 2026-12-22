@@ -348,6 +348,44 @@ Tests.registerAsync("Template ref= sets a ref to the element", function(next) {
     next();
 }, 2000);
 
+Tests.registerAsync("Template <template n-if> groups elements", async function(next) {
+    var on = TR.ref(true), more = TR.ref(false), list = TR.ref([1, 2]);
+    var box = TplMount('<section><span>first</span><template n-if="on"><span>a</span><template n-if="more"><span>b</span></template>' +
+                       '<template n-for="i in list"><span>{{ i }}</span></template></template><span n-else>none</span><span>last</span></section>',
+                       { on: on, more: more, list: list });
+    var texts = () => TplText(TplKids(box)[0]).join();
+
+    Assert.equal(texts(), "first,a,1,2,last");
+    more.value = true;
+    list.value = [1, 2, 3];
+    await TR.nextTick();
+    Assert.equal(texts(), "first,a,b,1,2,3,last");
+    on.value = false;
+    await TR.nextTick();
+    Assert.equal(texts(), "first,none,last");
+    on.value = true;
+    await TR.nextTick();
+    Assert.equal(texts(), "first,a,b,1,2,3,last");
+    box.removeFromParent();
+    next();
+}, 2000);
+
+Tests.registerAsync("Template :style only sets what changed", async function(next) {
+    var look = TR.ref({ width: 40, opacity: 1 });
+    var box = TplMount('<section><section :style="look"></section></section>', { look: look });
+    var el = TplKids(TplKids(box)[0])[0];
+
+    el.style.opacity = 0.5;             /* As an animation does */
+    look.value = { width: 60, opacity: 1 };
+    await TR.nextTick();
+    Assert.equal(el.style.width + " " + el.style.opacity, "60 0.5");
+    look.value = { width: 60, opacity: 0.8 };
+    await TR.nextTick();
+    Assert.equal(Math.round(el.style.opacity * 10), 8);
+    box.removeFromParent();
+    next();
+}, 2000);
+
 Tests.registerAsync("Template :style forgets what its object hasn't anymore", async function(next) {
     var look = TR.ref({ width: 50, height: 20, opacity: 0.5, backgroundColor: "#ff0000", left: 30, position: "relative", flexGrow: 1 });
     var box = TplMount('<section style="width: 300; height: 300; alignItems: \'flex-start\'"><section :style="look" class="h-8"><section style="width: 80; height: 10"></section></section></section>', { look: look });

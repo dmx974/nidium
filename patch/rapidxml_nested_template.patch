@@ -1,0 +1,71 @@
+--- a/rapidxml.hpp	2026-12-22 08:45:49
++++ b/rapidxml.hpp	2026-12-22 08:45:49
+@@ -2032,7 +2032,17 @@
+ 
+             text += 3;      // Skip ]]>
+             return cdata;
++        }
++        static bool starts_with(const Ch *text, const char *what)
++        {
++            for (; *what; ++text, ++what) {
++                if (*text != Ch(*what)) {
++                    return false;
++                }
++            }
++            return true;
+         }
++
+         template<int Flags>
+         xml_node<Ch> *parse_custom(Ch *&text, const char *tag)
+         {
+@@ -2063,17 +2073,31 @@
+                 Ch *value = text;
+ 
+                 int tag_len = strlen(tag);
+-                int tag_match = 0;
++                int depth = 0;
+ 
+-                while (tag_match != tag_len) {
+-                    tag_match = 0;
+-                    for (int i = 0; i < tag_len; i++) {
+-                        if (text[i] == Ch(tag[i])) {
+-                            tag_match++;
+-                        } else if (!text[0]) {
+-                            RAPIDXML_PARSE_ERROR("unexpected end of data", text);
+-                        } else {
+-                            ++text;
++                /*
++                    Up to the closing tag. A template can have others in its
++                    markup (<template n-if="...">) : theirs aren't its own.
++                */
++                for (;; ++text) {
++                    if (!text[0]) {
++                        RAPIDXML_PARSE_ERROR("unexpected end of data", text);
++                    }
++                    if (text[0] != Ch('<')) {
++                        continue;
++                    }
++                    if (starts_with(text, tag)) {
++                        if (depth-- == 0) {
++                            break;
++                        }
++                    } else if (tag[2] == 't' && starts_with(text, "<template")
++                               && (text[9] == Ch('>') || whitespace_pred::test(text[9]))) {
++                        const Ch *end = text;
++                        while (*end && *end != Ch('>')) {
++                            ++end;
++                        }
++                        if (end[-1] != Ch('/')) {
++                            ++depth;
+                         }
+                     }
+                 }
+@@ -2175,7 +2199,7 @@
+                 if (text[1] == Ch('e') && text[2] == Ch('m') &&
+                     text[3] == Ch('p') && text[4] == Ch('l') &&
+                     text[5] == Ch('a') && text[6] == Ch('t') &&
+-                    text[7] == Ch('e') && (text[8] == '>' || text[8] == ' '))
++                    text[7] == Ch('e') && (text[8] == '>' || whitespace_pred::test(text[8])))
+                 {
+                     return parse_custom<Flags>(text, "</template>");
+                 } 
