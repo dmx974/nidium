@@ -1,12 +1,12 @@
 /*
  * The meshes of the people on the GPU: the ones of the file, and finer ones for who is near, made from them when the game
- * starts (meshes/people/refine.ts). A look has four levels: the fine one, then the three of the file.
+ * starts, a little in each frame (meshes/people/refine.ts). A look has four levels: the fine one, then the three of the file.
  */
 import type { Gpu } from "./gpu.ts";
 import { Material, VERTEX_BYTES } from "./meshes/people/body-file.ts";
 import type { BodyFile, Level, Part } from "./meshes/people/body-file.ts";
-import { refine } from "./meshes/people/refine.ts";
-import type { Refining } from "./meshes/people/refine.ts";
+import { refining } from "./meshes/people/refine.ts";
+import type { Mesh, Refining } from "./meshes/people/refine.ts";
 import type { PeopleList } from "./people-list.ts";
 import { PeoplePictures, castsShadow } from "./people-pictures.ts";
 import { Target, scenePipeline } from "./pipelines.ts";
@@ -27,6 +27,8 @@ const FINEST: Partial<Record<Material, Refining>> = { ...FINE, [Material.Skin]: 
 /* A part, and its finest level once it's made */
 interface Drawn { readonly part: Part; readonly picture: string; fine: { readonly vertices: GPUBuffer; readonly indices: GPUBuffer; readonly count: number } | null }
 
+interface Waiting { readonly drawn: Drawn; readonly refining: Refining }
+
 export class PeopleMeshes {
     triangles = 0;
     /* By the number of a look twice, and one more for its body: what list.keys has over the level */
@@ -35,6 +37,8 @@ export class PeopleMeshes {
     private readonly materials: readonly Material[];
     private readonly color = new Map<Material, GPURenderPipeline>();
     private depth!: GPURenderPipeline;
+    private readonly waiting: Waiting[] = [];
+    private making: Generator<void, Mesh, void> | null = null;
 
     /* few: only who is played is made finer (a phone) */
     constructor(private readonly gpu: Gpu, private readonly file: BodyFile, private readonly pictures: PeoplePictures, private readonly few: boolean) {
@@ -53,13 +57,22 @@ export class PeopleMeshes {
         ]);
         this.depth = depth;
         materials.forEach((material, i) => this.color.set(material, colors[i]));
-        /* The others are made one after the other while the game runs: a part takes some milliseconds */
-        const waiting: [Drawn, Partial<Record<Material, Refining>>][] = [];
-        const near = new Set(first);
-        for (const side of near) for (const drawn of sides[side]) this.make(drawn, FINEST);
-        if (!this.few) sides.forEach((side, i) => { if (!near.has(i)) for (const drawn of side) waiting.push([drawn, FINE]); });
-        const next = (): void => { const one = waiting.shift(); if (one) { this.make(...one); setTimeout(next, 30); } };
-        setTimeout(next, 1000);
+        /* Who is played first; nothing waits for them: until then a look is seen as the file has it */
+        const near = new Set(first), add = (side: number, how: Partial<Record<Material, Refining>>): void => { for (const drawn of sides[side]) { const refining = how[drawn.part.material]; if (refining) this.waiting.push({ drawn, refining }); } };
+        for (const side of near) add(side, FINEST);
+        if (!this.few) sides.forEach((_, side) => { if (!near.has(side)) add(side, FINE); });
+    }
+
+    /* Goes on with the finer levels, for about that many milliseconds: once a frame */
+    work(milliseconds: number): void {
+        const { waiting } = this, end = performance.now() + milliseconds;
+        while (waiting.length && performance.now() < end) {
+            this.making ??= this.start(waiting[0]);
+            const { done, value } = this.making.next();
+            if (!done) continue;
+            this.keep(waiting.shift()!.drawn, value);
+            this.making = null;
+        }
     }
 
     draw(pass: GPURenderPassEncoder, list: PeopleList, shadow: boolean): void {
@@ -99,10 +112,13 @@ export class PeopleMeshes {
         pass.setIndexBuffer(fine ? fine.indices : this.indices, "uint16");
     }
 
-    private make(drawn: Drawn, how: Partial<Record<Material, Refining>>): void {
-        const { gpu, file } = this, { material, base, vertices, levels: [{ first, count }] } = drawn.part, refining = how[material];
-        if (!refining || drawn.fine) return;
-        const mesh = refine({ vertices: file.vertices.slice(base * VERTEX_BYTES, (base + vertices) * VERTEX_BYTES), indices: file.indices.slice(first, first + count) }, refining);
+    private start({ drawn: { part: { base, vertices, levels: [{ first, count }] } }, refining: how }: Waiting): Generator<void, Mesh, void> {
+        const { file } = this;
+        return refining({ vertices: file.vertices.slice(base * VERTEX_BYTES, (base + vertices) * VERTEX_BYTES), indices: file.indices.slice(first, first + count) }, how);
+    }
+
+    private keep(drawn: Drawn, mesh: Mesh): void {
+        const { gpu } = this;
         drawn.fine = { vertices: gpu.buffer("a finer body", mesh.vertices.byteLength, GPUBufferUsage.VERTEX, mesh.vertices), indices: gpu.buffer("triangles of a finer body", mesh.indices.byteLength, GPUBufferUsage.INDEX, even(mesh.indices)), count: mesh.indices.length };
     }
 }

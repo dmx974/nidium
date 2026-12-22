@@ -18,6 +18,8 @@ export const SUITS: readonly string[] = ["fsuit", "msuit"];
 /* What a print can be on */
 export const PRINTED: readonly string[] = ["f001", "f008", "f003", "fparty", "m008", "m018", "m020"];
 export const FLOWERED: readonly string[] = ["f001", "f008", "fparty", "m008"];
+/* The heads whose hair is in tight curls: nothing runs along it, for the light to shine on */
+export const CURLED: readonly string[] = ["m004"];
 export enum Print { None, Stripes, Flowers, Checks }
 
 export const TOPS: readonly Color[] = [

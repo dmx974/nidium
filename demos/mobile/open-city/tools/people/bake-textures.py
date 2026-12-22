@@ -91,6 +91,8 @@ def washed(image, name):
     return Image.fromarray(np.clip(c * (1 + (np.clip(clean / np.maximum(wide, 8), 0.8, 1.9) - 1) * much[..., None]), 0, 255).astype(np.uint8))
 
 
+# Whose hair passes for a skin in the shade; and from where down (across, down) there are only locks in the picture
+LOCKS = {"fsuit": ((0.34, 0.5, 0.9, 1), (0.69, 0.715, 0.615, 0.605)), "fguard": ((0.34, 0.46, 1), (0.83, 0.835, 0.585)), "m004": ((0, 1), (1, 1))}
 # Whose hair is as light as its skin, in places
 FAIR = {"f001", "fguard", "fparty", "fsuit", "m004"}
 
@@ -147,6 +149,10 @@ def main():
             if part == "head" and name not in FAIR:
                 # What is as light as a skin isn't dark hair, whatever its hue (a temple in the light, a neck)
                 is_skin |= d[..., 0] > -16
+            if part == "head" and name in LOCKS:
+                # What is much darker and less red as well is hair: a shadow leaves a skin its red
+                v, u = np.mgrid[0:1024, 0:1024] / 1024
+                is_skin &= ((d[..., 0] > -15) | (d[..., 1] > -7)) & ((u < 0.34) | (v < np.interp(u, *LOCKS[name])))
             mask = Image.fromarray((is_skin * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(9)).filter(ImageFilter.GaussianBlur(1))
             n = np.asarray((bump.convert("RGB") if bump else Image.new("RGB", (64, 64), (128, 128, 255))).resize((1024, 1024), Image.LANCZOS)).copy()
             s = np.asarray((shine.convert("L") if shine else Image.new("L", (64, 64), 40)).resize((1024, 1024), Image.LANCZOS), np.float32)

@@ -21,6 +21,8 @@ const { platform } = require("OS");
 const LEVELS = [0.9, 0.32, 0.1], LEVEL_COUNT = 4;
 /* Meters from the player where nobody casts a shadow anymore */
 const SHADOWS = 60;
+/* Milliseconds a frame gives to the finer levels while they are made, in the first seconds */
+const REFINES = 3;
 
 export class PeoplePass {
     readonly people: GPUBuffer;
@@ -67,6 +69,7 @@ export class PeoplePass {
     }
 
     send(scene: Scene): void {
+        this.meshes.work(REFINES);
         const { queue } = this.gpu.device, { people, peopleCount } = scene, { seen, casting, wardrobe } = this;
         seen.clear(); casting.clear();
         this.meshes.triangles = 0;

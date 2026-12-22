@@ -5,7 +5,7 @@
  */
 import { Outfit, P } from "../../person-record.ts";
 import type { BodyHead, Color, Dye, Look, Named } from "./body-file.ts";
-import { BOTTOMS, CLOTHES, FLOWERED, HAIRS, PRINTED, Print, SKINS, SUITS, SUIT_CLOTHS, TOPS } from "./closet.ts";
+import { BOTTOMS, CLOTHES, CURLED, FLOWERED, HAIRS, PRINTED, Print, SKINS, SUITS, SUIT_CLOTHS, TOPS } from "./closet.ts";
 
 /*
  * What the shaders read of somebody (the struct Dress of people-dress.ts), four numbers each: between the eyes, and
@@ -92,6 +92,7 @@ export class Wardrobe {
         dresses[o + At.belt] = face.belt; dresses[o + At.belt + 3] = +!head.woman;
         dresses.set(top, o + At.top); dresses.set(bottom, o + At.bottom);
         dresses.set(tone(head.skin), o + At.headTone); dresses.set(tone(body.skin), o + At.bodyTone); dresses.set(hair, o + At.hair);
+        dresses[o + At.hair + 3] = +CURLED.includes(head.name);
     }
 
     /* Nobody has the face of somebody else, nor its waist; most are close to the middle. Gives the height */

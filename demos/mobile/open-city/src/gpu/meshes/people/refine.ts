@@ -3,6 +3,9 @@
  * and bends is cut in two, and its middle goes where the normals of its ends say the surface is (the curved triangles of
  * A. Vlachos). Both sides of a seam cut the same edges at the same places. Around a joint the edges are cut too, for the
  * elbow to be round once it's bent.
+ *
+ * A part takes up to 50 ms where JS isn't compiled (iOS): it's a generator, which stops every half a millisecond or so for
+ * who runs it to go on at the next frame.
  */
 import { REACH, VERTEX_BYTES } from "./body-file.ts";
 
@@ -48,13 +51,17 @@ function grown<T extends Float32Array<ArrayBuffer> | Uint8Array<ArrayBuffer> | I
     return out;
 }
 
-export function refine({ vertices, indices }: Mesh, { longest, bend, joint, passes }: Refining): Mesh {
+/* How many vertices, and triangles, between two stops */
+const VERTICES = 128, TRIANGLES = 48 * 3;
+
+export function* refining({ vertices, indices }: Mesh, { longest, bend, joint, passes }: Refining): Generator<void, Mesh, void> {
     const straight = Math.cos(bend * Math.PI / 180), first = vertices.length / VERTEX_BYTES;
     const words = new Int16Array(vertices.buffer, vertices.byteOffset, vertices.length / 2), marks = new Uint16Array(vertices.buffer, vertices.byteOffset, vertices.length / 2);
     /* Places (3), normals (3), pictures (2); bones (4) and weights (4) */
     let shape = new Float32Array(first * 8), held = new Uint8Array(first * 8), place = new Int32Array(first), count = first, places = 0;
     const known = new Map<number, number>();
     for (let i = 0; i < first; i++) {
+        if (i % VERTICES == 0) yield;
         const w = i * VERTEX_BYTES / 2, o = i * 8, x = words[w], y = words[w + 1], z = words[w + 2], key = ((x + 32768) * 65536 + y + 32768) * 65536 + z + 32768;
         shape[o] = x * TO_METERS; shape[o + 1] = y * TO_METERS; shape[o + 2] = z * TO_METERS;
         let nx = words[w + 4] / 32767, ny = words[w + 5] / 32767;
@@ -67,14 +74,14 @@ export function refine({ vertices, indices }: Mesh, { longest, bend, joint, pass
         if (at === undefined) known.set(key, at = places++);
         place[i] = at;
     }
-    let triangles = Int32Array.from(indices), size = triangles.length;
+    let triangles = new Int32Array(indices), size = triangles.length;
     const bones = new Int32Array(8), much = new Float32Array(8);
 
     for (let pass = 0; pass < passes; pass++) {
         /* One normal a place, whatever the seams that pass there */
         const n = new Float32Array(places * 3);
-        for (let i = 0; i < count; i++) { const o = place[i] * 3, s = i * 8 + 3; n[o] += shape[s]; n[o + 1] += shape[s + 1]; n[o + 2] += shape[s + 2]; }
-        for (let o = 0; o < n.length; o += 3) { const l = Math.sqrt(n[o] * n[o] + n[o + 1] * n[o + 1] + n[o + 2] * n[o + 2]), k = l > 0.3 ? 1 / l : 0; n[o] *= k; n[o + 1] *= k; n[o + 2] *= k; }
+        for (let i = 0; i < count; i++) { if (i % 1024 == 0) yield; const o = place[i] * 3, s = i * 8 + 3; n[o] += shape[s]; n[o + 1] += shape[s + 1]; n[o + 2] += shape[s + 2]; }
+        for (let o = 0; o < n.length; o += 3) { if (o % 3072 == 0) yield; const l = Math.sqrt(n[o] * n[o] + n[o + 1] * n[o + 1] + n[o + 2] * n[o + 2]), k = l > 0.3 ? 1 / l : 0; n[o] *= k; n[o + 1] *= k; n[o + 2] *= k; }
         const edges = new Pairs(size), sides = new Pairs(size), out = new Int32Array(size * 4), m = [0, 0, 0];
         let made = 0;
         const cut = (a: number, b: number): number => {
@@ -101,6 +108,7 @@ export function refine({ vertices, indices }: Mesh, { longest, bend, joint, pass
             return edges.value[~slot] = middle;
         };
         for (let t = 0; t < size; t += 3) {
+            if (t % TRIANGLES == 0) yield;
             const v0 = triangles[t], v1 = triangles[t + 1], v2 = triangles[t + 2];
             m[0] = cut(v0, v1); m[1] = cut(v1, v2); m[2] = cut(v2, v0);
             const cuts = +(m[0] >= 0) + +(m[1] >= 0) + +(m[2] >= 0);
@@ -121,13 +129,14 @@ export function refine({ vertices, indices }: Mesh, { longest, bend, joint, pass
     const used = size == indices.length ? first : count, bytes = new Uint8Array(used * VERTEX_BYTES), s16 = new Int16Array(bytes.buffer), u16 = new Uint16Array(bytes.buffer);
     bytes.set(vertices);
     for (let i = first; i < used; i++) {
+        if (i % VERTICES == 0) yield;
         const w = i * VERTEX_BYTES / 2, o = i * 8, x = shape[o + 3], y = shape[o + 4], z = shape[o + 5], l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1, u = x / l, v = y / l;
         for (let k = 0; k < 3; k++) s16[w + k] = Math.round(shape[o + k] / TO_METERS);
         s16[w + 4] = Math.round((z < 0 ? (1 - Math.abs(v)) * (u < 0 ? -1 : 1) : u) * 32767); s16[w + 5] = Math.round((z < 0 ? (1 - Math.abs(u)) * (v < 0 ? -1 : 1) : v) * 32767);
         u16[w + 6] = shape[o + 6]; u16[w + 7] = shape[o + 7];
         for (let k = 0; k < 8; k++) bytes[i * VERTEX_BYTES + 16 + k] = held[o + k];
     }
-    return { vertices: bytes, indices: Uint16Array.from(triangles.subarray(0, size)) };
+    return { vertices: bytes, indices: new Uint16Array(triangles.subarray(0, size)) };
 }
 
 /* How much two vertices don't follow the same bones: 0 to 255 */

@@ -31,6 +31,9 @@ fn skinOf(i: Point, tone: vec3f, colorIn: vec3f, shine: f32, n0: vec3f, a: Axes)
     let nose = head * smoothstep(0.022, 0.006, abs(e.x)) * smoothstep(0.012, 0.024, m.y) * smoothstep(-0.005, -0.025, e.y);
     let ear = head * smoothstep(0.066, 0.074, abs(e.x)) * smoothstep(0.03, 0.0, abs(e.y + 0.02) - 0.035);
     s.curve = mix(mix(s.curve, 16.0, nose), 60.0, ear); s.leaf = 0.7 * ear;
+    // Under the jaw there is a neck in the way, and a hood around a face hides the sky too
+    s.ao *= 1.0 - head * smoothstep(-0.03, -0.055, m.y) * smoothstep(0.1, -0.7, dot(i.turn[1], n0)) * 0.65;
+    s.ao *= 1.0 - 0.6 * head * dress.mouth.w * smoothstep(0.032, 0.058, abs(m.x)) * smoothstep(0.05, 0.0, m.y);
     s.rough -= 0.07 * head * smoothstep(0.03, 0.0, abs(e.x)) * smoothstep(-0.06, 0.0, m.y);       // the forehead, the nose and the chin shine more
     let lip = smoothstep(1.0, 0.75, length(m.xy / vec2f(0.027, 0.0125))) * step(-0.045, m.z);
     if (lip > 0.0) { s.rough = mix(s.rough, 0.36, lip); s.coat = 0.22 * lip; s.coatRough = 0.28; s.curve = mix(s.curve, 24.0, lip); }
@@ -57,8 +60,8 @@ fn clothOf(i: Point, colorIn: vec3f, shine: f32, n0: vec3f, a: Axes, wetness: f3
     var color = colorIn; let up = i.lp.y > dress.belt.x; var dye = select(dress.bottom, dress.top, up);
     if (up && dress.belt.y > 0.5) { dye = vec4f(mix(dye.rgb, dress.print.rgb, printed(i)), dye.w); }
     if (dye.w > 0.0 && i.lp.y > 0.11) {
-        // The folds and the weave of the picture stay, its color goes
-        let mean = max(lum(textureSampleLevel(colorTex, smpR, i.uv, 5.5).rgb), 0.01); color = mix(color, dye.rgb * clamp(lum(color) / mean, 0.25, 2.2), dye.w);
+        // The folds and the weave of the picture stay, its color goes. Near the edge of a piece the mean has the black around it
+        let mean = max(lum(textureSampleLevel(colorTex, smpR, i.uv, 5.5).rgb), 0.01); color = mix(color, dye.rgb * clamp(lum(color) / mean, 0.25, 1.45), dye.w);
     }
     let q = i.uv * 34.0; let fibers = (vec2f(tnoise(q).r, tnoise(q + 0.53).r) - 0.5) * 0.30 * i.near; let fuzz = tnoise(i.uv * 9.0).r - 0.5;
     var s = surf(color * (1.0 + fuzz * 0.12), clamp(0.88 - shine * 0.55, 0.3, 0.95), normalize(n0 + a.t * fibers.x + a.b * fibers.y));
@@ -72,18 +75,30 @@ fn lockOf(i: Point, n0: vec3f, much: f32) -> Lock {
     let crown = i.lp - (c + vec3f(0.0, 0.11, -0.03)); let down = i.turn * normalize(crown + vec3f(0.0, -0.05, 0.0));
     let n = normalize(mix(n0, a, much)); return Lock(n, normalize(down - n * dot(down, n)));
 }
+// Tight curls, 0 to 1: the ridges of a noise, on the sides of a box around the head
+fn curls(i: Point) -> f32 {
+    let o = (i.lp - dress.eyes.xyz - vec3f(0.0, 0.028, -0.085)) * 9.0; let a = pow(abs(normalize(o)), vec3f(4.0)); let w = a / (a.x + a.y + a.z);
+    let r = tnoise(o.zy).rg * w.x + tnoise(o.xz + 0.31).rg * w.y + tnoise(o.xy + 0.67).rg * w.z; let f = tnoise(o.zy * 2.3 + 0.2).r * w.x + tnoise(o.xz * 2.3 + 0.5).r * w.y + tnoise(o.xy * 2.3 + 0.9).r * w.z;
+    return clamp((1.0 - abs(r.x - 0.5) * 5.0) * 0.6 + (1.0 - abs(f - 0.5) * 5.0) * 0.4, 0.0, 1.0);
+}
 fn hairOf(i: Point, color: vec3f, n0: vec3f, much: f32) -> Surf {
     let k = lockOf(i, n0, much); let side = cross(k.n, k.t); let q = i.uv * vec2f(7.0, 1.1);
     let w = vec3f(tnoise(q + 0.4).r, tnoise(q + 0.71).r, tnoise(q.yx + 0.13).r);
     // The strands are in the picture: a light one is over the others, and each one leans its own way
-    let mean = max(lum(textureSampleLevel(colorTex, smpR, i.uv, 4.5).rgb), 0.004); let strand = clamp(lum(color) / mean - 1.0, -0.8, 0.8); let bend = (w.r - 0.5) * 0.5;
+    let mean = max(lum(textureSampleLevel(colorTex, smpR, i.uv, 4.5).rgb), 0.004); var strand = clamp(lum(color) / mean - 1.0, -0.8, 0.8); let bend = (w.r - 0.5) * 0.5;
+    if (dress.hair.w > 0.5) { strand = clamp(strand * 0.5 + curls(i) * 1.7 - 1.15, -0.8, 0.8); }
     // The highlight of the light (material.ts) is the one of a clean fiber: a head of hair, which isn't combed, has a third of it
     var s = surf(color * dress.hair.rgb * (3.0 * (0.85 + 0.25 * strand)), 0.5, normalize(k.n + side * (strand * 0.16 + bend)));
     s.hair = 1.0; s.f0 = 0.02; s.t = normalize(k.t + side * (strand * 0.10 + (w.g - 0.5) * 0.35) + k.n * (strand * 0.16 + (w.b - 0.5) * 0.22));
     // Under the others a strand has less light, and so has what hangs on the neck
     let open = smoothstep(-0.7, 0.4, strand); s.lit = 0.30 * (0.35 + 0.65 * open);
-    s.ao = 0.36 * mix(0.45, 1.0, open) * mix(0.5, 1.0, smoothstep(-0.10, 0.06, i.lp.y - dress.eyes.y)); return s;
+    s.ao = 0.36 * mix(0.45, 1.0, open) * mix(0.5, 1.0, smoothstep(-0.10, 0.06, i.lp.y - dress.eyes.y));
+    // Curls lie in every direction: little of the light comes back at once, and more of it is lost between them
+    if (dress.hair.w > 0.5) { s.lit *= 0.42; s.ao *= 0.55; }
+    return s;
 }
+// A normal that looks away from the eye mirrors the whole sky on the edge of a mesh: it's turned back
+fn facing(n: vec3f, v: vec3f) -> vec3f { return normalize(n + v * max(0.22 - dot(n, v), 0.0)); }
 fn glassesOf(i: Point, n: vec3f) -> Surf {
     let k = hash11(men[i.who].v[P_Seed] * 5.1 + 2.0);
     if (i.uv.x > 0.5) { var s = surf(mix(vec3f(0.004), vec3f(0.018, 0.009, 0.004), k) , 0.06, n); s.f0 = 0.06; s.coat = 1.0; s.coatRough = 0.03; return s; }
@@ -131,10 +146,12 @@ export function surfaceOf(material: Material): string {
         // A beard has the color of the hair, less its hue: there is skin under it
         let own = mix(vec3f(1.0), min(mix(vec3f(lum(dress.hair.rgb)), dress.hair.rgb, 0.4), vec3f(1.0)), (1.0 - smoothstep(0.05, 0.17, lum(color))) * step(isSkin, 0.5) * step(-0.09, m.y) * (1.0 - face));
         s = skinOf(i, dress.headTone.rgb, color * own, select(0.2, shine, isSkin > 0.5), nn, axes); if (isSkin < 0.5 && lum(color) < 0.05) { s.rough = 0.66; }
-    } else { s = hairOf(i, color, nn, 0.6); }`;
+    } else { s = hairOf(i, color, nn, 0.6); }
+    s.n = facing(s.n, v);`;
         default: return PICTURES + `
     // Past the wrists there are hands, whatever the shadows between the fingers look like
     let hand = abs(i.lp.x) > select(0.555, 0.618, dress.belt.w > 0.5) && i.lp.y > 0.8;
-    var s: Surf; if (isSkin > 0.5 || hand) { s = skinOf(i, dress.bodyTone.rgb, color, select(0.25, shine, isSkin > 0.5), nn, axes); } else { s = clothOf(i, color, shine, nn, axes, wetness); }`;
+    var s: Surf; if (isSkin > 0.5 || hand) { s = skinOf(i, dress.bodyTone.rgb, color, select(0.25, shine, isSkin > 0.5), nn, axes); } else { s = clothOf(i, color, shine, nn, axes, wetness); }
+    s.n = facing(s.n, v);`;
     }
 }
