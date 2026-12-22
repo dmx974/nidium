@@ -1,0 +1,60 @@
+<template>
+    <section ref="sky" class="w-full h-full"></section>
+</template>
+
+<script setup lang="ts">
+    import { useHomeStore } from "../store.ts";
+
+    /* The light of the demo in front, behind everything: it goes from a color to the next one in a third of a second */
+    const store = useHomeStore();
+    const sky = ref<NidiumElement | null>(null);
+
+    const DURATION = 340;
+    let color = rgbOf(store.demo.accent);
+
+    function rgbOf(hex: string): number[] {
+        return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+    }
+
+    function glow(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number): void {
+        const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        const rgb = color.map(Math.round).join(", ");
+
+        light.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+        light.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.fillStyle = light;
+        ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+
+    onMounted(() => {
+        const el = sky.value!;
+
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+            const size = Math.max(w, h);
+
+            glow(ctx, w * 0.15, h * 0.08, size * 0.6, 0.34);
+            glow(ctx, w * 0.95, h * 0.72, size * 0.62, 0.22);
+        };
+        el.requestPaint();
+    });
+
+    watch(() => store.demo, (demo) => {
+        const from = color, to = rgbOf(demo.accent), start = performance.now();
+
+        requestAnimationFrame(function fade() {
+            const p = Math.min(1, (performance.now() - start) / DURATION);
+
+            /* Another card came in front meanwhile: its own fade goes on from here */
+            if (demo !== store.demo) {
+                return;
+            }
+            color = from.map((c, i) => c + (to[i] - c) * p);
+            sky.value && sky.value.requestPaint();
+            p < 1 && requestAnimationFrame(fade);
+        });
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

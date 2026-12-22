@@ -1,0 +1,88 @@
+<template>
+    <section ref="face" class="w-full h-full"></section>
+</template>
+
+<script setup lang="ts">
+    import { DEMOS } from "../data/demos.ts";
+
+    /* A poster: the picture of the demo, and what it is over the dark end of it. Painted once per size */
+    const props = defineProps({
+        index: { type: Number, default: 0 }
+    });
+
+    const RADIUS = 30, MARGIN = 24;
+    const FONT = "Roboto";
+    const face = ref<NidiumElement | null>(null);
+    const demo = computed(() => DEMOS[props.index]);
+    const cover = new Image();
+
+    /* All of |w| by |h|, from the top of the picture, without changing its proportions */
+    function paintCover(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        const scale = Math.max(w / cover.width, h / cover.height);
+        const sw = w / scale, sh = h / scale;
+
+        ctx.drawImage(cover, (cover.width - sw) / 2, 0, sw, sh, 0, 0, w, h);
+    }
+
+    function paintTags(ctx: CanvasRenderingContext2D, x: number, y: number, right: number): void {
+        ctx.font = `500 11px ${FONT}`;
+        for (const tag of demo.value.tags) {
+            const width = ctx.measureText(tag).width + 20;
+
+            if (x + width > right) {
+                return;
+            }
+            ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+            ctx.fillRect(x, y, width, 24, 12);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.86)";
+            ctx.fillText(tag, x + 10, y + 12.5);
+            x += width + 6;
+        }
+    }
+
+    function paint(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(0, 0, w, h, RADIUS);
+        ctx.clip();
+
+        ctx.fillStyle = "#15171e";
+        ctx.fillRect(0, 0, w, h);
+        cover.width > 0 && paintCover(ctx, w, h);
+
+        const shade = ctx.createLinearGradient(0, h - 230, 0, h);
+        shade.addColorStop(0, "rgba(8, 9, 13, 0)");
+        shade.addColorStop(0.55, "rgba(8, 9, 13, 0.78)");
+        shade.addColorStop(1, "rgba(8, 9, 13, 0.94)");
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, h - 230, w, 230);
+        ctx.restore();
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0.5, 0.5, w - 1, h - 1, RADIUS);
+
+        ctx.textBaseline = "middle";
+        ctx.font = `700 28px ${FONT}`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(demo.value.title, MARGIN, h - 106);
+        ctx.font = `400 14px ${FONT}`;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        UI.wrapText(demo.value.tagline, w - MARGIN * 2, { fontSize: 14, fontFamily: FONT }).slice(0, 1)
+            .forEach((line: string) => ctx.fillText(line, MARGIN, h - 76));
+        paintTags(ctx, MARGIN, h - 52, w - MARGIN);
+    }
+
+    onMounted(() => {
+        const el = face.value!;
+
+        el.paint = paint;
+        el.requestPaint();
+        cover.onload = () => el.requestPaint();
+        cover.src = `covers/${demo.value.id}.jpg`;
+    });
+</script>
+
+<style>
+    ":host": { width: "100%", height: "100%" }
+</style>

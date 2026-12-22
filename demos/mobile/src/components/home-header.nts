@@ -1,0 +1,26 @@
+<template>
+    <section class="flex flex-row items-center justify-between w-full shrink-0" :style="box">
+        <section class="flex flex-col flex-1 gap-1">
+            <span class="font-bold text-white" :style="title">nidium</span>
+            <span n-if="!store.layout.low" class="text-sm text-zinc-400 h-5 leading-tight">Apps for a phone, no browser</span>
+        </section>
+        <span class="text-xs font-mono text-zinc-400 h-4 leading-none w-16 text-right">{{ place }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useHomeStore } from "../store.ts";
+    import { DEMOS } from "../data/demos.ts";
+
+    const store = useHomeStore();
+
+    const box = computed(() => ({ height: store.layout.headerHeight, paddingLeft: 28, paddingRight: 28 }));
+    const title = computed(() => store.layout.low
+        ? { fontSize: 22, height: 28, lineHeight: 28 }
+        : { fontSize: 34, height: 40, lineHeight: 40 });
+    const place = computed((): string => `${store.index + 1} / ${DEMOS.length}`);
+</script>
+
+<style>
+    ":host": { width: "100%", flexShrink: 0 }
+</style>

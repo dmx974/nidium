@@ -1,0 +1,133 @@
+<template>
+    <section class="w-full h-full" @mousedown="grab($event)">
+        <section n-for="(demo, i) in DEMOS" :key="demo.id" ref="cards" :style="cardBox">
+            <demo-card :index="i" />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useHomeStore } from "../store.ts";
+    import { DEMOS } from "../data/demos.ts";
+    import { DeckMotion } from "../motion/deck-motion.ts";
+
+    /*
+        The cards side by side, moved by a finger. The store knows the one in front; where they are between
+        two of them is a transformation given to each card at each frame, which lays nothing out again.
+    */
+    const TAP = 8;
+    const HELD_MS = 90;
+
+    const store = useHomeStore();
+    const motion = new DeckMotion(DEMOS.length, store.index);
+    const cards = ref<NidiumElement[]>([]);
+
+    const cardBox = computed(() => {
+        const { deckWidth, deckHeight, cardWidth, cardHeight } = store.layout;
+
+        return {
+            position: "relative",
+            left: Math.round((deckWidth - cardWidth) / 2),
+            top: Math.round((deckHeight - cardHeight) / 2),
+            width: cardWidth,
+            height: cardHeight
+        };
+    });
+
+    let running = false, lastFrame = 0, opened = 0;
+    let finger: { x: number; from: number; at: number } | null = null;
+
+    /* The one in front is whole, the ones next to it stand back; the one that opens comes to the window */
+    function place(): void {
+        cards.value.forEach((card, i) => {
+            const away = i - motion.position, back = Math.min(1, Math.abs(away));
+            const chosen = i == store.index;
+
+            card.translateX = away * store.layout.step;
+            card.scale = 1 - back * 0.1 + (chosen ? opened * 0.12 : 0);
+            card.opacity = (1 - back * 0.45) * (chosen ? 1 : 1 - opened);
+        });
+    }
+
+    function frame(now: number): void {
+        const seconds = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+
+        lastFrame = now;
+        const moves = motion.step(seconds);
+        if (store.opening) {
+            opened = Math.min(1, opened + seconds / 0.24);
+        }
+        place();
+        running = moves || (store.opening && opened < 1);
+        running && requestAnimationFrame(frame);
+    }
+
+    function run(): void {
+        if (!running) {
+            running = true;
+            lastFrame = performance.now();
+            requestAnimationFrame(frame);
+        }
+    }
+
+    function grab(e: NidiumMouseEvent): void {
+        if (!store.opening) {
+            finger = { x: e.x, from: e.x, at: performance.now() };
+            motion.grab();
+            run();
+        }
+    }
+
+    function drag(e: NidiumMouseEvent): void {
+        if (finger && e.x != finger.x) {
+            const now = performance.now();
+
+            motion.drag((finger.x - e.x) / store.layout.step, (now - finger.at) / 1000);
+            finger.x = e.x;
+            finger.at = now;
+        }
+    }
+
+    /* A tap opens the card in front, or brings the one that is on its side */
+    function release(e: NidiumMouseEvent): void {
+        if (!finger) {
+            return;
+        }
+        const tapped = Math.abs(e.x - finger.from) < TAP;
+        const held = performance.now() - finger.at > HELD_MS;
+
+        finger = null;
+        store.show(motion.release(tapped || held));
+        if (tapped) {
+            const side = Math.round((e.x - store.width / 2) / store.layout.step);
+
+            side == 0 ? store.open() : store.show(store.index + side);
+        }
+        run();
+    }
+
+    const KEYS: Record<number, () => void> = {
+        37: () => store.show(store.index - 1),
+        39: () => store.show(store.index + 1),
+        13: () => store.open()
+    };
+    const press = (e: NidiumKeyEvent): void => KEYS[e.keyCode]?.();
+
+    onMounted(() => {
+        /* The window, not the deck: a finger can leave it before it's lifted */
+        window.on("mousemove", drag);
+        window.on("mouseup", release);
+        window.on("keydown", press);
+        place();
+    });
+
+    watch(() => store.index, (index) => {
+        motion.goTo(index);
+        run();
+    });
+    watch(() => [store.layout, store.opening], run);
+</script>
+
+<style>
+    ":host": { width: "100%", flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+</style>

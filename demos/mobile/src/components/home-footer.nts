@@ -1,0 +1,35 @@
+<template>
+    <section class="flex flex-col items-center justify-center w-full shrink-0" :style="box">
+        <section class="flex flex-row items-center justify-center gap-1.5 h-2">
+            <section n-for="(demo, i) in DEMOS" :key="demo.id" class="h-1.5 rounded-full" :style="dot(i)"></section>
+        </section>
+        <section class="flex flex-row items-center justify-center rounded-full cursor-pointer" :style="button" @click="store.open()">
+            <span class="font-semibold text-center" :style="label">Open</span>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useHomeStore } from "../store.ts";
+    import { DEMOS } from "../data/demos.ts";
+
+    const store = useHomeStore();
+
+    const box = computed(() => ({ height: store.layout.footerHeight, gap: store.layout.low ? 6 : 20 }));
+    const button = computed(() => ({
+        width: 228,
+        height: store.layout.low ? 40 : 52,
+        backgroundColor: store.demo.accent
+    }));
+    const label = { width: 220, height: 20, lineHeight: 20, fontSize: 16, color: "#0b0c10" };
+
+    function dot(i: number): Record<string, number | string> {
+        return i == store.index
+            ? { width: 20, backgroundColor: store.demo.accent }
+            : { width: 6, backgroundColor: "rgba(255, 255, 255, 0.24)" };
+    }
+</script>
+
+<style>
+    ":host": { width: "100%", flexShrink: 0 }
+</style>

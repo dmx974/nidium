@@ -10,6 +10,7 @@ const CATEGORIES = [
     { id: "perf",     label: "Perf",     color: "#fb923c", blurb: "Benchmarks that run requestAnimationFrame non-stop" },
     { id: "audio",    label: "Audio",    color: "#2dd4bf", blurb: "Instruments, effects and a tracker on the audio graph of nidium" },
     { id: "showcase", label: "Showcase", color: "#f472b6", blurb: "Bigger demos: shaders, WebGL, physics, a desktop" },
+    { id: "mobile",   label: "Mobile",   color: "#fb7185", blurb: "Seven apps made for a phone, and the home screen that opens them" },
     { id: "starters", label: "Starters", color: "#facc15", blurb: "Complete apps to copy: mail, notes, calendar, video call" }
 ];
 

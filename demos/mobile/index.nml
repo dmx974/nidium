@@ -1,0 +1,45 @@
+<!-- The home screen of the mobile demos: a card per demo, swiped with a finger. Opening one runs it in
+     this window, and its back button comes back here (document.run(), document.back()). -->
+<application safearea="manual">
+    <meta>
+        <title>nidium mobile</title>
+        <viewport>402x874</viewport>
+        <identifier>org.nidium.mobile</identifier>
+        <resizable>true</resizable>
+        <minsize>320x360</minsize>
+        <statusbar>light</statusbar>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/back-drop.nts" />
+    <component src="src/components/home-header.nts" />
+    <component src="src/components/demo-card.nts" />
+    <component src="src/components/card-deck.nts" />
+    <component src="src/components/home-footer.nts" />
+
+    <script setup lang="ts">
+        import { useHomeStore } from "./src/store.ts";
+
+        const store = useHomeStore();
+        const safeArea = computed(() => ({
+            paddingTop: store.insets.top,
+            paddingRight: store.insets.right,
+            paddingBottom: store.insets.bottom,
+            paddingLeft: store.insets.left
+        }));
+    </script>
+
+    <layout>
+        <view class="w-full h-full bg-[#08090d]">
+            <back-drop />
+            <section class="flex flex-col w-full h-full" :style="safeArea">
+                <home-header />
+                <card-deck />
+                <home-footer />
+            </section>
+        </view>
+    </layout>
+</application>
