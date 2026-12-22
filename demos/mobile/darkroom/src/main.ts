@@ -23,5 +23,11 @@ if (process.argv.includes("--selftest")) {
         console.log("Darkroom: " + error.message + "\n" + error.stack);
         store.say(error.message);
     });
-    nextRender(() => require("BackButton").show());
+    nextRender(() => {
+        const home = require("BackButton").show();
+        /* The editor has its own way back, to the library */
+        if (home) {
+            watchEffect(() => { home.visible = store.screen == "gallery"; });
+        }
+    });
 }
