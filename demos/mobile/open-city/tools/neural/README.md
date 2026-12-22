@@ -8,6 +8,10 @@ and at four numbers per place it wrote for itself. It draws nothing: for each pi
 adds up the new samples, how much of the picture before is to be corrected, and how much of the new frame to take. What it
 gets wrong is therefore a blur or a little noise, never something that isn't there.
 
+**The game comes without weights, and doesn't offer the network.** It is closer to the reference than the temporal
+antialiasing on the films of the test, but it isn't steady enough: with a still camera the picture shimmers. The numbers are
+under "Why it isn't in the game".
+
 ## Installation
 
 Python 3.11 or later with `torch` (2.5 or later: Metal, CUDA or the processor), `numpy` and `pillow` (for `--pictures`),
@@ -16,7 +20,7 @@ Node 22 or later, and `nidium` built from this repository. Nothing is installed 
 ## Run
 
 To play, nothing here is needed. Without its weights (`src/gpu/neural/*.weights`) the game makes the picture from the frames
-before, and its settings don't offer the network. Double-click `index.nml` in the directory of the demo,
+before, and its settings don't offer the network; with a file of weights there they do. Double-click `index.nml` in the directory of the demo,
 or run `nidium index.nml` there, in Windows Command Prompt, macOS Terminal or a Linux shell.
 
 To train again, from the same directory, on any of the three (`python` instead of `python3` on Windows). It was only done
@@ -38,7 +42,7 @@ game, capture again and train for a while from the last weights.
 
 ## The two networks
 
-| | Used for | Numbers | File |
+| | Meant for | Numbers | File |
 |---|---|---|---|
 | small | Phone and High | 20,212 | 40 KB |
 | large | Cinema | 86,848 | 170 KB |
@@ -52,7 +56,22 @@ against the reference of 64 pictures per frame. PSNR and SSIM: more is better. F
 | Temporal | 34.54 dB | 0.9298 | 2.95 |
 | Large network | 37.79 dB | 0.9610 | 2.20 |
 
-Where nothing moves, the temporal one is steadier (0.03 against 0.26).
+## Why it isn't in the game
+
+Measured in the game itself at 15:24, in a world that is stopped, with a camera that doesn't move: whatever changes from a
+frame to the next is then made by the reconstruction. Of 255, on a Mac with an M3 Max, 1280x800 with 2 pixels per point.
+
+| | Place | Mean change | Pixels that change by more than 2 |
+|---|---|---|---|
+| Cinema, temporal | first | 0.11 | 0.5% |
+| Cinema, large network | first | 0.99 | 12.5% |
+| Cinema, temporal | second | 0.13 | 0.5% |
+| Cinema, large network | second | 1.19 | 16.5% |
+| High, temporal | three | 0.13 to 0.15 | 0.6 to 0.7% |
+| High, small network (500 steps) | three | 1.20 to 1.38 | 16 to 19% |
+
+It would be offered again once a still picture changes no more than twice as much as with the temporal antialiasing. The films
+of the test hardly show this: on the one where nothing moves, the change is 0.26 against 0.03.
 
 | File | What it does |
 |---|---|
