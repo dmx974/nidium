@@ -254,6 +254,13 @@
                     }
                     this.paintSelection(ctx, PAD_X + a, y, b - a, lh);
                 }
+                const composing = this._composing;
+                if (composing && composing.end >= line.start && composing.start <= line.end) {
+                    const widths = UI.prefixWidths(line.text, font);
+                    const a = widths[Math.max(0, composing.start - line.start)];
+                    const b = widths[Math.min(line.text.length, composing.end - line.start)];
+                    this.paintComposing(ctx, PAD_X + a, y + lh, b - a);
+                }
                 if (line.text) {
                     ctx.fillStyle = t.foreground;
                     ctx.fillText(line.text, PAD_X, y + lh / 2 + 0.5);

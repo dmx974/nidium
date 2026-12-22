@@ -450,6 +450,16 @@
                 previousText.call(this, e);
             }
         };
+
+        /* What is being composed (a dead key, an input method), until it's typed : { val, start } */
+        const previousEdit = window._ontextedit;
+        window._ontextedit = function(e) {
+            if (s_Focused && s_Focused.onCompose) {
+                s_Focused.onCompose(e.val, e.start);
+            } else if (previousEdit) {
+                previousEdit.call(this, e);
+            }
+        };
     }
     UI.install = install;
 

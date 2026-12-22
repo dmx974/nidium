@@ -252,6 +252,7 @@
             if (name == "value" && !this._editing && this._caret !== undefined) {
                 /* Set from outside : the caret goes to the end */
                 this._caret = this._anchor = String(value || "").length;
+                this._composing = null;
                 this._committed = value;
             }
             if (name == "value") {
@@ -270,7 +271,54 @@
         /* {{{ Keyboard */
 
         onText(text) {
+            /* The system can end a composition with its text alone */
+            this._composing && this.onCompose("");
             this.insert(text);
+        }
+
+        /*
+            |text| is being composed, its caret at |start| : it's in the value, underlined, and each
+            step replaces the one before. An empty one ends it, what is typed then comes by onText().
+        */
+        onCompose(text, start) {
+            if (this.readonly || this.disabled || (!text && !this._composing)) {
+                return;
+            }
+            if (this._composing) {
+                this._anchor = this._composing.start;
+                this._caret = this._composing.end;
+            }
+
+            const from = this.selectionStart;
+
+            this._composing = null;
+            this.insert(text);
+            if (text) {
+                this._composing = { start: from, end: this._caret };
+                this.moveTo(from + Math.min(start >= 0 ? start : text.length, this._caret - from));
+                const b = UI.bounds(this);
+                window.setTextInputArea(b.left, b.top, b.width, b.height);
+            }
+            this.requestPaint();
+        }
+
+        /* The clipboard of the system. A password isn't given to it */
+        copy() {
+            if (this.hasSelection && this.displayText() === this.value) {
+                document.setPasteBuffer(this.selectedText);
+                return true;
+            }
+            return false;
+        }
+
+        cut() {
+            !this.readonly && this.copy() && this.insert("");
+        }
+
+        paste() {
+            const text = document.getPasteBuffer();
+
+            text && this.insert(text);
         }
 
         onKeyDown(e) {
@@ -311,6 +359,15 @@
                     if (ctrl) {
                         this.selectAll();
                     }
+                    return;
+                case 67: /* C */
+                    ctrl && this.copy();
+                    return;
+                case 88: /* X */
+                    ctrl && this.cut();
+                    return;
+                case 86: /* V */
+                    ctrl && this.paste();
                     return;
                 case 13:
                     return this.onEnter(e);
@@ -406,6 +463,7 @@
         }
 
         onBlur() {
+            this._composing = null;
             this.commit();
             clearTimeout(this._blinkTimer);
             this._blinkTimer = null;
@@ -459,6 +517,12 @@
         paintSelection(ctx, x, y, w, h) {
             ctx.fillStyle = UI.alpha(UI.theme.ring, this.focused ? 0.38 : 0.18);
             ctx.fillRect(x, y, Math.max(w, 1), h);
+        }
+
+        /* Under the text being composed */
+        paintComposing(ctx, x, y, w) {
+            ctx.fillStyle = UI.theme.foreground;
+            ctx.fillRect(x, y - 2, Math.max(w, 1), 1);
         }
 
         paintCaret(ctx, x, y, h) {
@@ -671,6 +735,10 @@
             if (this.hasSelection) {
                 const a = widths[this.selectionStart], b = widths[this.selectionEnd];
                 this.paintSelection(ctx, x0 + a, top, b - a, lineH);
+            }
+            if (this._composing) {
+                const a = widths[this._composing.start], b = widths[this._composing.end];
+                this.paintComposing(ctx, x0 + a, top + lineH, b - a);
             }
 
             if (text) {

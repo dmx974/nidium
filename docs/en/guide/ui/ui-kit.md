@@ -250,7 +250,7 @@ Text entry and choices. A `<ui-field>` adds a label, a hint and an error around 
 
 #### `<ui-input>`
 
-A single line text field with a caret, a selection (keyboard and mouse: click, drag, double click for a word, triple click for all), a password mode with an eye, an icon and a clear button. It has no copy and paste yet (`<ui-code-editor>` has, through `document.setPasteBuffer()` and `getPasteBuffer()`).
+A single line text field with a caret, a selection (keyboard and mouse: click, drag, double click for a word, triple click for all), a password mode with an eye, an icon and a clear button. Ctrl or Cmd with C, X and V use the clipboard of the system (`copy()`, `cut()` and `paste()` do the same from a script; a hidden password is never copied), and a text being composed (a dead key, an input method) shows underlined until it's typed.
 
 | Prop | Type | Default |
 |---|---|---|

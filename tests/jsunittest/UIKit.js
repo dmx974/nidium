@@ -2009,6 +2009,53 @@ function typeText(text) {
     window._ontextinput({ val: text });
 }
 
+Tests.registerAsync("UIKit input : the clipboard and a text being composed", function(next) {
+    const id = name("field"), get = document.getPasteBuffer, set = document.setPasteBuffer;
+    wideCreate(`<ui-input id="${id}" value="one two"></ui-input>`, function(container) {
+        const field = find(container, id);
+        let board = "";
+
+        /* The clipboard of the system is never touched : stubs */
+        document.getPasteBuffer = () => board;
+        document.setPasteBuffer = (text) => { board = text; };
+        try {
+            UI.focus(field);
+            field.select(0, 3);
+            field.onKeyDown({ keyCode: 67, metaKey: true });
+            Assert.equal(board + "|" + field.value, "one|one two", "copied");
+            field.select(3, 7);
+            field.onKeyDown({ keyCode: 88, ctrlKey: true });
+            Assert.equal(board + "|" + field.value, " two|one", "cut");
+            field.onKeyDown({ keyCode: 86, ctrlKey: true });
+            Assert.equal(field.value, "one two", "pasted");
+            field.type = "password";
+            board = "";
+            field.selectAll();
+            field.onKeyDown({ keyCode: 67, metaKey: true });
+            Assert.equal(board, "", "a password isn't copied");
+            field.type = "text";
+
+            field.select(3, 7);
+            window._ontextedit({ val: "´", start: 1 });
+            Assert.equal(field.value, "one´", "composed in place of the selection");
+            window._ontextedit({ val: "に", start: 1 });
+            Assert.equal(field.value, "oneに", "the next step replaces it");
+            window._ontextedit({ val: "", start: 0 });
+            typeText("é");
+            Assert.equal(field.value, "oneé", "then typed");
+            window._ontextedit({ val: "x", start: 1 });
+            typeText("y");
+            Assert.equal(field.value, "oneéy", "typed without an end");
+        } finally {
+            document.getPasteBuffer = get;
+            document.setPasteBuffer = set;
+            UI.blur();
+            container.removeFromParent();
+        }
+        next();
+    });
+}, 4000);
+
 Tests.registerAsync("UIKit input-otp : click, typing, Backspace, paste", function(next) {
     const id = name("otp");
     wideCreate(`<ui-input-otp id="${id}" length="6" separator="3"></ui-input-otp>`, function(container) {
