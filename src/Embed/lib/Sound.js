@@ -70,6 +70,8 @@ Sound.error = null;
 Sound.sampleRate = 0;
 Sound.bufferSize = 0;
 Sound.latency = 0;
+/* The engine runs at half of the rate of the output, set before start(): by default where the JS isn't compiled */
+Sound.half = require("OS").platform === "ios" || !!(typeof process !== "undefined" && process.env && process.env.NIDIUM_NO_JIT);
 
 /* {{{ What runs on the audio thread : these two functions are sent as text, they can't use anything from here */
 
@@ -80,6 +82,8 @@ function audioSetter(key, value, scope) {
             const engine = make(value.sampleRate, value.options);
             engine.clock = Date.now;
             scope.__sound = engine;
+            /* What is made of a block, after the last three samples of the one before */
+            scope.__soundHalf = value.half ? { l: new Float32Array(value.half / 2 + 3), r: new Float32Array(value.half / 2 + 3) } : null;
             scope.__soundMeter = value.meter | 0;
             scope.__soundCount = 0;
             this.send({ ready: true, names: engine.names(), latency: engine.latency });
@@ -105,7 +109,18 @@ function audioProcessor(frames, scope) {
     try {
         const l = frames.data[0], r = frames.data[1] || l;
         const n = Math.min(frames.size, l.length);
-        engine.process(l, r, n, 0);
+        if (scope.__soundHalf) {
+            /* The engine makes one sample in two, the ones between are read on the curve of the four around */
+            const h = scope.__soundHalf, m = n >> 1, a = h.l, b = h.r;
+            engine.process(a, b, m, 3);
+            for (let i = 0, o = 0; i < m; i++, o += 2) {
+                l[o] = a[i + 1]; l[o + 1] = 0.5625 * (a[i + 1] + a[i + 2]) - 0.0625 * (a[i] + a[i + 3]);
+                r[o] = b[i + 1]; r[o + 1] = 0.5625 * (b[i + 1] + b[i + 2]) - 0.0625 * (b[i] + b[i + 3]);
+            }
+            for (let i = 0; i < 3; i++) { a[i] = a[m + i]; b[i] = b[m + i]; }
+        } else {
+            engine.process(l, r, n, 0);
+        }
         if (scope.__soundMeter > 0) {
             scope.__soundCount += n;
             if (scope.__soundCount >= scope.__soundMeter) {
@@ -166,6 +181,8 @@ Sound.start = function(options) {
 
         Sound.sampleRate = dsp.sampleRate;
         Sound.bufferSize = dsp.bufferSize;
+        /* Without a compiler for the JS (iOS) a game's sound takes half of a core, all the time: at half of the rate, half of that */
+        const share = Sound.half && dsp.sampleRate >= 44100 && dsp.bufferSize % 2 === 0 ? 2 : 1;
         const perSecond = options.meter === undefined ? 20 : options.meter;
 
         node.addEventListener("message", (ev) => {
@@ -180,7 +197,7 @@ Sound.start = function(options) {
                 Sound.ready = true;
                 Sound.names = d.names;
                 // seconds, from a command to the loudspeaker : the output, and the limiter that looks ahead
-                Sound.latency = outputLatency = (typeof dsp.latency === "number" ? dsp.latency : 0) + d.latency / dsp.sampleRate;
+                Sound.latency = outputLatency = (typeof dsp.latency === "number" ? dsp.latency : 0) + d.latency * share / dsp.sampleRate;
                 if (Sound.onready) Sound.onready();
             } else if (d.error) {
                 Sound.error = d.error;
@@ -190,7 +207,7 @@ Sound.start = function(options) {
         node.assignSetter(audioSetter);
         node.assignProcessor(audioProcessor);
         node.set("boot", {
-            source: String(SoundCore), sampleRate: dsp.sampleRate,
+            source: String(SoundCore), sampleRate: dsp.sampleRate / share, half: share === 2 ? dsp.bufferSize : 0,
             options: { voices: options.voices, seed: options.seed },
             meter: perSecond > 0 ? Math.round(dsp.sampleRate / perSecond) : 0
         });

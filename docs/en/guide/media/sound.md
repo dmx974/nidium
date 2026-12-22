@@ -207,3 +207,10 @@ changing it, all measured in SpiderMonkey: an `int32` addition that overflows (a
 keeps the whole function out of the optimizing compiler, so the noise is a xorshift; closure variables written
 per sample are copied to locals; the tables of the engines and of the grains are built when the engine starts
 (building one takes up to 20 ms, a hole in the sound if it waits for the first use).
+
+## On an iPhone
+
+iOS doesn't let an application compile its JavaScript, and the engine is JavaScript: a game's music, ambience and
+engines take ten times what they take elsewhere, half of a core all the time. The engine therefore runs at half of the rate of
+the output there (24 kHz, nothing above 12 kHz is heard), which halves that. `Sound.half = false` before `Sound.start()`
+asks for the whole rate, `Sound.half = true` for half of it on any platform.
