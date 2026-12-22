@@ -358,12 +358,16 @@
         options.placeholder && (panel.placeholder = options.placeholder);
         options.emptyText && (panel.emptyText = options.emptyText);
         panel.setItems(items || []);
-        const win = O.windowSize();
-        const width = Math.min(WIDTH, win.width - 32);
-        panel.style.width = width;
-        panel.style.left = Math.round((win.width - width) / 2);
-        const top = Math.round(Math.max(16, win.height * 0.14));
-        panel.style.top = top;
+        let top = 0;
+        const fit = () => {
+            const win = O.windowSize();
+            const width = Math.min(WIDTH, win.width - 32);
+            panel.style.width = width;
+            panel.style.left = Math.round((win.width - width) / 2);
+            top = Math.round(Math.max(16, win.height * 0.14));
+            panel.style.top = top;
+        };
+        fit();
         panel.style.opacity = 0;
         backdrop.add(panel);
 
@@ -371,7 +375,7 @@
         const result = new Promise((r) => { resolve = r; });
 
         const entry = O.open(backdrop, {
-            inside: panel, modal: true, trapFocus: true,
+            inside: panel, modal: true, trapFocus: true, onResize: fit,
             onClose: () => {
                 anim && anim.stop();
                 const from = panel.style.opacity;

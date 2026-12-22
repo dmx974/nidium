@@ -92,7 +92,7 @@
     UI.drawer = function(options = {}) {
         const side = options.side || "bottom";
         const vertical = side == "bottom" || side == "top";
-        const win = O.windowSize();
+        let win = O.windowSize();
         const size = options.size || (vertical ? Math.round(win.height * 0.45) : 380);
         const snaps = (options.snapPoints && options.snapPoints.length ? options.snapPoints : [1])
             .map((p) => Math.round(size * p)).sort((a, b) => a - b);
@@ -179,9 +179,21 @@
             raf = requestAnimationFrame(step);
         };
 
+        /* The window has another size (a phone that turns): the drawer keeps its own and goes along its side */
+        const fit = () => {
+            win = O.windowSize();
+            s.width = vertical ? win.width : size;
+            s.height = vertical ? size : win.height;
+            if (typeof options.body == "string") {
+                body.style.height = UI.wrapText(options.body, (vertical ? win.width : size) - 56, { fontSize: 14 }).length * 21;
+            }
+            place();
+        };
+
         const entry = O.open(backdrop, {
             inside: panel, modal: true, trapFocus: true,
             closeOnEscape: dismissible, closeOnOutside: dismissible,
+            onResize: fit,
             onClose: () => {
                 closing = true;
                 target = -40;

@@ -122,6 +122,56 @@ Tests.registerAsync("A sheet keeps out of what the system covers, and in the win
     }, 50);
 }, 5000);
 
+/* What another application ran (a home screen, document.run()) can go back to it ; the runner of the tests was started alone */
+Tests.register("An application nothing ran has nowhere to go back to", function() {
+    Assert.strictEqual(document.canGoBack(), false);
+    Assert.strictEqual(document.back(), false);
+    Assert.strictEqual(require("BackButton").show(), null, "no button");
+});
+
+/* A phone that turns with a panel open: what is open had the size of the window it was opened in */
+Tests.registerAsync("What is open follows the size of the window", function(next) {
+    const width = window.innerWidth, height = window.innerHeight;
+    const sheet = UI.sheet({ side: "right", size: 200, title: "Sheet" });
+    const drawer = UI.drawer({ side: "bottom", size: 120, title: "Drawer" });
+    const dialog = UI.dialog({ width: 440, title: "Dialog", body: "A text that takes a few lines in a narrow window. ".repeat(4) });
+    const command = UI.command([{ label: "One" }]);
+    const open = [sheet, drawer, dialog, command];
+
+    const check = (w, h) => {
+        const size = (el) => { const d = el.getDimensions(); return [d.left, d.top, d.width, d.height].map(Math.round).join(); };
+        Assert.equal(size(sheet.backdrop), [0, 0, w, h].join(), "the backdrop");
+        Assert.equal(size(sheet.panel), [w - 200, 0, 200, h].join(), "the sheet");
+        const d = drawer.panel.getDimensions();
+        Assert.equal([d.left, Math.round(d.top), d.width, d.height].join(), [0, h - 120, w, 120].join(), "the drawer");
+        const card = dialog.card.getDimensions();
+        Assert.equal(card.width, Math.min(440, w - 32), "the dialog fits in the window");
+        Assert(Math.abs(card.left + card.width / 2 - w / 2) <= 1, "the dialog is in the middle");
+        Assert.equal(command.panel.getDimensions().width, Math.min(580, w - 32), "the palette");
+    };
+
+    setTimeout(() => {
+        try {
+            check(width, height);
+            window.setSize(402, 700);
+        } catch (e) {
+            open.forEach((o) => o.close());
+            next();
+            throw e;
+        }
+        setTimeout(() => {
+            try {
+                Assert.equal(window.innerWidth, 402, "the window is narrow");
+                check(402, 700);
+            } finally {
+                open.forEach((o) => o.close());
+                window.setSize(width, height);
+                setTimeout(next, 500);
+            }
+        }, 200);
+    }, 1500);
+}, 8000);
+
 /*
     The files of the kit are loaded when something they add is read: the table of
     framework/ui/index.js must list every tag and every name of UI that a file adds.

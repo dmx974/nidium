@@ -218,6 +218,15 @@
         };
         UI.onEscape(escape);
 
+        /* What is open follows the window (a phone that turns, its keyboard, an edge that is dragged) */
+        const follow = () => {
+            for (const entry of s_Stack.slice()) {
+                entry.options.onResize && entry.options.onResize();
+            }
+        };
+        window.on("resize", follow);
+        window.on("safeareachange", follow);
+
         document.canvas.on("mousedown", (e) => {
             s_TrapKeyboard = false;
             for (let i = s_Stack.length - 1; i >= 0; i--) {
@@ -246,7 +255,8 @@
         options : anchor (a click on it isn't outside), inside (the element
         that counts as inside, default |el|), modal, trapFocus, closeOnEscape,
         closeOnOutside, restoreFocus (default true), onClose(reason) (removes
-        the element : the default removes it at once)
+        the element : the default removes it at once), onResize() (the window
+        has another size, or the system covers another part of it)
     */
     O.open = function(el, options = {}) {
         install();
@@ -338,6 +348,22 @@
         });
     };
 
+    /* Next to its anchor again, once the window that changed is laid out */
+    O.follow = function(panel, anchor, options, stop) {
+        clearTimeout(panel._followTimer);
+        panel._followTimer = setTimeout(() => {
+            const d = panel.getDimensions();
+            if (!panel.getParent() || !(d.width > 0)) {
+                return;
+            }
+            stop();
+            const pos = O.place(anchor, d.width, d.height, options);
+            panel.style.left = pos.left;
+            panel.style.top = pos.top;
+            panel.style.opacity = 1;
+        }, 32);
+    };
+
     /* }}} */
     /* {{{ Popover */
 
@@ -383,6 +409,7 @@
         const entry = O.open(panel, {
             anchor: anchor && anchor.getParent ? anchor : null,
             restoreFocus: options.restoreFocus,
+            onResize: () => O.follow(panel, anchor, options, () => anim && anim.stop()),
             onClose: (reason) => {
                 anim && anim.stop();
                 O.dismiss(panel, 110, () => {

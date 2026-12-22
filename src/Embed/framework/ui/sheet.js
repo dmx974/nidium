@@ -24,49 +24,60 @@
     UI.sheet = function(options = {}) {
         const side = options.side || "right";
         const vertical = side == "top" || side == "bottom";
-        const win = O.windowSize();
-        /* What the system covers of the edges it touches (a phone whose application draws there : zeros otherwise) */
-        const covered = Object.assign({ top: 0, right: 0, bottom: 0, left: 0 }, window.safeAreaInsets);
-        const insets = {
-            top: side == "bottom" ? 0 : covered.top, right: side == "left" ? 0 : covered.right,
-            bottom: side == "top" ? 0 : covered.bottom, left: side == "right" ? 0 : covered.left
-        };
-        /* What it asks for is what it shows, and it's never larger than the window */
-        const size = Math.min((options.size || (vertical ? Math.round(win.height * 0.4) : 380)) + insets[side],
-                              vertical ? win.height : win.width);
         const dismissible = options.dismissible !== false;
-
         const backdrop = O.backdrop();
         const panel = new O.Surface({});
+        const s = panel.style;
+        /* Where it is once open, and when it's out of the window */
+        const rest = { left: 0, top: 0 }, away = { left: 0, top: 0 };
+        let body = options.body, shown = 0;
+
+        /* Its place and its size in the window, which can change while it's open (a phone that turns) */
+        const fit = () => {
+            const win = O.windowSize();
+            /* What the system covers of the edges it touches (a phone whose application draws there : zeros otherwise) */
+            const covered = Object.assign({ top: 0, right: 0, bottom: 0, left: 0 }, window.safeAreaInsets);
+            const insets = {
+                top: side == "bottom" ? 0 : covered.top, right: side == "left" ? 0 : covered.right,
+                bottom: side == "top" ? 0 : covered.bottom, left: side == "right" ? 0 : covered.left
+            };
+            /* What it asks for is what it shows, and it's never larger than the window */
+            const size = Math.min((options.size || (vertical ? Math.round(win.height * 0.4) : 380)) + insets[side],
+                                  vertical ? win.height : win.width);
+            panel.cardWidth = vertical ? win.width : size;
+            panel.insets = insets;
+            s.paddingLeft = panel.padding + insets.left;
+            s.paddingRight = panel.padding + insets.right;
+            s.paddingBottom = panel.padding + insets.bottom;
+            s.width = vertical ? win.width : size;
+            s.height = vertical ? size : win.height;
+            rest.left = side == "right" ? win.width - size : 0;
+            rest.top = side == "bottom" ? win.height - size : 0;
+            away.left = side == "right" ? win.width : side == "left" ? -size : 0;
+            away.top = side == "bottom" ? win.height : side == "top" ? -size : 0;
+            panel.measure();
+            if (typeof options.body == "string") {
+                body.style.height = UI.wrapText(options.body, panel.cardWidth - insets.left - insets.right - 48, { fontSize: 14 }).length * 21;
+            }
+            slide(shown);
+            panel.requestPaint();
+        };
+
+        const slide = (p) => {
+            shown = p;
+            s.left = Math.round(away.left + (rest.left - away.left) * p);
+            s.top = Math.round(away.top + (rest.top - away.top) * p);
+        };
+
         panel.radius = 0;
-        panel.cardWidth = vertical ? win.width : size;
         panel.closable = dismissible;
         panel.title = options.title || "";
         panel.description = options.description || "";
-        const s = panel.style;
-        panel.insets = insets;
-        s.paddingLeft = panel.padding + insets.left;
-        s.paddingRight = panel.padding + insets.right;
-        s.paddingBottom = panel.padding + insets.bottom;
         s.position = "absolute";
-        s.width = vertical ? win.width : size;
-        s.height = vertical ? size : win.height;
-        const rest = {
-            left: side == "right" ? win.width - size : 0,
-            top: side == "bottom" ? win.height - size : 0
-        };
-        const away = {
-            left: side == "right" ? win.width : side == "left" ? -size : 0,
-            top: side == "bottom" ? win.height : side == "top" ? -size : 0
-        };
-        s.left = away.left;
-        s.top = away.top;
-
-        let body = options.body;
         if (typeof body == "string") {
             body = O.textBody(body);
-            body.style.height = UI.wrapText(options.body, panel.cardWidth - insets.left - insets.right - 48, { fontSize: 14 }).length * 21;
         }
+        fit();
         if (body) {
             body.style.flexGrow = 1;
             panel.add(body);
@@ -86,20 +97,15 @@
         }
         backdrop.add(panel);
 
-        const slide = (p) => {
-            s.left = Math.round(away.left + (rest.left - away.left) * p);
-            s.top = Math.round(away.top + (rest.top - away.top) * p);
-        };
-
         let anim = null;
         const entry = O.open(backdrop, {
             inside: panel, modal: true, trapFocus: true,
             closeOnEscape: dismissible, closeOnOutside: dismissible,
+            onResize: fit,
             onClose: () => {
                 anim && anim.stop();
                 const from = backdrop.style.opacity;
-                const start = (s.left - away.left) / ((rest.left - away.left) || 1)
-                            || (s.top - away.top) / ((rest.top - away.top) || 1);
+                const start = shown;
                 O.animate(200, UI.ease.inOut, (p) => {
                     backdrop.style.opacity = from * (1 - p);
                     slide(start * (1 - p));
