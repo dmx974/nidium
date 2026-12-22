@@ -490,8 +490,8 @@ interface NidiumWindow extends NidiumEventEmitter {
     openURL(url: string): void;
     exec(cmd: string): void;
     openApplication(path: string): boolean;
-    openDirDialog(fn: (list: string[]) => void): void;
-    openFileDialog(types: string[] | null, fn: (list: string[]) => void): void;
+    openDirDialog(fn: (files: File[]) => void): void;
+    openFileDialog(types: string[] | null, fn: (files: File[]) => void): void;
     requestAnimationFrame(fn: (timestamp: number) => void): number;
     cancelAnimationFrame(id: number): void;
     center(): void;
@@ -534,6 +534,8 @@ declare const self: NidiumWindow;
 interface NidiumScreenData {
     width: number;
     height: number;
+    /** RGBA, one row after the other */
+    readonly data: Uint8ClampedArray;
     dpi?: number;
     scale?: number;
 }
@@ -615,6 +617,8 @@ interface NidiumDocument {
 
     parse(nml: string): NidiumDocument;
     getCanvasById(id: string): Canvas | null;
+    /** The canvas a press at this point of the application would be given to, as of the last frame */
+    getCanvasAt(x: number, y: number): NidiumElement | null;
     getElementById<T extends NidiumElement = NidiumElement>(id: string): T | null;
     getElementsByTagName<T extends NidiumElement = NidiumElement>(name: string): T[];
     createElement<T extends NidiumElement = NidiumElement>(name: string): T;
@@ -1129,6 +1133,8 @@ declare class Canvas implements NidiumEventEmitter {
     scrollable: boolean;
     scrollableX: boolean;
     scrollableY: boolean;
+    /** What a finger may scroll from here: a drag otherwise */
+    touchAction?: "auto" | "none" | "pan-x" | "pan-y";
     coating: number;
     opacity: number;
     staticLeft: number;
@@ -1224,6 +1230,7 @@ interface NidiumElementStyle {
     scrollable?: boolean;
     scrollableX?: boolean;
     scrollableY?: boolean;
+    touchAction?: "auto" | "none" | "pan-x" | "pan-y";
     scrollLeft?: number;
     scrollTop?: number;
     allowNegativeScroll?: boolean;
@@ -1453,6 +1460,14 @@ declare class AudioNode implements NidiumEventEmitter {
     stop(): void;
     close(): void;
     set(values: Record<string, any>): void;
+    /** The value of a parameter exactly at |time| (seconds, see currentTime) */
+    setAt(name: string, value: number, time: number): void;
+    /** A linear ramp to |value|, from |startTime| (now) to |endTime| */
+    rampTo(name: string, value: number, endTime: number, startTime?: number): void;
+    /** Drops the changes of a parameter that aren't applied yet */
+    cancel(name: string): void;
+    /** What the audio thread measures: "cpu", "reduction"... */
+    meter(name: string): number;
     set(key: string, value: any): void;
     get(key: string): any;
     send(message: any): void;
@@ -2826,6 +2841,13 @@ declare module "BackButton" {
         background?: string;
         onBack?: () => boolean | void;
     }): { readonly canvas: Canvas; remove(): void } | null;
+}
+
+declare module "AnimationBlock" {
+    /** Animates what |change| sets on |objects|, for |duration| ms */
+    export function setAnimation(change: (...objects: any[]) => any, duration: number, ease: (...args: any[]) => number,
+        ...objects: any[]): { onFinish: () => void; readonly finished: boolean };
+    export const Easing: Record<string, any>;
 }
 
 declare module "Elements" {
