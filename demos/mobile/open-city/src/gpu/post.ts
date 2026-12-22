@@ -5,7 +5,7 @@
 import { HDR } from "./gpu.ts";
 import type { Gpu, Slot } from "./gpu.ts";
 import { Composite } from "./composite.ts";
-import { sunExposure } from "./grade.ts";
+import { horizonLift, sunExposure } from "./grade.ts";
 import type { Shown } from "./composite.ts";
 import { Neural } from "./neural/neural.ts";
 import type { Size } from "./neural/layers.ts";
@@ -190,7 +190,7 @@ export class Post {
     }
 
     private expose(encoder: GPUCommandEncoder, frame: Scene): void {
-        this.send(this.exposureUniform, frame.dt, frame.exposure, frame.cut || frame.sky.jump ? 1 : 0, sunExposure(frame.sky));
+        this.send(this.exposureUniform, frame.dt, frame.exposure * horizonLift(frame.sky), frame.cut || frame.sky.jump ? 1 : 0, sunExposure(frame.sky));
         const pass = encoder.beginComputePass(this.timings.of("exposure"));
         pass.setPipeline(this.exposurePipeline);
         pass.setBindGroup(0, this.meter);

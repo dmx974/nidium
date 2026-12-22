@@ -16,7 +16,8 @@ import { Target } from "./pipelines.ts";
 import type { Shown } from "./composite.ts";
 import { Post } from "./post.ts";
 import { Probes } from "./probes.ts";
-import { DEFAULT_RECONSTRUCTION, Quality, QualityControl, Reconstruction } from "./quality.ts";
+import { DEFAULT_RECONSTRUCTION, networkOf, QualityControl, Reconstruction } from "./quality.ts";
+import type { Quality } from "./quality.ts";
 import type { Scene } from "./scene.ts";
 import { SceneGroup } from "./scene-group.ts";
 import { Sky } from "./sky.ts";
@@ -91,9 +92,8 @@ export class Renderer {
         this.chooseNetwork();
     }
 
-    /* The bigger one where there is time for it */
     private chooseNetwork(): void {
-        void this.post.useNetwork(this.reconstruction == Reconstruction.Neural ? (this.quality.level == Quality.Cinema ? "large" : "small") : null);
+        void this.post.useNetwork(this.reconstruction == Reconstruction.Neural ? networkOf(this.quality.level) : null);
     }
 
     setReconstruction(reconstruction: Reconstruction): void {

@@ -3,14 +3,19 @@
  * each way: the reconstruction makes it from several frames. "Auto" gives and takes some, to keep the frame rate.
  */
 import { hasWeights } from "./neural/weights.ts";
+import type { Size } from "./neural/layers.ts";
 
 export enum Quality { Auto, Phone, High, Cinema }
 
 /* How the picture is made of what is drawn: stretched, from the frames before, or by a network that learned it */
 export enum Reconstruction { Off, Temporal, Neural }
 export const DEFAULT_RECONSTRUCTION = Reconstruction.Temporal;
-/* What the settings offer: the last one only with the files of a network */
-export const RECONSTRUCTIONS = hasWeights("small") || hasWeights("large") ? "Off|Temporal|Neural" : "Off|Temporal";
+
+/* The bigger network where there is time for it: auto never draws as much as Cinema */
+export function networkOf(quality: Quality): Size { return quality == Quality.Cinema ? "large" : "small"; }
+
+/* What the settings offer at a quality: the last one only when the game has the network it uses */
+export function reconstructionsOf(quality: Quality): string { return hasWeights(networkOf(quality)) ? "Off|Temporal|Neural" : "Off|Temporal"; }
 
 /* How many samples the shaders take, and how far the details are drawn */
 export type Detail = 0 | 1 | 2;

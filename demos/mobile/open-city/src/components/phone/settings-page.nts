@@ -14,7 +14,7 @@
         <section class="block">
             <pk-selector theme="glass" accent="#ffb27a" label="Weather" options="Clear|Cloudy|Rain" :index="store.weather" :w="roomWidth - 28" :size="44" @input="session.setWeather($event.value)"></pk-selector>
             <pk-selector theme="glass" accent="#ffb27a" :label="'Picture, now ' + store.resolution" options="Automatic|Phone|High|Cinema" :index="store.settings.quality" :w="roomWidth - 28" :size="44" @input="session.setQuality($event.value)"></pk-selector>
-            <pk-selector theme="glass" accent="#ffb27a" label="Reconstruction" :options="RECONSTRUCTIONS" :index="reconstruction" :w="roomWidth - 28" :size="44" @input="session.setReconstruction($event.value)"></pk-selector>
+            <pk-selector theme="glass" accent="#ffb27a" label="Reconstruction" :options="reconstructions" :index="reconstruction" :w="roomWidth - 28" :size="44" @input="session.setReconstruction($event.value)"></pk-selector>
             <section class="line">
                 <section class="names">
                     <span class="name">Before and after</span>
@@ -48,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-    import { RECONSTRUCTIONS } from "../../gpu/quality.ts";
+    import { reconstructionsOf } from "../../gpu/quality.ts";
     import { useSession } from "../../session.ts";
     import { Page, useGame } from "../../store.ts";
 
@@ -56,8 +56,9 @@
     defineProps({ roomWidth: { type: Number, default: 300 } });
     const store = useGame(), session = useSession();
     const sure = ref(false);
-    /* A choice this version can't offer shows as the last one, and stays what was chosen */
-    const reconstruction = computed(() => Math.min(store.settings.reconstruction, RECONSTRUCTIONS.split("|").length - 1));
+    const reconstructions = computed(() => reconstructionsOf(store.settings.quality));
+    /* A choice this quality can't offer shows as the last one, and stays what was chosen */
+    const reconstruction = computed(() => Math.min(store.settings.reconstruction, reconstructions.value.split("|").length - 1));
 
     function compare(on: boolean): void {
         session.setSplit(on ? 0.5 : -1);

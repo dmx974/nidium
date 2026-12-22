@@ -33,8 +33,26 @@ python3 tools/neural/check.py build/data build/small.pt             # do the sha
 ```
 
 Ctrl+C stops the training and keeps what it learned; the same command with `--go-on` takes it up again, with the steps and the
-minutes it had. `--from build/small.pt` starts a new training from what was learned: after a change of the look of the game, capture again and train for
-a while from the last weights.
+minutes it had. `--from build/small.pt` starts a new training from what was learned: after a change of the look of the
+game, capture again and train for a while from the last weights.
+
+## The two networks
+
+| | Used for | Numbers | File |
+|---|---|---|---|
+| small | Phone and High | 20,212 | 40 KB |
+| large | Cinema | 86,848 | 170 KB |
+
+What the large one gives after 1,014 steps, with `compare.py`, on 14 films it didn't learn from (two parts of each),
+against the reference of 64 pictures per frame. PSNR and SSIM: more is better. Flicker, of 255: less is better.
+
+| | PSNR | SSIM | Flicker |
+|---|---|---|---|
+| Bicubic, one frame | 34.79 dB | 0.9326 | 3.67 |
+| Temporal | 34.54 dB | 0.9298 | 2.95 |
+| Large network | 37.79 dB | 0.9610 | 2.20 |
+
+Where nothing moves, the temporal one is steadier (0.03 against 0.26).
 
 | File | What it does |
 |---|---|

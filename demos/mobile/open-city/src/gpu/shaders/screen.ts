@@ -106,7 +106,8 @@ export const WGSL_SSR = WGSL_LIGHT + WGSL_QUAD + WGSL_GBUF + `
     let hit = min(textureSampleLevel(colTex, smpC, hitUV, 0.0).rgb, vec3f(30.0)); let edge = smoothstep(vec2f(0.0), vec2f(0.12), hitUV) * smoothstep(vec2f(1.0), vec2f(0.88), hitUV);
     let far = select(0.0, 1.0, g.w > 0.0 && p.y < -0.9);
     let was = mirrored(r, g.z, far); let f = envBRDF(vec3f(0.035), g.z, max(dot(octDecode(g.xy), v), 0.02));
-    return vec4f((hit - was) * f * edge.x * edge.y * g.w, 1.0);
+    // What is mirrored, and how bright what it takes the place of was
+    return vec4f(hit * f, lum(was * f)) * (edge.x * edge.y * g.w);
 }`;
 
 export const WGSL_COMBINE = WGSL_FRAME + WGSL_QUAD + WGSL_GBUF + `
@@ -145,13 +146,14 @@ fn contact(p: vec3f, n: vec3f, z: f32, px: vec2f) -> f32 {
         if (g.w > 0.04) {
             let t = vec2f(textureDimensions(ssrTex)); let flat = smoothstep(0.6, 0.95, abs(octDecode(g.xy).y)); let turn = ign(i.pos.xy) * 6.2831853;
             // On the ground a reflection is drawn out toward who looks; what is very bright counts less, so that it doesn't leave dots
-            let r = (1.6 + 30.0 * g.z * g.z) * mix(vec2f(1.0), vec2f(0.8, 2.6), flat) / t; var m = vec3f(0.0); var mw = 0.0;
+            let r = (1.6 + 30.0 * g.z * g.z) * mix(vec2f(1.0), vec2f(0.8, 2.6), flat) / t; var m = vec4f(0.0); var mw = 0.0;
             for (var k = 0; k < 9; k++) {
                 let an = turn + f32(k) * 2.399963; let q = i.uv + vec2f(cos(an), sin(an)) * sqrt(f32(k) / 9.0) * r; let e = textureSampleLevel(ssrTex, smp, q, 0.0);
-                let k2 = step(0.04, textureSampleLevel(normTex, smp, q, 0.0).w) / (1.0 + lum(abs(e.rgb)) * 1.5); m += e.rgb * k2; mw += k2;
+                let k2 = step(0.04, textureSampleLevel(normTex, smp, q, 0.0).w) / (1.0 + lum(e.rgb) * 1.5); m += e * k2; mw += k2;
             }
-            // It takes the place of what the surroundings gave: that was never more than a half of the color
-            o = max(o + m / max(mw, 1e-4), o * mix(0.75, 0.4, smoothstep(0.2, 0.05, g.z)));
+            // It takes the place of what the surroundings gave, by how bright that was: taken away color by color, a blue
+            // sign over a puddle left a red stain where there had been less blue than it thought
+            m /= max(mw, 1e-4); o = o * max(1.0 - m.a / max(lum(o), 1e-4), mix(0.75, 0.4, smoothstep(0.2, 0.05, g.z))) + m.rgb;
         }
     }
     // The air, at a quarter of the size

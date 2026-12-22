@@ -43,14 +43,25 @@ function sunlight(height: number): number {
  */
 export function sunExposure(sky: SkyState): number {
     const shown = smooth(0.0, 0.12, sky.sun.y) * (1 - sky.storm) * (1 - sky.night);
-    return shown < 0.02 ? 0 : 1.5 / (sunlight(sky.sun.y) * 0.75 / Math.PI * shown + 0.7);
+    return shown < 0.02 ? 0 : 1.5 / (sunlight(sky.sun.y) * 0.75 / Math.PI * shown + 0.4);
+}
+
+/*
+ * What a camera adds when the sun is at the horizon: the meter keeps a dark place dark, which is right at night, but at
+ * dawn the street only looks dark next to its sky, and who holds the camera opens it for the street.
+ */
+export function horizonLift(sky: SkyState): number {
+    const height = sky.sun.y;
+    return 1 + 0.45 * smooth(-0.07, 0.02, height) * (1 - smooth(0.12, 0.3, height)) * (1 - sky.storm * 0.5);
 }
 
 export function gradeOf(out: Grade, sky: SkyState): void {
     const height = sky.sun.y, day = smooth(0.05, 0.35, height), night = sky.night, low = Math.max(0, 1 - day - night), rain = sky.storm * (1 - night * 0.6);
-    const of = (k: number): number => (DAY[k] * day * (1 - night) + LOW[k] * low + NIGHT[k] * night) / (day * (1 - night) + low + night) * (1 - rain) + RAIN[k] * rain;
+    const whole = day * (1 - night) + low + night;
+    const of = (k: number): number => (DAY[k] * day * (1 - night) + LOW[k] * low + NIGHT[k] * night) / whole * (1 - rain) + RAIN[k] * rain;
     out.red = of(0); out.green = of(1); out.blue = of(2);
-    const all = sunlight(height), warm = Math.log(direct[0] / direct[2]), part = Math.min(MOST_BALANCED, NOON_BALANCED + FOLLOWED * (warm - NOON)) / warm * (1 - night) * (1 - rain);
+    const all = sunlight(height), warm = Math.log(direct[0] / direct[2]);
+    const part = Math.min(MOST_BALANCED, NOON_BALANCED + FOLLOWED * (warm - NOON)) / warm * (1 - night) * (1 - rain);
     out.red *= (all / direct[0]) ** part; out.green *= (all / direct[1]) ** part; out.blue *= (all / direct[2]) ** part;
     out.contrast = of(3); out.black = of(4); out.bloom = of(5); out.grain = of(6); out.saturation = of(7);
 }
