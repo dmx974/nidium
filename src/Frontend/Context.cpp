@@ -2601,6 +2601,9 @@ Context::~Context()
         CanvasHandler are released by the JS engine (unroot) and require
         this context to be available in their destructor.
     */
+#ifdef NIDIUM_WEBGPU
+    JSWebGPU::Shutdown();
+#endif
     destroyJS();
 
 #ifndef NIDIUM_METAL

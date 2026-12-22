@@ -1424,7 +1424,8 @@ declare class TextLayout {
 
 declare class Image implements NidiumEventEmitter {
     constructor(src?: string);
-    src: string | File | ArrayBuffer | ArrayBufferView;
+    /** null gives its pixels back at once, instead of when the image is collected */
+    src: string | File | ArrayBuffer | ArrayBufferView | null;
     readonly width: number;
     readonly height: number;
     onload?: (event: NidiumEvent) => void;

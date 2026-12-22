@@ -12,6 +12,7 @@ import { MOST_DRAWN, PeopleList } from "./people-list.ts";
 import { PeopleMeshes } from "./people-meshes.ts";
 import { PeoplePictures } from "./people-pictures.ts";
 import type { Mipmaps } from "./mipmaps.ts";
+import { PeopleShadows } from "./people-shadows.ts";
 import { P } from "./person-record.ts";
 import type { Scene } from "./scene.ts";
 import type { SceneGroup } from "./scene-group.ts";
@@ -20,8 +21,8 @@ const { platform } = require("OS");
 
 /* The part of the height of the picture a person takes, under which the next level is enough */
 const LEVELS = [0.9, 0.32, 0.1], LEVEL_COUNT = 4;
-/* Meters from the player where nobody casts a shadow anymore */
-const SHADOWS = 60;
+/* Half of a body, on its feet or on the ground */
+const BODY = 1.4;
 /* Milliseconds a frame gives to the finer levels while they are made, in the first seconds */
 const REFINES = 3;
 
@@ -35,7 +36,7 @@ export class PeoplePass {
     private readonly lists: GPUBuffer;
     private readonly dresses: GPUBuffer;
     private readonly pictures: PeoplePictures;
-    private seen!: PeopleList; private casting!: PeopleList;
+    private seen!: PeopleList; private shadows!: PeopleShadows;
     private wardrobe!: Wardrobe;
     private meshes!: PeopleMeshes;
     /* Who each record was dressed as */
@@ -49,7 +50,7 @@ export class PeoplePass {
         this.dresses = gpu.buffer("looks of the people", MAX_PEOPLE * DRESS_FLOATS * 4, GPUBufferUsage.STORAGE);
         this.motion = new MotionPass(gpu, this.people);
         this.turn = gpu.uniform("turn of the people", 4);
-        this.lists = gpu.buffer("lists of the people", MOST_DRAWN * 8, GPUBufferUsage.VERTEX);
+        this.lists = gpu.buffer("lists of the people", MOST_DRAWN * 4 * 5, GPUBufferUsage.VERTEX);
         this.layout = gpu.layout("people", GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ["read", "read", "uniform", "read"]);
         this.group = gpu.group("people", this.layout, [{ buffer: this.people }, { buffer: this.motion.bones }, { buffer: this.turn }, { buffer: this.dresses }]);
         this.pictures = new PeoplePictures(gpu, mipmaps, platform == "ios");
@@ -58,7 +59,7 @@ export class PeoplePass {
     async prepare(scene: SceneGroup): Promise<void> {
         const [bodies, clips] = await Promise.all([readFile("assets/people.bin"), readFile("assets/motion.bin")]), file = readBodies(bodies), { looks, named } = file.head;
         this.wardrobe = new Wardrobe(file.head, MAX_PEOPLE);
-        this.seen = new PeopleList(looks.length * 2 * LEVEL_COUNT); this.casting = new PeopleList(looks.length * 2 * LEVEL_COUNT);
+        this.seen = new PeopleList(looks.length * 2 * LEVEL_COUNT); this.shadows = new PeopleShadows(looks.length * 2 * LEVEL_COUNT);
         this.meshes = new PeopleMeshes(this.gpu, file, this.pictures, platform == "ios");
         /* Who is played is seen first */
         const names = (look: number, body: boolean): string[] => (body ? looks[look].body : looks[look].head).map((part) => part.picture), { head, body } = named[0], all = looks.flatMap((_, i) => [...names(i, false), ...names(i, true)]);
@@ -69,27 +70,28 @@ export class PeoplePass {
         ]);
     }
 
-    send(scene: Scene): void {
+    /* aspect: the width of the picture over its height, for who is out of its sides not to be drawn; a wide one until it's told */
+    send(scene: Scene, aspect = 4): void {
         this.meshes.work(REFINES);
-        const { queue } = this.gpu.device, { people, peopleCount } = scene, { seen, casting, wardrobe } = this;
-        seen.clear(); casting.clear();
+        const { queue } = this.gpu.device, { people, peopleCount } = scene, { seen, shadows, wardrobe } = this;
+        seen.clear(); shadows.clear(scene);
         this.meshes.triangles = 0;
         if (!peopleCount) return;
-        const { eye, forward, player } = scene, tall = 1.75 / Math.tan(scene.fov / 2) / 2, { x: ex, y: ey, z: ez } = eye, { x: fx, y: fy, z: fz } = forward;
+        const { eye, forward } = scene, tall = 1.75 / Math.tan(scene.fov / 2) / 2, { x: ex, y: ey, z: ez } = eye, { x: fx, y: fy, z: fz } = forward;
+        const half = Math.atan(Math.tan(scene.fov / 2) * aspect), wide = Math.sin(half), narrow = Math.cos(half), flat = 1 / Math.max(1e-3, Math.hypot(fx, fz)), rx = -fz * flat, rz = fx * flat;
         for (let i = 0, o = 0; i < peopleCount; i++, o += PERSON_FLOATS) {
             const py = people[o + 1];
             if (py < -100) continue;
             this.dress(people, o, i);
             const px = people[o], pz = people[o + 2], x = px - ex, y = py + 0.9 - ey, z = pz - ez, ahead = x * fx + y * fy + z * fz, size = tall / Math.max(0.3, Math.sqrt(x * x + y * y + z * z));
             const level = size > LEVELS[0] ? 0 : size > LEVELS[1] ? 1 : size > LEVELS[2] ? 2 : 3, head = wardrobe.heads[i] << 3, body = wardrobe.bodies[i] << 3 | 4;
-            if (ahead > -1.2) { seen.add(i, head | level); seen.add(i, body | level); }
-            const dx = px - player.x, dz = pz - player.z;
-            if (dx * dx + dz * dz < SHADOWS * SHADOWS) { const shade = level ? Math.min(LEVEL_COUNT - 1, level + 1) : 0; casting.add(i, head | shade); casting.add(i, body | shade); }
+            if (ahead > -BODY && Math.abs(x * rx + z * rz) * narrow - ahead * wide < BODY) { seen.add(i, head | level); seen.add(i, body | level); }
+            shadows.add(i, px, py + 0.9, pz, head, body, level);
         }
-        seen.gather(); casting.gather();
+        seen.gather();
         queue.writeBuffer(this.people, 0, people, 0, peopleCount * PERSON_FLOATS);
         queue.writeBuffer(this.lists, 0, seen.people, 0, seen.count);
-        queue.writeBuffer(this.lists, MOST_DRAWN * 4, casting.people, 0, casting.count);
+        shadows.send(queue, this.lists, MOST_DRAWN * 4);
         /* On its own, before the frame: who draws doesn't have to know */
         const encoder = this.gpu.device.createCommandEncoder({ label: "people" });
         this.motion.run(encoder, scene);
@@ -98,11 +100,12 @@ export class PeoplePass {
         queue.submit([encoder.finish()]);
     }
 
-    draw(pass: GPURenderPassEncoder, shadow: boolean): void {
-        const list = shadow ? this.casting : this.seen;
+    /* cascade: which map of the shadows it is; left out, everybody is in it */
+    draw(pass: GPURenderPassEncoder, shadow: boolean, cascade = 2): void {
+        const list = shadow ? this.shadows.lists[cascade] : this.seen;
         if (!list.count) return;
         pass.setBindGroup(1, this.group);
-        pass.setVertexBuffer(1, this.lists, shadow ? MOST_DRAWN * 4 : 0);
+        pass.setVertexBuffer(1, this.lists, shadow ? MOST_DRAWN * 4 * (1 + cascade) : 0);
         this.meshes.draw(pass, list, shadow);
     }
 

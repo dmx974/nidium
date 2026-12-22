@@ -7,7 +7,7 @@ import type { Gpu } from "./gpu.ts";
 import { LEVELS, WHOLE, makeCars } from "./car-library.ts";
 import type { CarLibrary } from "./car-library.ts";
 import { INSTANCE } from "./city-pass.ts";
-import { CAR_FLOATS, MAX_CARS, MOVING_CARS } from "./limits.ts";
+import { CAR_FLOATS, MAX_CARS } from "./limits.ts";
 import { Target, scenePipeline } from "./pipelines.ts";
 import type { Scene } from "./scene.ts";
 import type { SceneGroup } from "./scene-group.ts";
@@ -112,11 +112,10 @@ export class CarPass {
 
     send(scene: Scene): void {
         const { queue } = this.gpu.device;
-        if (scene.movingCars) queue.writeBuffer(this.cars, 0, scene.cars, 0, scene.movingCars * CAR_FLOATS);
-        if (!scene.parkedChanged) return;
+        /* All of them once, the places no car ever had too: a place that isn't sent is a car of the first type in the middle of the map */
+        const count = scene.parkedChanged ? scene.carCount : scene.movingCars;
         scene.parkedChanged = false;
-        const from = MOVING_CARS * CAR_FLOATS;
-        if (scene.carCount > MOVING_CARS) queue.writeBuffer(this.cars, from * 4, scene.cars, from, scene.carCount * CAR_FLOATS - from);
+        if (count) queue.writeBuffer(this.cars, 0, scene.cars, 0, count * CAR_FLOATS);
     }
 
     findVisible(encoder: GPUCommandEncoder, views: Views, count: number, wanted: (view: number) => boolean): void {

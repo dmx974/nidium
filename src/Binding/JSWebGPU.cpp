@@ -33,6 +33,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <unordered_set>
 
 
 #include <nl_events_loop.h>
@@ -698,16 +699,38 @@ void Events::Process()
     What a promise waits for : given to Dawn with the callback, which always
     ends up called, and deletes it.
 */
+struct Request;
+/* The ones that wait, for JSWebGPU::Shutdown() */
+static std::unordered_set<Request *> g_Requests;
+
 struct Request {
     Request(v8::Isolate *cx, v8::Local<v8::Object> promise, v8::Local<v8::Object> kept = {})
         : cx(cx), promise(cx, promise), kept(cx, kept)
     {
+        g_Requests.insert(this);
         Events::Wait();
     }
 
     ~Request()
     {
+        g_Requests.erase(this);
         Events::Done();
+    }
+
+    /*
+        The application that asked is gone, with its engine : Dawn answers later, while the
+        next one runs. What it gives is released, and nothing else is done.
+    */
+    bool ended() const
+    {
+        return cx == nullptr;
+    }
+
+    void end()
+    {
+        promise.reset();
+        kept.reset();
+        cx = nullptr;
     }
 
     void resolve(v8::Local<v8::Value> value)
@@ -1167,6 +1190,14 @@ bool JSGPU::JS_requestAdapter(v8::Isolate *cx, JSCallArgs &args)
                        void *userdata1, void *userdata2) {
         std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
 
+        if (request->ended()) {
+            if (adapter) {
+                wgpuAdapterRelease(adapter);
+            }
+
+            return;
+        }
+
         if (status == WGPURequestAdapterStatus_Success) {
             request->resolveObject(JSGPUAdapter::New(request->cx, adapter));
         } else if (status != WGPURequestAdapterStatus_CallbackCancelled) {
@@ -1369,6 +1400,16 @@ bool JSGPUAdapter::JS_requestDevice(v8::Isolate *cx, JSCallArgs &args)
         DeviceLink *link = static_cast<DeviceLink *>(userdata2);
         v8::Isolate *cx    = request->cx;
 
+        if (request->ended()) {
+            if (device) {
+                wgpuDeviceRelease(device);
+            }
+
+            link->release();
+
+            return;
+        }
+
         if (status != WGPURequestDeviceStatus_Success) {
             if (status != WGPURequestDeviceStatus_CallbackCancelled) {
                 request->reject("OperationError", message);
@@ -1499,6 +1540,10 @@ bool JSGPUDevice::JS_popErrorScope(v8::Isolate *cx, JSCallArgs &args)
         std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
         v8::Isolate *cx = request->cx;
 
+        if (request->ended()) {
+            return;
+        }
+
         if (status == WGPUPopErrorScopeStatus_CallbackCancelled) {
             return;
         }
@@ -1549,6 +1594,14 @@ static void Device_Pipeline(WGPUCreatePipelineAsyncStatus status, typename T::Ha
 {
     std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
     v8::Isolate *cx = request->cx;
+
+    if (request->ended()) {
+        if (pipeline) {
+            T::Release(pipeline);
+        }
+
+        return;
+    }
 
     if (status == WGPUCreatePipelineAsyncStatus_CallbackCancelled) {
         return;
@@ -1674,6 +1727,10 @@ bool JSGPUBuffer::JS_mapAsync(v8::Isolate *cx, JSCallArgs &args)
 
     info.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void *userdata1, void *userdata2) {
         std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+
+        if (request->ended()) {
+            return;
+        }
 
         switch (status) {
             case WGPUMapAsyncStatus_Success:
@@ -1834,6 +1891,10 @@ bool JSGPUShaderModule::JS_getCompilationInfo(v8::Isolate *cx, JSCallArgs &args)
                        void *userdata1, void *userdata2) {
         std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
         v8::Isolate *cx = request->cx;
+
+        if (request->ended()) {
+            return;
+        }
 
         if (status != WGPUCompilationInfoRequestStatus_Success || !info) {
             if (status != WGPUCompilationInfoRequestStatus_CallbackCancelled) {
@@ -2078,6 +2139,10 @@ bool JSGPUQueue::JS_onSubmittedWorkDone(v8::Isolate *cx, JSCallArgs &args)
     info.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView message, void *userdata1,
                        void *userdata2) {
         std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+
+        if (request->ended()) {
+            return;
+        }
 
         /* Also when the device was lost : the work will never be more done */
         if (status != WGPUQueueWorkDoneStatus_CallbackCancelled) {
@@ -2520,6 +2585,13 @@ bool JSWebGPU::RegisterObject(v8::Isolate *cx)
     v8::Local<v8::Object> nidiumObj = nidium.As<v8::Object>();
 
     return JSUtils::DefineProperty(cx, nidiumObj, "gpu", gpu, JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT);
+}
+
+void JSWebGPU::Shutdown()
+{
+    for (WebGPU::Request *request : WebGPU::g_Requests) {
+        request->end();
+    }
 }
 // }}}
 

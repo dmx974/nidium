@@ -8,6 +8,11 @@ import { Palette } from "./render/themes.ts";
 import { marblePose, type FrameView } from "./render/view.ts";
 import type { Quality } from "./game/progress.ts";
 
+const { platform } = require("OS");
+
+/* Seconds a picture takes when it's late, seconds of late pictures before the next ones are smaller, and the smallest scale */
+const SLOW = 1 / 50, PATIENCE = 0.6, SMALLEST = 0.4;
+
 /* Returns false when nothing moves anymore : the last picture stays */
 export type FrameHandler = (dt: number) => boolean;
 
@@ -26,7 +31,8 @@ export class Stage {
     private frame: FrameHandler = () => false;
     private running = false;
     private last = 0;
-    private scale = 1;
+    private scale = platform === "ios" ? 0.7 : 1;
+    private rest = 7;
     private slow = 0;
     private fast = 0;
     private width = 402;
@@ -59,7 +65,8 @@ export class Stage {
 
     setQuality(quality: Quality): void {
         this.quality = quality;
-        this.scale = 1;
+        this.scale = platform === "ios" ? 0.7 : 1;
+        this.rest = 7;
         this.fit();
         this.kick();
     }
@@ -91,24 +98,26 @@ export class Stage {
         else this.running = false;
     };
 
-    /* Fewer pixels when frames take too long, more when there is time to spare */
+    /* Fewer pixels when frames take too long, the sooner the longer they take, more when there is time to spare */
     private adapt(dt: number): void {
-        if (this.quality !== "auto" || dt > 0.09) return;
-        if (dt > 1 / 48) {
-            this.slow++;
+        if (this.quality !== "auto") return;
+        if (dt > SLOW) {
+            this.slow += dt;
             this.fast = 0;
-        } else if (dt < 1 / 56) {
-            this.fast++;
-            this.slow = Math.max(0, this.slow - 1);
+        } else {
+            this.fast += dt;
+            this.slow = Math.max(0, this.slow - dt);
         }
-        if (this.slow > 45 && this.scale > 0.55) {
-            this.scale = Math.max(0.55, this.scale - 0.13);
+        if (this.slow > PATIENCE && this.scale > SMALLEST) {
+            this.scale = Math.max(SMALLEST, this.scale * (dt > 2 * SLOW ? 0.7 : 0.87));
             this.slow = 0;
             this.fit();
         }
-        if (this.fast > 420 && this.scale < 1) {
+        if (this.fast > this.rest && this.scale < 1) {
             this.scale = Math.min(1, this.scale + 0.1);
             this.fast = 0;
+            // A size that doesn't hold is tried less and less often
+            this.rest = Math.min(120, this.rest * 2);
             this.fit();
         }
     }

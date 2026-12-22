@@ -136,7 +136,7 @@ export class Renderer {
         this.probes.update(encoder, scene, sky.cloudTime, clock, this.quality.detail == 0);
         this.sendSpots(scene);
         passes.cars.send(scene);
-        passes.people.send(scene);
+        passes.people.send(scene, targets.width / targets.height);
         passes.effects.send(scene);
 
         const wanted = (view: number): boolean => view == EYE || (view == ENVIRONMENT && views.faceDue) || view == CLOSE || views.due[view - 1];
@@ -191,7 +191,7 @@ export class Renderer {
                 passes.city.draw(pass, view, Target.Shadow);
                 passes.cars.draw(pass, view);
             }
-            if (i != 2) passes.people.draw(pass, true);
+            if (i != 2) passes.people.draw(pass, true, i);
             pass.end();
         }
     }
