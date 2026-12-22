@@ -214,7 +214,9 @@ public:
     /* The name of a property or of a function : kept once by the engine */
     static v8::Local<v8::String> Name(v8::Isolate *cx, const char *name);
 
-    /* "utf8" : decoded as UTF-8, invalid sequences replaced. Otherwise latin1 */
+    /* "utf8" and "utf-8", in any case : the names of UTF-8 */
+    static bool IsUTF8(const char *encoding);
+    /* UTF-8 : decoded, invalid sequences replaced. Any other encoding is latin1 */
     static v8::Local<v8::String> NewStringWithEncoding(v8::Isolate *cx,
                                                        const char *buf,
                                                        size_t len,

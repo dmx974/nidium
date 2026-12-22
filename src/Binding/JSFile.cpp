@@ -366,7 +366,7 @@ bool JSFile::JS_write(v8::Isolate *cx, JSCallArgs &args)
         v8::Local<v8::String> str = args[0].As<v8::String>();
         JSAutoByteString cstr;
 
-        if (m_Encoding && strcmp(m_Encoding, "utf8") == 0) {
+        if (JSUtils::IsUTF8(m_Encoding)) {
             cstr.encodeUtf8(cx, str);
         } else {
             cstr.encodeLatin1(cx, str);
@@ -763,7 +763,7 @@ bool JSFile::JS_writeSync(v8::Isolate *cx, JSCallArgs &args)
         v8::Local<v8::String> str = args[0].As<v8::String>();
         JSAutoByteString cstr;
 
-        if (m_Encoding && strcmp(m_Encoding, "utf8") == 0) {
+        if (JSUtils::IsUTF8(m_Encoding)) {
             cstr.encodeUtf8(cx, str);
         } else {
             cstr.encodeLatin1(cx, str);
