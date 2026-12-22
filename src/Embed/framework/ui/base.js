@@ -25,6 +25,7 @@
     const Elements = require("Elements");
     const { ElementStyle, StyleContainer } = require("ElementsStyles");
     const R = require("Reactive");
+    const { ElementShadowRoot } = require("../../Symbols.js");
 
     const UI = globalThis.UI = {};
 
@@ -610,6 +611,19 @@
         }
         s_Layer.bringToFront();
         return s_Layer;
+    };
+
+    /*
+        A detached column for what the tag |owner| has, which goes in an overlay and comes back : its
+        bindings go on when it's removed from there, and end with |owner| (lib/Template.js)
+    */
+    UI.bodyOf = function(owner, gap) {
+        const body = Elements.Create("element", {}, owner[ElementShadowRoot]);
+        body.style.flexDirection = "column";
+        body.style.gap = gap;
+        body._bodyOf = owner;
+        owner._keptBody = body;
+        return body;
     };
 
     /* Where |el| is in the window : { left, top, width, height } */

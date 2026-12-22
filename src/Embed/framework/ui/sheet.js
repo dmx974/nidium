@@ -17,7 +17,6 @@
 */
 (function() {
     const Elements = require("Elements");
-    const { ElementShadowRoot } = require("../../Symbols.js");
     const O = UI.Overlays;
     const easeOutQuint = (t) => 1 - Math.pow(1 - t, 5);
 
@@ -164,9 +163,7 @@
         /* The children of the tag are the body of the sheet: created in a detached column (it comes with open()),
            so the n-for, n-if and bindings of a template keep their place */
         createTree(children) {
-            this._body = Elements.Create("element", {}, this[ElementShadowRoot]);
-            this._body.style.flexDirection = "column";
-            this._body.style.gap = 12;
+            this._body = UI.bodyOf(this, 12);
             return this._body.createTree(children);
         }
 
@@ -178,9 +175,7 @@
         _takeBody() {
             const children = this.getChildren();
             if (children.length && !this._body) {
-                this._body = new Elements.element({});
-                this._body.style.flexDirection = "column";
-                this._body.style.gap = 12;
+                this._body = UI.bodyOf(this, 12);
             }
             for (const child of children) {
                 child.removeFromParent();

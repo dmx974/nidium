@@ -741,10 +741,14 @@ function dispose(el) {
     }
     if (el.getChildren) {
         for (const child of allChildren(el)) {
-            if (child[s_Template] || child[s_Contains] || child[s_EffectScope]) {
+            if (!child._bodyOf && (child[s_Template] || child[s_Contains] || child[s_EffectScope])) {
                 dispose(child);
             }
         }
+    }
+    /* What an overlay of the UI kit shows is a part of its tag, wherever it is (UI.bodyOf()) */
+    if (el._keptBody) {
+        dispose(el._keptBody);
     }
 }
 
@@ -779,7 +783,7 @@ function patchRemove() {
     const proto = Elements.Node.prototype;
     const remove = proto.removeFromParent;
     proto.removeFromParent = function(...args) {
-        if (this[s_Template] || this[s_Contains] || this[s_EffectScope]) {
+        if (!this._bodyOf && (this[s_Template] || this[s_Contains] || this[s_EffectScope])) {
             dispose(this);
         }
         return remove.apply(this, args);

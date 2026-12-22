@@ -289,6 +289,12 @@
             this._openAtLoad = attributes && (attributes.open === "true" || attributes.open === true);
         }
 
+        /* As in <ui-sheet> : created where it stays, its bindings go on */
+        createTree(children) {
+            this._body = UI.bodyOf(this, 12);
+            return this._body.createTree(children);
+        }
+
         onload() {
             super.onload();
             this._takeBody();
@@ -304,9 +310,7 @@
                 return this._body;
             }
             if (!this._body) {
-                this._body = new Elements.element({});
-                this._body.style.flexDirection = "column";
-                this._body.style.gap = 12;
+                this._body = UI.bodyOf(this, 12);
             }
             for (const child of children) {
                 child.removeFromParent();

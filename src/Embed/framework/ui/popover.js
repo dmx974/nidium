@@ -475,6 +475,19 @@
             this._takeContent();
         }
 
+        /* The first one is the trigger, the others are created in the content : their bindings go on there */
+        createTree(children) {
+            const isElement = (n) => n.type != "comment" && (n.type != "textNode" || n.text.trim());
+            const first = children.findIndex(isElement), rest = children.slice(first + 1);
+
+            if (first < 0 || !rest.some(isElement)) {
+                return super.createTree(children);
+            }
+            this._content = UI.bodyOf(this, 10);
+            super.createTree(children.slice(0, first + 1));
+            return this._content.createTree(rest);
+        }
+
         /* The children but the first become the content of the panel */
         _takeContent() {
             const children = this.getChildren().slice(1);
@@ -482,9 +495,7 @@
                 return this._content;
             }
             if (!this._content) {
-                this._content = new Elements.element({});
-                this._content.style.flexDirection = "column";
-                this._content.style.gap = 10;
+                this._content = UI.bodyOf(this, 10);
             }
             for (const child of children) {
                 child.removeFromParent();

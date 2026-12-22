@@ -842,3 +842,30 @@ Tests.registerAsync("Template <script setup> keeps with() for what it writes thr
     box.removeFromParent();
     next();
 }, 2000);
+
+["sheet", "drawer", "dialog", "popover"].forEach((kind) => {
+    Tests.registerAsync(`Template in a <ui-${kind}>, opened twice`, async function(next) {
+        const text = TR.ref("one"), wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const box = TplMount(`<section><ui-${kind}>${kind == "popover" ? "<span>trigger</span>" : ""}<span>{{ text }}</span><span n-if="text == 'two'">more</span></ui-${kind}></section>`,
+                             { text: text });
+        const el = TplKids(TplKids(box)[0])[0], body = el._body || el._content, shown = () => TplText(body).join();
+
+        el.open();
+        await wait(400);
+        Assert.equal(shown(), "one");
+        el.close();
+        await wait(500);
+        el.open();
+        text.value = "two";
+        await wait(400);
+        Assert.equal(shown(), "two,more", "it still follows");
+        Assert(body.getParent(), "it's shown");
+        el.close();
+        await wait(500);
+        box.removeFromParent();
+        text.value = "gone";
+        await wait(20);
+        Assert.equal(shown(), "two,more", "it ends with its tag");
+        next();
+    }, 5000);
+});
