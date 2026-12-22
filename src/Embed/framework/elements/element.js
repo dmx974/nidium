@@ -648,11 +648,11 @@
         }
 
         /* This is needed because Elements.Node forbids getContext() */
-        getContext(type="2d") {
+        getContext(type="2d", attributes) {
             /* What is drawn on the context is the element */
             this._leaveNativeBox();
 
-            return Canvas.prototype.getContext.call(this, type);
+            return Canvas.prototype.getContext.call(this, type, attributes);
         }
     }
 

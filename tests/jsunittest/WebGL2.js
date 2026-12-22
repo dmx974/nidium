@@ -118,6 +118,14 @@ Tests.register("WebGL a drawing buffer has one pixel per point, or what its cont
     Assert.equal(odd.drawingBufferWidth + "x" + odd.drawingBufferHeight, "16x12", "not a ratio : one");
 });
 
+/* Until 2026-12-22 the getContext() of an element only took the type, and what a <canvas> asked for was lost */
+Tests.register("WebGL a <canvas> element gets the context it asks for", function() {
+    var element = require("Elements").Create("canvas", { width: 16, height: 12 });
+    var gl = element.getContext("webgl2", { pixelRatio: 2 });
+
+    Assert.equal(gl.drawingBufferWidth + "x" + gl.drawingBufferHeight, "32x24", "two pixels per point");
+});
+
 Tests.register("WebGL ANGLE_instanced_arrays and OES_element_index_uint", function() {
     var gl = context(1, 16, 16);
     var ext = gl.getExtension("ANGLE_instanced_arrays");
