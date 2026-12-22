@@ -67,6 +67,7 @@ const Store = module.exports = {};
 const s_Stores = new Map();         /* id -> store */
 const s_Defined = new Map();        /* id -> useStore */
 const s_Listeners = new Set();      /* Store.onEvent() */
+const s_Watches = new Set();        /* Of each store : starts what tells its mutations, or stops it (updateWatch()) */
 let s_DB = null;
 
 /* {{{ Helpers */
@@ -200,6 +201,7 @@ function createStore(id, options) {
     let pending = null;             /* What the next mutation is : { type, payload, action } */
     let currentAction = null;
     let last = null;                /* The last snapshot, for the changes of a mutation */
+    let unwatch = null;             /* Stops the watch of the state, null while nobody is told of the mutations */
     let disposed = false;
 
     const read = (key) => setupStore ? stateRefs[key].value : state[key];
@@ -245,7 +247,7 @@ function createStore(id, options) {
             const failed = (e) => { for (const cb of errors) cb(e); throw e; };
             /* What the action changes is a mutation of the action (its refs, in a setup store, don't
                go through the store); forgotten once the effects ran, if it changed nothing */
-            if (!pending) {
+            if (unwatch && !pending) {
                 const mine = pending = { type: "direct", action: name };
                 setTimeout(() => { if (pending === mine) pending = null; }, 0);
             }
@@ -324,62 +326,81 @@ function createStore(id, options) {
                 }
             }
         }
-        last = snapshot();
-
-        /* One watch of the whole state : the subscribers, the devtools, the persistence */
-        R.watch(() => keys.map(k => read(k)), () => {
-            const now = snapshot();
-            const changes = [];
-            for (const k of keys) {
-                const a = JSON.stringify(last[k]), b = JSON.stringify(now[k]);
-                if (a !== b) changes.push({ key: k, old: last[k], value: now[k] });
-            }
-            last = now;
-            const p = pending || {};
-            pending = null;
-            if (!changes.length) {
-                return;
-            }
-            const mutation = { storeId: id, type: p.type || "direct", changes };
-            if (p.payload !== undefined) mutation.payload = p.payload;
-            if (p.action) mutation.action = p.action;
-
-            if (persist && db()) {
-                const saved = {};
-                for (const k of keys) {
-                    if (!persist.paths || persist.paths.indexOf(k) >= 0) saved[k] = now[k];
-                }
-                try {
-                    db().set(persist.key, saved);
-                } catch (e) {
-                    /* Once : another process of the application can have the database for as long as it runs */
-                    if (!unsaved) {
-                        console.error(`Store "${id}" : can't save it : ${e}`);
-                    }
-                    unsaved = true;
-                }
-            }
-            for (const fn of Array.from(subscribers)) {
-                try {
-                    fn(mutation, store.$state);
-                } catch (e) {
-                    console.error(`Store "${id}" : $subscribe() : ${e}`);
-                }
-            }
-            if (s_Listeners.size) {
-                emitEvent(Object.assign({ kind: "mutation" }, mutation));
-            }
-        }, { deep: true });
     });
 
+    /*
+        One watch of the whole state : the subscribers, the devtools, the persistence. It reads and copies all of the
+        state at each change, so it only runs while one of them is there.
+    */
+    function updateWatch() {
+        const wanted = !disposed && (subscribers.size > 0 || s_Listeners.size > 0 || !!(persist && db()));
+
+        if (wanted == !!unwatch) {
+            return;
+        }
+        pending = null;
+        if (!wanted) {
+            unwatch();
+            unwatch = last = null;
+            return;
+        }
+        last = R.untrack(snapshot);
+        R.effectScope().run(() => { unwatch = R.watch(() => keys.map(k => read(k)), told, { deep: true }); });
+    }
+
+    /* The state changed */
+    function told() {
+        const now = snapshot();
+        const changes = [];
+        for (const k of keys) {
+            const a = JSON.stringify(last[k]), b = JSON.stringify(now[k]);
+            if (a !== b) changes.push({ key: k, old: last[k], value: now[k] });
+        }
+        last = now;
+        const p = pending || {};
+        pending = null;
+        if (!changes.length) {
+            return;
+        }
+        const mutation = { storeId: id, type: p.type || "direct", changes };
+        if (p.payload !== undefined) mutation.payload = p.payload;
+        if (p.action) mutation.action = p.action;
+
+        if (persist && db()) {
+            const saved = {};
+            for (const k of keys) {
+                if (!persist.paths || persist.paths.indexOf(k) >= 0) saved[k] = now[k];
+            }
+            try {
+                db().set(persist.key, saved);
+            } catch (e) {
+                /* Once : another process of the application can have the database for as long as it runs */
+                if (!unsaved) {
+                    console.error(`Store "${id}" : can't save it : ${e}`);
+                }
+                unsaved = true;
+            }
+        }
+        for (const fn of Array.from(subscribers)) {
+            try {
+                fn(mutation, store.$state);
+            } catch (e) {
+                console.error(`Store "${id}" : $subscribe() : ${e}`);
+            }
+        }
+        if (s_Listeners.size) {
+            emitEvent(Object.assign({ kind: "mutation" }, mutation));
+        }
+    }
+
     /* A change made by an action is a mutation of that action */
-    const mark = (type, payload) => {
-        if (!pending) {
-            pending = { type, payload, action: currentAction || undefined };
+    const mark = (type, patch) => {
+        if (unwatch && !pending) {
+            pending = { type, payload: patch && copy(patch), action: currentAction || undefined };
         }
     };
     const markDirect = () => {
-        if (!pending && currentAction) pending = { type: "direct", action: currentAction };
+        if (unwatch && !pending && currentAction) pending = { type: "direct", action: currentAction };
     };
 
     Object.defineProperties(store, {
@@ -399,7 +420,7 @@ function createStore(id, options) {
                     mark("patch function");
                     R.batch(() => patch(store.$state));
                 } else if (patch && typeof patch == "object") {
-                    mark("patch object", copy(patch));
+                    mark("patch object", patch);
                     R.batch(() => {
                         for (const k of Object.keys(patch)) {
                             if (keys.indexOf(k) < 0) continue;
@@ -426,7 +447,11 @@ function createStore(id, options) {
         $subscribe: {
             value: (fn, opts = {}) => {
                 subscribers.add(fn);
-                const stop = () => subscribers.delete(fn);
+                updateWatch();
+                const stop = () => {
+                    subscribers.delete(fn);
+                    updateWatch();
+                };
                 if (!opts.detached) {
                     onScopeStop(stop);
                 }
@@ -450,6 +475,8 @@ function createStore(id, options) {
             value: () => {
                 if (disposed) return;
                 disposed = true;
+                updateWatch();
+                s_Watches.delete(updateWatch);
                 scope.stop();
                 subscribers.clear();
                 actionListeners.clear();
@@ -458,6 +485,8 @@ function createStore(id, options) {
         }
     });
 
+    s_Watches.add(updateWatch);
+    updateWatch();
     s_Stores.set(id, store);
     return store;
 }
@@ -497,7 +526,11 @@ Store.snapshot = function() {
 
 Store.onEvent = function(fn) {
     s_Listeners.add(fn);
-    return () => s_Listeners.delete(fn);
+    s_Watches.forEach((update) => update());
+    return () => {
+        s_Listeners.delete(fn);
+        s_Watches.forEach((update) => update());
+    };
 };
 
 /* Disposes every store (the tests) */
