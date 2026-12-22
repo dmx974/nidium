@@ -45,7 +45,9 @@ export class PeopleMeshes {
         this.vertices = gpu.buffer("bodies", file.vertices.byteLength, GPUBufferUsage.VERTEX, file.vertices);
         this.indices = gpu.buffer("triangles of the bodies", file.indices.byteLength, GPUBufferUsage.INDEX, file.indices);
         this.sides = file.head.looks.flatMap(({ head, body }) => [head, body].map((parts) => parts.map((part) => ({ part, picture: part.picture, fine: null }))));
-        this.materials = [...new Set(this.sides.flat().map(({ part }) => part.material))];
+        /* Hair is the last: its shader leaves pixels out, and a GPU that shades only what is seen in the end (Apple) has to
+           shade at once what was drawn under such a shader */
+        this.materials = [...new Set(this.sides.flat().map(({ part }) => part.material))].sort((a, b) => +(a == Material.Hair) - +(b == Material.Hair));
     }
 
     /* first: the sides of who is played */
