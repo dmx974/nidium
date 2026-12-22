@@ -49,8 +49,9 @@ function target(gl,w,h,depthOnly,hdr){
     return {fb,w,h,color,depth};
 }
 
-function multisample(gl,t,hdr){
-    const samples=Math.min(4,gl.getParameter(gl.MAX_SAMPLES));
+// (a point with several pixels needs fewer samples in each)
+function multisample(gl,t,hdr,ratio){
+    const samples=Math.min(ratio<2?4:2,gl.getParameter(gl.MAX_SAMPLES));
     if(samples<2)return;
     const fb=gl.createFramebuffer(), buffers=[];
     gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
@@ -75,7 +76,7 @@ export class Renderer {
     particles=true;
     visible=true;
     constructor(canvas) {
-        const gl=this.gl=canvas.getContext("webgl2",{antialias:false,alpha:false});
+        const gl=this.gl=canvas.getContext("webgl2",{antialias:false,alpha:false,pixelRatio:window.devicePixelRatio||1});
         if(!gl?.createVertexArray) throw Error("OpenPiano needs WebGL 2");
         this.canvas=canvas;
         this.hdr=!!gl.getExtension("EXT_color_buffer_float");
@@ -117,10 +118,11 @@ export class Renderer {
         const gl=this.gl;
         this.canvas.width=w;
         this.canvas.height=h;
-        gl.viewport(0,0,w,h);
-        const size=gl.getParameter(gl.VIEWPORT);
-        this.w=size[2]||w;
-        this.h=size[3]||h;
+        // The pixels of the display; the lens, the dust and the grain are measured in points
+        this.w=gl.drawingBufferWidth||w;
+        this.h=gl.drawingBufferHeight||h;
+        this.ratio=this.w/w;
+        gl.viewport(0,0,this.w,this.h);
         if(this.actor)this.buffers();
     }
     buffers(){
@@ -130,8 +132,8 @@ export class Renderer {
             gl.deleteTexture(t.depth); gl.deleteTexture(t.color); gl.deleteFramebuffer(t.fb);
         }
         this.frame=target(gl,this.w,this.h,false,this.hdr);
-        multisample(gl,this.frame,this.hdr);
-        this.mirror=target(gl,Math.ceil(this.w/2),Math.ceil(this.h/2),false,this.hdr);
+        multisample(gl,this.frame,this.hdr,this.ratio);
+        this.mirror=target(gl,Math.ceil(this.w/this.ratio/2),Math.ceil(this.h/this.ratio/2),false,this.hdr);
     }
     add(geo,group,dynamic=false) {
         const gl=this.gl, vao=gl.createVertexArray();
@@ -210,6 +212,7 @@ export class Renderer {
             gl.uniform1f(this.dust.time,elapsed);
             gl.uniform1f(this.dust.focus,cam.focus);
             gl.uniform1f(this.dust.aperture,cam.aperture);
+            gl.uniform1f(this.dust.ratio,this.ratio);
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.ONE,gl.ONE);
             gl.drawArrays(gl.POINTS,0,410);
@@ -275,6 +278,7 @@ export class Renderer {
                 gl.uniform1f(this.dust.time,elapsed);
                 gl.uniform1f(this.dust.focus,cam.focus);
                 gl.uniform1f(this.dust.aperture,cam.aperture);
+                gl.uniform1f(this.dust.ratio,this.ratio);
                 gl.enable(gl.BLEND);
                 gl.blendFunc(gl.ONE,gl.ONE);
                 gl.depthMask(false);
@@ -298,7 +302,8 @@ export class Renderer {
         this.bind(null,post);
         this.texture(post.frame,0,this.frame.color);
         this.texture(post.depth,1,this.frame.depth);
-        gl.uniform2f(post.resolution,this.w,this.h);
+        gl.uniform2f(post.resolution,this.w/this.ratio,this.h/this.ratio);
+        gl.uniform1f(post.ratio,this.ratio);
         gl.uniform1f(post.focus,cam.focus);
         const p=cam.pick;
         gl.uniform2f(post.focusUV,p?p[1]:-1,p?1-p[2]:-1);

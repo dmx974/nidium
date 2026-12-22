@@ -260,6 +260,7 @@ in vec2 uv;
 uniform sampler2D frame,depth;
 uniform vec2 resolution;
 uniform float focus,aperture,exposure;
+uniform float ratio; // pixels per point: resolution and the blur are in points
 uniform vec2 focusUV;
 out vec4 color;
 float depthAt(vec2 q){
@@ -287,7 +288,7 @@ void main(){
             vec2 q=uv+dir*rad/resolution;
             float z2=depthAt(q);
             float w=c>0.?smoothstep(-.03,.04,(z2-z)/z+.08):1.;
-            float level=max(0.,log2(size*.29));
+            float level=max(0.,log2(size*.29*ratio));
             vec3 sampleColor=textureLod(frame,q,level).rgb;
             w*=1.+.2*min(4.,dot(sampleColor,vec3(.24,.64,.12)));
             col+=w*sampleColor;total+=w;
@@ -295,18 +296,19 @@ void main(){
         }
         col/=total;
     }
-    vec3 halo=textureLod(frame,uv,4.).rgb+textureLod(frame,uv,6.).rgb;
+    float fine=log2(ratio);
+    vec3 halo=textureLod(frame,uv,4.+fine).rgb+textureLod(frame,uv,6.+fine).rgb;
     col+=.072*max(halo-.32,vec3(0.));
     vec2 lens=(uv-.5)*1.48;
     col*=exp2(exposure)*max(.35,1.-.56*dot(lens,lens));
     col=pow(tonemap(col),vec3(.45455));
-    float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
+    float grain=fract(52.982*fract(dot(floor(gl_FragCoord.xy/ratio)+.5,vec2(.06711,.005837))));
     color=vec4(col+(grain-.5)*.009,1.);
 }`;
 
 export const dustVS=`#version 300 es
 uniform mat4 vp;
-uniform float time,focus,aperture;
+uniform float time,focus,aperture,ratio;
 out float energy;
 float rand(float n){return fract(sin(n)*43758.5453);}
 void main(){
@@ -316,7 +318,7 @@ void main(){
     p.z+=9.*sin(.7*time+i);
     gl_Position=vp*vec4(p,1.);
     float blur=abs(1.-focus/max(gl_Position.w,1.))*aperture;
-    gl_PointSize=clamp((1.+rand(17.*i))*650./max(100.,gl_Position.w)+blur*11.,1.,20.);
+    gl_PointSize=clamp((1.+rand(17.*i))*650./max(100.,gl_Position.w)+blur*11.,1.,20.)*ratio;
     energy=(.09+.36*pow(rand(i*6.),4.))*(.59+.41*sin(.83*time+5.*i))/(1.+blur*3.);
 }`;
 export const dustFS=`#version 300 es
