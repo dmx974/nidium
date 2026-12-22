@@ -355,6 +355,28 @@ function extractTypeScriptFromMarkup(source, ext) {
     return out;
 }
 
+/**
+ * The directory the extracted scripts are mirrored from: the one that is checked, or the closest parent that
+ * also has what they import out of it ("../../shared/console.js" of a component). A relative import of an
+ * extracted script is looked for from its mirror, then from the same place under this directory (rootDirs).
+ */
+function mirrorRoot(rootDir, scripts) {
+    let base = rootDir;
+
+    for (const { file, code } of scripts) {
+        for (const [, specifier] of code.matchAll(/\b(?:from|import)\s*\(?\s*["'](\.\.?\/[^"']*)["']/g)) {
+            const imported = path.resolve(path.dirname(file), specifier);
+
+            for (let parent; path.relative(base, imported).startsWith(".."); base = parent) {
+                parent = path.dirname(base);
+                if (parent === base) break;
+            }
+        }
+    }
+
+    return base;
+}
+
 function writeFileIfChanged(filePath, content) {
     try {
         if (fs.existsSync(filePath)) {
@@ -489,6 +511,7 @@ function runCheck(opts) {
     const extractedMap = new Map(); // normalized extracted .ts -> original .nts/.nml
     const extractedFiles = [];
     const validCacheKeys = new Set();
+    const scripts = [];
 
     for (const sfcFile of sfcFiles) {
         let source;
@@ -499,16 +522,19 @@ function runCheck(opts) {
         }
         const ext = path.extname(sfcFile).toLowerCase();
         const extracted = extractTypeScriptFromMarkup(source, ext);
-        if (extracted === null) continue;
+        if (extracted !== null) scripts.push({ file: sfcFile, code: extracted });
+    }
 
-        const rel = path.relative(rootDir, sfcFile);
+    const mirrored = mirrorRoot(rootDir, scripts);
+
+    for (const { file, code } of scripts) {
         // Mirror directory structure under .nidium-cache/ts/<rel>.ts
-        const outPath = path.join(cacheTsDir, rel + ".ts");
-        writeFileIfChanged(outPath, extracted);
+        const outPath = path.join(cacheTsDir, path.relative(mirrored, file) + ".ts");
+        writeFileIfChanged(outPath, code);
 
         const normOut = normalizeKey(outPath);
         validCacheKeys.add(normOut);
-        extractedMap.set(normOut, sfcFile);
+        extractedMap.set(normOut, file);
         extractedFiles.push(outPath);
     }
 
@@ -553,9 +579,12 @@ function runCheck(opts) {
     const embedRoot = path.join(REPO_ROOT, "src", "Embed");
     const inEmbed = toPosix(path.relative(embedRoot, path.resolve(rootDir)));
     const embedPaths = {};
+    // Where the mirror of the directory that is checked is
+    const mirror = "./" + path.posix.join("ts", toPosix(path.relative(mirrored, rootDir)));
+    const rootDirs = [toPosix(path.relative(cacheDir, mirrored)), "./ts"];
     if (inEmbed && !inEmbed.startsWith("..") && !path.isAbsolute(inEmbed)) {
         const documentName = inEmbed.split("/")[0];
-        embedPaths.paths = { ["/" + inEmbed + "/*"]: ["../*", "./ts/*"] };
+        embedPaths.paths = { ["/" + inEmbed + "/*"]: ["../*", mirror + "/*"] };
         if (documentName !== inEmbed) {
             const documentDir = toPosix(path.relative(cacheDir, path.join(embedRoot, documentName)));
             embedPaths.paths["/" + documentName + "/*"] = [documentDir + "/*"];
@@ -577,7 +606,7 @@ function runCheck(opts) {
             resolveJsonModule: true,
             isolatedModules: true,
             types: [],
-            rootDirs: ["..", "./ts"]
+            rootDirs
         },
         files: allFiles.map((f) => toPosix(path.relative(cacheDir, f)))
     };
@@ -589,7 +618,7 @@ function runCheck(opts) {
             noEmit: true,
             skipLibCheck: true,
             allowImportingTsExtensions: true,
-            rootDirs: ["..", "./ts"]
+            rootDirs
         };
     }
 
