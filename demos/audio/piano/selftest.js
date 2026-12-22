@@ -95,10 +95,11 @@
             const ids = ["case", "preset", "perform", "lcd", "voices", "cpu", "latency", "meter", "volume", "hardness", "action", "curve", "detune", "sympathy", "duplex", "sustain",
                          "a4", "stretch", "temperament", "lid", "distance", "width", "audience", "reverb", "time", "size", "harp", "strings", "keybed", "keys", "pedals"];
             const empty = ids.filter((id) => { const d = $(id).getDimensions(); return !(d.width > 4 && d.height > 4); });
-            const kr = rect(App.ui.keys), hr = rect(App.ui.harp), geo = PianoUI.harpGeometry(hr.width, hr.height, App.ui.harp.keysLeft, App.ui.harp.keysWidth);
-            const off = Math.abs(hr.left + geo.left - kr.left);
-            say("layout", empty.length === 0 && App.ui.keys.keyLayout.keys.length === 88 && off < 1.5 && Math.abs(geo.right - geo.left - kr.width) < 1.5,
-                empty.length ? "no size: " + empty.join(", ") : ids.length + " pieces laid out, 88 keys of " + App.ui.keys.keyWidth + " px, the strings start " + off.toFixed(1) + " px from the first key and span " + (geo.right - geo.left) + " px (the keyboard: " + kr.width + ")");
+            // The panel is shown smaller in a window that is too small for it (its title bar counts): the rectangles are in the window, the geometry in the panel
+            const k = App.layout.scale, kr = rect(App.ui.keys), hr = rect(App.ui.harp), geo = PianoUI.harpGeometry(hr.width / k, hr.height / k, App.ui.harp.keysLeft, App.ui.harp.keysWidth);
+            const off = Math.abs(hr.left + geo.left * k - kr.left), span = (geo.right - geo.left) * k;
+            say("layout", empty.length === 0 && App.ui.keys.keyLayout.keys.length === 88 && off < 1.5 && Math.abs(span - kr.width) < 1.5,
+                empty.length ? "no size: " + empty.join(", ") : ids.length + " pieces laid out, 88 keys of " + App.ui.keys.keyWidth + " px, the strings start " + off.toFixed(1) + " px from the first key and span " + span.toFixed(1) + " px (the keyboard: " + kr.width.toFixed(1) + ", the panel at " + k.toFixed(3) + ")");
 
             // At rest: nothing sounds, and the audio thread stops reporting 30 times per second
             clear(); await wait(1000);
