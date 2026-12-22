@@ -6,3 +6,4 @@ dist/
 .work/
 # What install.bat and install.sh make
 shop/pictures/jpg/
+video-wall/clips/mp4/

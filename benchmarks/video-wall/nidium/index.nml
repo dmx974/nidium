@@ -1,0 +1,39 @@
+<!-- 30 videos that play, move and seek together. nidium index.nml -->
+<application>
+    <meta>
+        <title>Video wall: nidium</title>
+        <titlebar>system</titlebar>
+        <viewport>1920x1080</viewport>
+        <identifier>com.nidium.benchmarks.video-wall</identifier>
+        <access>../shared</access>
+        <access>../clips</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script type="module" src="app.js"></script>
+    </assets>
+
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#101318", fontFamily: "Segoe UI" },
+        header: { width: 1920, height: 80, flexShrink: 0, backgroundColor: "#23272e" },
+        title: { position: "relative", left: 28, top: 14, width: 1300, height: 28, lineHeight: 28, fontSize: 20, color: "#e8ebef" },
+        version: { position: "relative", left: 28, top: 44, width: 900, height: 20, lineHeight: 20, fontSize: 13, color: "#98a2b1" },
+        stats: { position: "relative", left: 1292, top: 26, width: 600, height: 28, lineHeight: 28, fontSize: 18, textAlign: "right", color: "#35e07a" },
+        stage: { width: 1920, height: 1000, flexShrink: 0, overflow: false },
+        tile: { position: "relative", left: 0, top: 0, width: 640, height: 360, originX: 0, originY: 0, backgroundColor: "#f1f2f3",
+                boxShadow: "0 14px 34px rgba(0, 0, 0, 0.55)" },
+        picture: { position: "relative", left: 8, top: 8, width: 624, height: 344 }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <section class="header">
+                <span id="title" class="title"></span>
+                <span class="version">nidium</span>
+                <span id="stats" class="stats"></span>
+            </section>
+            <section id="stage" class="stage"></section>
+        </view>
+    </layout>
+</application>

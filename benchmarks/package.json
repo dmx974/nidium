@@ -8,6 +8,7 @@
     "build": "vite build moving-elements/react --logLevel error && vite build moving-elements/vue --logLevel error && vite build console/react --logLevel error && vite build console/vue --logLevel error",
     "styles": "node console/shared/make-css.js && node shop/shared/make-css.js",
     "pictures": "node shop/pictures/make.js",
+    "clips": "node video-wall/clips/make.js",
     "bench": "node run.js",
     "picture": "node picture.js"
   },

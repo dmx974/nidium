@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- 30 videos that play, move and seek together, for a browser: README.md -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Video wall: HTML</title>
+    <style>
+        body { margin: 0; background: #101318; font-family: "Segoe UI", sans-serif; overflow: hidden; }
+        header { position: relative; height: 80px; background: #23272e; }
+        header div { position: absolute; }
+        .title { left: 28px; top: 14px; line-height: 28px; font-size: 20px; color: #e8ebef; }
+        .version { left: 28px; top: 44px; line-height: 20px; font-size: 13px; color: #98a2b1; }
+        .stats { right: 28px; top: 26px; line-height: 28px; font-size: 18px; color: #35e07a; }
+        main { position: relative; width: 1920px; height: 1000px; overflow: hidden; contain: strict; }
+        .tile { position: absolute; left: 0; top: 0; width: 640px; height: 360px; background: #f1f2f3; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+                transform-origin: 0 0; will-change: transform; }
+        video { position: absolute; left: 8px; top: 8px; width: 624px; height: 344px; object-fit: fill; }
+    </style>
+</head>
+<body>
+    <header><div class="title"></div><div class="version">HTML, Chrome</div><div class="stats"></div></header>
+    <main></main>
+    <script type="module" src="app.js"></script>
+</body>
+</html>

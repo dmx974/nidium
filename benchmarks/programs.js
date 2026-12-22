@@ -36,7 +36,7 @@ export const nidiumPath = () => firstOf("nidium", [process.env.NIDIUM, {
     darwin: join(ROOT, "bin/nidium.app/Contents/MacOS/nidium")
 }[process.platform] ?? join(ROOT, "bin/nidium")]);
 
-const chromePath = () => firstOf("Chrome", [process.env.CHROME, ...{
+export const chromePath = () => firstOf("Chrome", [process.env.CHROME, ...{
     win32: ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
         .map((name) => process.env[name] && join(process.env[name], "Google/Chrome/Application/chrome.exe")),
     darwin: ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]

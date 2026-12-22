@@ -8,6 +8,7 @@ The same applications on nidium and in Chrome, measured the same way. Each bench
 | `control-wall` | A mixing console: 120 strips with 840 knobs, 720 keys, 120 faders and 240 meters. Each piece is a real element whose relief is a list of shadows, worked out again at each frame from the place of a lamp | five, and three controls |
 | `sliding-panels` | Ten glass panels that slide over the same console and blur it | five, and three controls |
 | `audio` | 256 tracks of music with an EQ, a flanger and a spectrum each, 16 compressors and convolution reverbs ([its own page](audio/README.md)) | nidium, Chrome |
+| `video-wall` | 30 videos of 720p at 60 pictures per second that move, change their size, play and are scrubbed together ([its own page](video-wall/README.md)) | nidium, Chrome |
 | `shop` | A shop of two million products: a list that never ends, three times on the screen, with its pictures loaded as it scrolls ([its own page](shop/README.md)) | nidium, Chrome |
 
 ## The versions
@@ -35,7 +36,7 @@ macOS and Linux:
 sh install.sh
 ```
 
-It installs the npm packages in `node_modules`, builds the React and Vue versions, and draws the pictures of the shop. Everything stays in this folder.
+It installs the npm packages in `node_modules`, builds the React and Vue versions, draws the pictures of the shop, and has Chrome encode the clips of the video wall. Everything stays in this folder.
 
 ## Run
 
@@ -49,7 +50,7 @@ node run.js --bench=control-wall --controls             # the same code on the o
 node picture.js --bench=control-wall                    # the same frame of each version, in .work/pictures
 ```
 
-`run.js` starts nidium and Chrome itself, each one alone, with a profile of its own for Chrome. Leave the machine alone meanwhile. The nidium versions can also be opened by hand: double-click `console/nml/index.nml`, `console/reactive/index.nml`, `shop/nidium/index.nml` or `audio/nidium/index.nml`.
+`run.js` starts nidium and Chrome itself, each one alone, with a profile of its own for Chrome. Leave the machine alone meanwhile. The nidium versions can also be opened by hand: double-click `console/nml/index.nml`, `console/reactive/index.nml`, `shop/nidium/index.nml`, `video-wall/nidium/index.nml` or `audio/nidium/index.nml`.
 
 ## What is measured
 
