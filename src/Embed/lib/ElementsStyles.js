@@ -35,6 +35,29 @@ class StyleBase {
 
 const ElementOf = StyleBase.ElementOf;
 
+/*
+    What an element says of its own look (element._styleDefault) : every style
+    that is neither native nor inherited. All of them are there from the start,
+    so that each one is found at the same place in every element : the boxes of
+    thousands of elements are read at each frame (_syncBox() in element.js).
+*/
+class OwnStyles {
+    constructor() {
+        this.backgroundColor = undefined;
+        this.borderColor = undefined;
+        this.borderWidth = undefined;
+        this.radius = undefined;
+        this.boxShadow = undefined;
+        this.shadowBlur = undefined;
+        this.shadowColor = undefined;
+        this.shadowOffsetX = undefined;
+        this.shadowOffsetY = undefined;
+        this.backdropFilter = undefined;
+        this.nativePaint = undefined;
+        this.touchAction = undefined;
+    }
+}
+
 class StyleContainer {
     static Create(forProto) {
         var sc = StyleContainer.protoStyle.get(forProto);
@@ -136,18 +159,17 @@ class ElementStyle {
                    ${this.repaint ? `repaintInherited(element, ${key});` : ""}`;
         } else {
             get = `const element = ElementOf(this);
-                   if (!element._styleDefault) element._styleDefault = {};
-                   return element._styleDefault[${name}];`;
+                   const own = element._styleDefault;
+                   return own ? own[${name}] : undefined;`;
             set = `const element = ElementOf(this);
                    ${repaint}
-                   if (!element._styleDefault) element._styleDefault = {};
-                   element._styleDefault[${name}] = value;`;
+                   (element._styleDefault || (element._styleDefault = new OwnStyles()))[${name}] = value;`;
         }
 
-        const made = new Function("ElementOf", "repaintInherited", `return {
+        const made = new Function("ElementOf", "repaintInherited", "OwnStyles", `return {
             get: function ${label}() { ${get} },
             set: function ${label}(value) { ${set} }
-        };`)(ElementOf, RepaintInherited);
+        };`)(ElementOf, RepaintInherited, OwnStyles);
 
         return { enumerable: true, get: made.get, set: made.set };
     }
@@ -174,5 +196,6 @@ function RepaintInherited(element, key) {
 
 module.exports = {
     ElementStyle,
+    OwnStyles,
     StyleContainer
 };

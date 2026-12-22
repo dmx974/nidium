@@ -3,6 +3,8 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include "Binding/JSCanvas.h"
 
@@ -1047,6 +1049,174 @@ bool JSCanvas::setFrameBox(v8::Isolate *cx, JSCallArgs &args)
     m_CanvasHandler->setBox(box);
 
     return true;
+}
+
+namespace {
+
+uint32_t ColorIn(double number)
+{
+    return static_cast<uint32_t>(std::clamp(number, 0., 4294967295.));
+}
+
+/*
+    The styles applyBoxes() makes, by what they are made of : elements that look the same share one, and one that
+    comes back (a hover) isn't made again
+*/
+class BoxStyles
+{
+public:
+    std::shared_ptr<const Graphics::BoxStyle> get(const double *numbers, size_t count)
+    {
+        uint64_t hash = 0;
+
+        for (size_t i = 0; i < count; i++) {
+            uint64_t bits;
+
+            memcpy(&bits, &numbers[i], sizeof(bits));
+            hash = (hash ^ bits) * 0x9fb21c651e98df25ULL;
+            hash ^= hash >> 32;
+        }
+
+        Made &made = m_Made[hash % m_Made.size()];
+
+        if (!made.style || made.numbers.size() != count
+            || memcmp(made.numbers.data(), numbers, count * sizeof(double)) != 0) {
+            made.numbers.assign(numbers, numbers + count);
+            made.style = Make(numbers);
+        }
+
+        return made.style;
+    }
+
+    /* Of what a box is, after its canvas and its kind (element.js : WriteListedBox()) */
+    static constexpr size_t kBoxNumbers = 8, kShadowNumbers = 6;
+
+private:
+    static std::shared_ptr<const Graphics::BoxStyle> Make(const double *box)
+    {
+        auto style          = std::make_shared<Graphics::BoxStyle>();
+        const size_t shadows = static_cast<size_t>(box[4]);
+
+        style->background = ColorIn(box[0]);
+        style->radius     = box[1];
+
+        /* The border of an element is around it */
+        if (box[2] > 0) {
+            style->outlineWidth = box[2];
+            style->outlineColor = ColorIn(box[3]);
+        }
+
+        style->shadows.reserve(shadows);
+        for (size_t i = 0; i < shadows; i++) {
+            const double *shadow = box + kBoxNumbers + i * kShadowNumbers;
+
+            style->shadows.push_back({ shadow[0], shadow[1], std::max(shadow[2], 0.), shadow[3],
+                                       ColorIn(shadow[4]), shadow[5] != 0 });
+        }
+
+        return style;
+    }
+
+    struct Made
+    {
+        std::vector<double> numbers;
+        std::shared_ptr<const Graphics::BoxStyle> style;
+    };
+    std::array<Made, 2048> m_Made;
+};
+
+} // namespace
+
+/*
+    Canvas.applyBoxes(numbers, length) : the boxes of any number of elements (the box of setFrameBox(), or a BoxStyle
+    for one that has a list of shadows), in a Float64Array the framework fills (WriteBox() in element.js says what is
+    where). A wall of knobs under a light that moves gives thousands of them at each frame : one call and no object,
+    where each one was a call with eight arguments, or a BoxStyle made by JS.
+*/
+bool JSCanvas::JSStatic_applyBoxes(v8::Isolate *cx, JSCallArgs &args)
+{
+    static constexpr size_t kHeader = 2 + BoxStyles::kBoxNumbers;
+    enum Kind { kPlain, kListed, kPlainAgain };
+    static BoxStyles *s_Styles = new BoxStyles();
+    v8::Local<v8::Value> given = args.get(0);
+    double length              = 0;
+
+    if (!given->IsFloat64Array() || !JSUtils::ToNumber(cx, args.get(1), &length)) {
+        JSUtils::ReportError(cx, "applyBoxes() expects a Float64Array and how many of its numbers to read");
+        return false;
+    }
+
+    double *numbers = static_cast<double *>(JSUtils::ViewData(given.As<v8::Object>()));
+    const size_t end
+        = std::min(static_cast<size_t>(std::max(length, 0.)), given.As<v8::Float64Array>()->Length());
+    Frontend::Context *context = Core::Context::GetObject<Frontend::Context>(cx);
+    bool refused               = false;
+
+    /* What isn't a number is 0 */
+    for (size_t i = 0; i < end; i++) {
+        if (!std::isfinite(numbers[i])) {
+            numbers[i] = 0;
+        }
+    }
+
+    for (size_t at = 0; at + kHeader <= end;) {
+        const double *box      = numbers + at + 2;
+        const int kind         = static_cast<int>(numbers[at + 1]);
+        CanvasHandler *handler = context->getCanvasByIdx(static_cast<uint64_t>(std::max(numbers[at], 0.)));
+
+        at += kHeader;
+
+        if (kind == kListed) {
+            const size_t shadows = static_cast<size_t>(std::max(box[4], 0.));
+
+            if (shadows > (end - at) / BoxStyles::kShadowNumbers) {
+                break;
+            }
+            at += shadows * BoxStyles::kShadowNumbers;
+
+            if (handler) {
+                handler->clearBox();
+                refused = !handler->setBox(s_Styles->get(box, BoxStyles::kBoxNumbers + shadows * BoxStyles::kShadowNumbers),
+                                           nullptr)
+                          || refused;
+            }
+            continue;
+        }
+
+        if (!handler) {
+            continue;
+        }
+
+        if (kind == kPlainAgain) {
+            handler->setBox(nullptr, nullptr);
+        }
+
+        CanvasHandler::Box plain;
+
+        plain.background  = ColorIn(box[0]);
+        plain.radius      = box[1];
+        plain.borderWidth = box[2];
+        plain.borderColor = ColorIn(box[3]);
+        plain.shadowColor = ColorIn(box[4]);
+        plain.shadowBlur  = box[5];
+        plain.shadowX     = box[6];
+        plain.shadowY     = box[7];
+        handler->setBox(plain);
+    }
+
+    if (refused) {
+        JSUtils::ReportError(cx, "setBox() : the canvas already has a context, or a surface with its own size");
+        return false;
+    }
+
+    return true;
+}
+
+JSFunctionSpec *JSCanvas::ListStaticMethods()
+{
+    static JSFunctionSpec funcs[] = { CLASSMAPPER_FN_STATIC(JSCanvas, applyBoxes, 2), JS_FS_END };
+
+    return funcs;
 }
 
 void JSCanvas::JS_clearBox()

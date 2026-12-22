@@ -5,7 +5,7 @@
  */
 
 (function() {
-    const { StyleContainer, ElementStyle } = require("ElementsStyles");
+    const { StyleContainer, ElementStyle, OwnStyles } = require("ElementsStyles");
     const { setAnimation, Easing } = require("AnimationBlock");
     const Elements = require("Elements");
     const drawer = require("../core/drawer.js");
@@ -62,17 +62,29 @@
     */
     Elements.nativePaint = true;
 
-    const s_PendingBoxes = new Set();
+    const s_PendingBoxes = [];
     let s_BoxesScheduled = false;
 
+    /*
+        What the boxes that changed look like, as the numbers Canvas.applyBoxes() reads : they are all given by
+        one call. For each one : its canvas (idx), what it is (BOX_...), its background, its radius, the width and
+        the color of its border, then for a box with a shadow of its own its color, its blur and its offset, and
+        for a list of shadows how many they are and SHADOW_NUMBERS numbers for each.
+    */
+    const BOX_PLAIN = 0, BOX_LISTED = 1, BOX_PLAIN_AGAIN = 2;
+    const BOX_NUMBERS = 10, SHADOW_NUMBERS = 6;
+    let s_Boxes = new Float64Array(8192);
+    let s_BoxesEnd = 0;
+
     function FlushBoxes() {
-        s_BoxesScheduled = false;
-
-        let elements = Array.from(s_PendingBoxes);
-        s_PendingBoxes.clear();
-
         let error = null;
-        for (let el of elements) {
+
+        s_BoxesEnd = 0;
+        /* The ones it queues are done too */
+        for (let i = 0; i < s_PendingBoxes.length; i++) {
+            const el = s_PendingBoxes[i];
+
+            el.__boxQueued = false;
             try {
                 el._syncBox();
                 if (el.__backdrop) {
@@ -83,6 +95,12 @@
                 error = error || e;
             }
         }
+        s_PendingBoxes.length = 0;
+        s_BoxesScheduled = false;
+
+        if (s_BoxesEnd) {
+            Canvas.applyBoxes(s_Boxes, s_BoxesEnd);
+        }
 
         if (error) {
             throw error;
@@ -90,11 +108,15 @@
     }
 
     function ScheduleBox(el) {
-        s_PendingBoxes.add(el);
+        if (el.__boxQueued) {
+            return;
+        }
+        el.__boxQueued = true;
+        s_PendingBoxes.push(el);
 
         if (!s_BoxesScheduled) {
             s_BoxesScheduled = true;
-            Promise.resolve().then(FlushBoxes);
+            queueMicrotask(FlushBoxes);
         }
     }
 
@@ -134,11 +156,10 @@
         style.boxShadow : any number of shadows, around the box and inside it,
         the first one above, as in CSS ("0 2px 4px rgba(0, 0, 0, 0.4), inset
         0 1px 0 white"), or a list of { x, y, blur, spread, color, inset }.
-        The box is then a BoxStyle, made once for the elements that look the
-        same : the ones that have the same text, or the same list.
+        The elements that look the same have one BoxStyle (Canvas.applyBoxes()).
     */
-    const s_BoxStyles = new Map();
-    const s_ListedBoxStyles = new WeakMap();
+    /* The shadows of the texts */
+    const s_ShadowTexts = new Map();
 
     /* The parts of a text between separators that aren't in parentheses */
     function SplitOut(text, separator) {
@@ -195,70 +216,95 @@
         return !shadows || shadows === "none" ? [] : typeof shadows == "string" ? ShadowsOf(shadows) : shadows;
     }
 
-    /* The numbers of the colors of the shadows : BoxStyle.color() */
-    const s_ShadowColors = new Map();
-    /* One array per number of shadows, filled again each time : a BoxStyle reads it at once */
-    const s_Packed = [];
+    /* The number of a color (0xAARRGGBB) : what BoxStyle.color() gave for each text */
+    const s_Colors = new Map();
 
-    /* A list of shadows as the numbers a BoxStyle takes : it's made at each frame when a light moves */
-    function PackShadows(shadows) {
-        const packed = s_Packed[shadows.length] || (s_Packed[shadows.length] = new Float64Array(shadows.length * 6));
-
-        for (let i = 0, at = 0; i < shadows.length; i++, at += 6) {
-            const { x = 0, y = 0, blur = 0, spread = 0, color = "black", inset } = shadows[i];
-            let number = color;
-
-            if (typeof color != "number") {
-                number = s_ShadowColors.get(color);
-
-                if (number === undefined) {
-                    if (s_ShadowColors.size >= 1024) {
-                        s_ShadowColors.clear();
-                    }
-                    s_ShadowColors.set(color, number = BoxStyle.color(color));
-                }
-            }
-
-            packed[at] = x;
-            packed[at + 1] = y;
-            packed[at + 2] = blur;
-            packed[at + 3] = spread;
-            packed[at + 4] = number;
-            packed[at + 5] = inset ? 1 : 0;
+    function ColorOf(color) {
+        if (typeof color == "number") {
+            return color;
         }
 
-        return packed;
+        let number = s_Colors.get(color);
+
+        if (number === undefined) {
+            if (s_Colors.size >= 4096) {
+                s_Colors.clear();
+            }
+            s_Colors.set(color, number = color ? BoxStyle.color(color) : 0);
+        }
+
+        return number;
     }
 
-    function BoxStyleOf(shadows, background, borderColor, borderWidth, radius) {
-        const listed = typeof shadows != "string";
-        let made = s_BoxStyles;
-
-        if (listed) {
-            made = s_ListedBoxStyles.get(shadows);
-            if (!made) {
-                s_ListedBoxStyles.set(shadows, made = new Map());
-            }
+    /* The list of a boxShadow that shows some */
+    function ShadowsIn(shadows) {
+        if (typeof shadows != "string") {
+            return shadows;
         }
 
-        const key = background + "|" + borderColor + "|" + borderWidth + "|" + radius + (listed ? "" : "|" + shadows);
-        let style = made.get(key);
+        let listed = s_ShadowTexts.get(shadows);
 
-        if (!style) {
-            style = new BoxStyle({
-                background, radius,
-                shadows: PackShadows(listed ? shadows : ShadowsOf(shadows)),
-                /* The border of an element is around it */
-                outline: borderWidth ? { width: borderWidth, offset: 0, color: borderColor } : null
-            });
-
-            if (made.size >= 1024) {
-                made.clear();
+        if (!listed) {
+            if (s_ShadowTexts.size >= 1024) {
+                s_ShadowTexts.clear();
             }
-            made.set(key, style);
+            s_ShadowTexts.set(shadows, listed = ShadowsOf(shadows));
         }
 
-        return style;
+        return listed;
+    }
+
+    /* A box with a list of shadows : they are made at each frame when a light moves */
+    function WriteListedBox(idx, background, radius, borderWidth, borderColor, shadows) {
+        const count = shadows.length, end = s_BoxesEnd + BOX_NUMBERS + count * SHADOW_NUMBERS;
+        const numbers = end > s_Boxes.length ? MoreBoxes(end) : s_Boxes;
+        let at = s_BoxesEnd;
+
+        numbers[at] = idx;
+        numbers[at + 1] = BOX_LISTED;
+        numbers[at + 2] = background;
+        numbers[at + 3] = radius;
+        numbers[at + 4] = borderWidth;
+        numbers[at + 5] = borderColor;
+        numbers[at + 6] = count;
+        at += BOX_NUMBERS;
+
+        for (let i = 0; i < count; i++, at += SHADOW_NUMBERS) {
+            const { x = 0, y = 0, blur = 0, spread = 0, color = "black", inset } = shadows[i];
+
+            numbers[at] = x;
+            numbers[at + 1] = y;
+            numbers[at + 2] = blur;
+            numbers[at + 3] = spread;
+            numbers[at + 4] = ColorOf(color);
+            numbers[at + 5] = inset ? 1 : 0;
+        }
+        s_BoxesEnd = end;
+    }
+
+    function WriteBox(idx, kind, background, radius, borderWidth, borderColor, shadowColor, shadowBlur, shadowX, shadowY) {
+        const at = s_BoxesEnd, end = at + BOX_NUMBERS;
+        const numbers = end > s_Boxes.length ? MoreBoxes(end) : s_Boxes;
+
+        numbers[at] = idx;
+        numbers[at + 1] = kind;
+        numbers[at + 2] = background;
+        numbers[at + 3] = radius;
+        numbers[at + 4] = borderWidth;
+        numbers[at + 5] = borderColor;
+        numbers[at + 6] = shadowColor;
+        numbers[at + 7] = shadowBlur;
+        numbers[at + 8] = shadowX;
+        numbers[at + 9] = shadowY;
+        s_BoxesEnd = end;
+    }
+
+    function MoreBoxes(needed) {
+        const more = new Float64Array(Math.max(s_Boxes.length * 2, needed));
+
+        more.set(s_Boxes.subarray(0, s_BoxesEnd));
+
+        return s_Boxes = more;
     }
 
     /* A color nidium can parse : the other values (a gradient...) are painted by JS */
@@ -267,6 +313,10 @@
     }
 
     function ToNumber(value, none) {
+        if (typeof value == "number") {
+            return value === value ? value : none;
+        }
+
         if (value === undefined || value === null || value === "") {
             return none;
         }
@@ -275,6 +325,9 @@
 
         return isNaN(value) ? none : value;
     }
+
+    /* Of an element that sets none */
+    const s_NoStyles = new OwnStyles();
 
     Elements.Element = class extends Elements.Node {
         constructor(attributes = {}) {
@@ -288,6 +341,9 @@
                 (reading pixels, a shader, clearing a part of itself...).
             */
             this.ownSurface = false;
+            /* Waits in s_PendingBoxes, its number for Canvas.applyBoxes() */
+            this.__boxQueued = false;
+            this.__idx = 0;
 
             if (attributes.opacity !== undefined) {
                 this.opacity = attributes.opacity;
@@ -362,51 +418,30 @@
                 return;
             }
 
-            let s = this.style;
-            let background = s.backgroundColor, borderColor = s.borderColor;
+            const own = this._styleDefault || s_NoStyles;
+            const { backgroundColor, borderColor, shadowColor, boxShadow } = own;
 
-            if (s.nativePaint === false || !IsColor(background) || !IsColor(borderColor)
-                || !IsColor(s.shadowColor)) {
+            if (own.nativePaint === false || !IsColor(backgroundColor) || !IsColor(borderColor) || !IsColor(shadowColor)) {
                 this._leaveNativeBox();
                 return;
             }
 
-            let borderWidth = ToNumber(s.borderWidth, 0);
-            let border      = !!(borderColor && borderWidth);
-            let shadowBlur  = ToNumber(s.shadowBlur, 0);
-            let shadow      = !!(background && shadowBlur && s.shadowColor);
-            let shadows     = s.boxShadow;
+            const idx         = this.__idx || (this.__idx = this.idx);
+            const background  = backgroundColor ? ColorOf(backgroundColor) : 0;
+            const borderWidth = borderColor ? ToNumber(own.borderWidth, 0) : 0;
+            const border      = borderWidth ? ColorOf(borderColor) : 0;
 
-            if (shadows && shadows !== "none") {
-                if (!this.__styledBox) {
-                    /* It had the one of the other properties */
-                    this.__styledBox = true;
-                    super.clearBox();
-                }
-                this.setBox(BoxStyleOf(shadows, background || "transparent", border ? borderColor : "",
-                                       border ? borderWidth : 0, Math.max(ToNumber(s.radius, 0), 0)));
+            if (boxShadow && boxShadow !== "none") {
+                WriteListedBox(idx, background, Math.max(ToNumber(own.radius, 0), 0), borderWidth, border, ShadowsIn(boxShadow));
+                this.__listedBox = true;
                 return;
             }
 
-            this._dropStyledBox();
-            this.setBox(
-                background || "",
-                border ? borderColor : "",
-                border ? borderWidth : 0,
-                ToNumber(s.radius, -1),
-                shadow ? s.shadowColor : "",
-                shadow ? shadowBlur : 0,
-                ToNumber(s.shadowOffsetX, 0),
-                ToNumber(s.shadowOffsetY, 0)
-            );
-        }
+            const shadowBlur = backgroundColor && shadowColor ? ToNumber(own.shadowBlur, 0) : 0;
 
-        /* The box isn't the one of a boxShadow anymore */
-        _dropStyledBox() {
-            if (this.__styledBox) {
-                this.__styledBox = false;
-                this.setBox(null);
-            }
+            WriteBox(idx, this.__listedBox ? BOX_PLAIN_AGAIN : BOX_PLAIN, background, ToNumber(own.radius, -1), borderWidth, border,
+                     shadowBlur ? ColorOf(shadowColor) : 0, shadowBlur, ToNumber(own.shadowOffsetX, 0), ToNumber(own.shadowOffsetY, 0));
+            this.__listedBox = false;
         }
 
         /* Painted by JS from now on */
@@ -416,11 +451,13 @@
             }
 
             this.__nativeBox = false;
-            s_PendingBoxes.delete(this);
             if (this.__backdrop) {
                 ScheduleBox(this);
             }
-            this._dropStyledBox();
+            if (this.__listedBox) {
+                this.__listedBox = false;
+                this.setBox(null);
+            }
             /* Also asks for a paint event */
             this.clearBox();
             this._syncReach();
@@ -1051,7 +1088,7 @@
         }
     });
 
-    /* The shadows of the box, see BoxStyleOf() */
+    /* The shadows of the box, see ShadowsIn() */
     Object.defineProperty(StyleContainer.Create(Elements.Element.prototype).prototype, "boxShadow", {
         enumerable: true,
         get: function() {
@@ -1067,7 +1104,7 @@
             }
 
             if (!element._styleDefault) {
-                element._styleDefault = {};
+                element._styleDefault = new OwnStyles();
             }
             element._styleDefault.boxShadow = value;
             element.requestPaint();
@@ -1093,7 +1130,7 @@
             }
 
             if (!element._styleDefault) {
-                element._styleDefault = {};
+                element._styleDefault = new OwnStyles();
             }
             element._styleDefault.backdropFilter = value;
             element._syncBackdrop();

@@ -91,6 +91,7 @@ public:
     static bool ReadLayout(v8::Isolate *cx, v8::Local<v8::Object> style, YGNodeRef node, bool *fixed, bool *clips);
 
     static JSFunctionSpec *ListMethods();
+    static JSFunctionSpec *ListStaticMethods();
     static JSPropertySpec *ListProperties();
 
     /*
@@ -118,6 +119,7 @@ protected:
     NIDIUM_DECL_JSCALL(tailwindStats);
     void JS_tailwindClearCache();
     NIDIUM_DECL_JSCALL(setTransformsBatch);
+    NIDIUM_DECL_JSCALL_STATIC(applyBoxes);
     NIDIUM_DECL_JSCALL(getContext);
     void JS_setMeasure(class JSParagraph *paragraph);
     NIDIUM_DECL_JSCALL(setBox);
