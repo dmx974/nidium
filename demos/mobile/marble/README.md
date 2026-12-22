@@ -51,7 +51,7 @@ tests/             the computed player and the self test
 
 - **Physics** runs in fixed steps of 1/120 s whatever the frame rate, so a level behaves the same at 20 and at
   120 frames a second. A marble rolls and spins with friction that depends on the material (stone, ice, metal).
-- **The picture**: a shadow map, a sky with volumetric clouds computed at half size, one instanced draw for all
+- **The picture**: a shadow map, a sky with volumetric clouds computed at a quarter of the size, one instanced draw for all
   the solids with four samples a pixel, a marble that ray traces the boxes around it to reflect and refract them
   with dispersion, then ambient occlusion, light shafts, bloom, depth of field and a grade per world.
 - **Sound** is made by `require("Sound")`: the rolling follows speed and material, crystals play the scale of the

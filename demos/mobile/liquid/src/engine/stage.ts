@@ -85,7 +85,7 @@ export class Stage {
             return false;
         }
         gpu.device.lost.then((info) => this.recover(gpu, info));
-        this.post = await Post.create(gpu, this.canvas.getContext("webgpu"));
+        this.post = await Post.create(gpu, this.canvas.getContext("webgpu", { pixelRatio: Math.min(2, window.devicePixelRatio || 1) }));
         this.resize();
         await this.prepare(this.index);
         return true;
