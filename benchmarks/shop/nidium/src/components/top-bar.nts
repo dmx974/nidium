@@ -1,0 +1,29 @@
+<template>
+    <section class="bar">
+        <span class="title">Two million things</span>
+        <span class="version">nidium</span>
+        <span class="light">Light</span>
+        <ui-slider class="slider" min="0" max="1" step="0.002" n-model="store.light"></ui-slider>
+        <span class="stats">{{ note }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useShop } from "../store.ts";
+
+    const store = useShop();
+    const note = computed((): string => {
+        if (store.stats) return `${store.stats.fps} fps, ${store.stats.ms} ms`;
+        return `${store.liked.size} liked, ${store.cart} in the cart`;
+    });
+</script>
+
+<style>
+    ":host": { flexShrink: 0 },
+    bar: { flexDirection: "row", alignItems: "center", height: 72, paddingLeft: 32, paddingRight: 32, gap: 16, backgroundColor: "#ffffff", borderColor: "#dfe2dd", borderBottomWidth: 1, boxShadow: "0 2 10 rgba(18, 22, 30, 0.12)" },
+    title: { width: 209, height: 32, lineHeight: 32, fontSize: 24, fontWeight: 700, color: "#1b1f1d" },
+    version: { flexGrow: 1, height: 20, lineHeight: 20, fontSize: 14, color: "#6e7672" },
+    light: { width: 36, height: 20, lineHeight: 20, fontSize: 14, color: "#6e7672" },
+    slider: { width: 260 },
+    stats: { width: 260, height: 24, lineHeight: 24, fontSize: 16, fontWeight: 600, textAlign: "right", color: "#1f6b4f" }
+</style>

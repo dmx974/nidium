@@ -1,0 +1,43 @@
+<!-- A shop of two million products: three lists, each one the whole shop. nidium index.nml -->
+<application>
+    <meta>
+        <title>Shop: nidium</title>
+        <titlebar>system</titlebar>
+        <viewport>1920x1080</viewport>
+        <identifier>org.nidium.benchmarks.shop</identifier>
+        <resizable>true</resizable>
+        <minsize>620x480</minsize>
+        <access>../shared</access>
+        <access>../pictures</access>
+        <access>../../shared</access>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/top-bar.nts" />
+    <component src="src/components/product-list.nts" />
+
+    <script setup lang="ts">
+        import { LISTS } from "../shared/theme.js";
+        import { useShop } from "./src/store.ts";
+
+        const store = useShop();
+        const lists = computed(() => LISTS.slice(0, store.columns));
+    </script>
+
+    <nss>
+        page: { flexDirection: "column", backgroundColor: "#dfe2dd", fontFamily: "Segoe UI" },
+        lists: { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, gap: 24, paddingLeft: 24, paddingRight: 24 }
+    </nss>
+
+    <layout>
+        <view class="page">
+            <top-bar />
+            <section class="lists">
+                <product-list n-for="(list, lane) in lists" :key="list.title" :lane="lane" />
+            </section>
+        </view>
+    </layout>
+</application>

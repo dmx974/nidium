@@ -1,0 +1,92 @@
+<template>
+    <section class="list">
+        <section class="head">
+            <span class="title">{{ title }}</span>
+            <span class="note">{{ note }}</span>
+            <span class="count">{{ count }}</span>
+        </section>
+        <ui-virtual-list ref="view" class="rows" :count="COUNT" :row-height="ROW" :render-row="renderRow"></ui-virtual-list>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { shadowAt } from "../../../../shared/relief.js";
+    import { COUNT, grouped, productFrom } from "../../../shared/catalog.js";
+    import { LISTS, ROW } from "../../../shared/theme.js";
+    import { addList, type VirtualListElement } from "../lists.ts";
+    import { usePictures } from "../pictures.ts";
+    import { useShop } from "../store.ts";
+    import { ProductRow, type Action } from "../view/product-row.ts";
+
+    const props = defineProps({ lane: { type: Number, required: true } });
+    const store = useShop();
+    const { title, note, from } = LISTS[props.lane]!;
+    const count = `${grouped(COUNT)} products`;
+    const view = ref<VirtualListElement | null>(null);
+    /* The kit makes the rows and recycles them; what is in one is ours */
+    const rows = new Map<NidiumElement, ProductRow>();
+    const { pictures, watch: speed } = usePictures(props.lane, (index, picture) => {
+        for (const row of rows.values()) if (row.index === index) row.setPicture(picture);
+    });
+
+    function act(action: Action, row: ProductRow): void {
+        const { index, title, reference } = row.product!;
+        if (action === "like") row.like(store.toggle(index));
+        else if (action === "add") store.add();
+        else document.setPasteBuffer(`${title}, ${reference}`);
+    }
+
+    function renderRow(index: number, element: NidiumElement): void {
+        let row = rows.get(element);
+        if (!row) {
+            row = new ProductRow(act);
+            rows.set(element, row);
+            element.paint = () => {};
+            element.add(row.canvas);
+        }
+        const product = productFrom(from, index);
+        row.show(index, product, store.liked.has(product.index), pictures.get(index) ?? null);
+    }
+
+    onMounted(() => {
+        const list = view.value!;
+        const inView = (): { first: number; last: number } => {
+            const first = Math.floor(list.scroller.pos / ROW);
+            return { first, last: Math.min(COUNT - 1, Math.floor((list.scroller.pos + list.layoutHeight - 1) / ROW)) };
+        };
+        const light = (): void => {
+            const { aleft, atop, width } = list.getDimensions(), { pos } = list.scroller;
+            for (const row of rows.values()) row.light(shadowAt(aleft + width / 2, atop + ROW / 2 + Math.round(row.index * ROW - pos), store.lamp));
+        };
+        const moved = (): void => {
+            const { first, last } = inView();
+            light();
+            speed.moved(list.scroller.pos, list.scroller.target, first, last);
+        };
+
+        list.on("scroll", moved);
+        list.on("resize", light);
+        watch(() => store.lamp, light);
+        nextRender().then(() => {
+            moved();
+            addList(props.lane, {
+                pictures,
+                moveTo: (top) => list.scrollTo(top, false),
+                rows: () => {
+                    const { first, last } = inView();
+                    return [...rows.values()].filter(({ index }) => index >= first && index <= last);
+                }
+            });
+        });
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+    list: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+    head: { flexDirection: "row", height: 56, paddingTop: 18, paddingLeft: 4, paddingRight: 4, flexShrink: 0, gap: 10 },
+    title: { width: 124, height: 24, lineHeight: 24, fontSize: 18, fontWeight: 700, color: "#1b1f1d" },
+    note: { flexGrow: 1, height: 24, lineHeight: 28, fontSize: 13, color: "#6e7672" },
+    count: { width: 140, height: 24, lineHeight: 28, fontSize: 13, textAlign: "right", color: "#6e7672" },
+    rows: { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+</style>

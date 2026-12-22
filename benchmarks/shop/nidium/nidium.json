@@ -1,0 +1,12 @@
+{
+  "name": "shop",
+  "version": "1.0.0",
+  "description": "A shop of two million products",
+  "identifier": "org.nidium.benchmarks.shop",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check"
+  },
+  "targets": ["win64", "macos", "linux"],
+  "dependencies": {}
+}
