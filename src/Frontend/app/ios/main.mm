@@ -111,6 +111,19 @@ static UIKitUIInterface *g_UI = nullptr;
     discarded (in the background) and connects again gets a new view, where the
     application goes on.
 */
+/* The links the system gives to open (nidium://...) : the first one is what is kept */
+static void OpenURLs(NSSet<UIOpenURLContext *> *contexts)
+{
+    NSURL *url = contexts.anyObject.URL;
+
+    if (g_UI && url) {
+        UIKitUIInterface *ui = g_UI;
+        std::string text     = url.absoluteString.UTF8String;
+
+        ui->queueEvent([ui, text] { ui->setOpenedURL(text.c_str()); });
+    }
+}
+
 /* The application, the first time a scene connects : it has a view to draw in */
 static void StartApplication(NidiumView *view, UIWindow *window)
 {
@@ -202,6 +215,13 @@ static void StartApplication(NidiumView *view, UIWindow *window)
     } else {
         StartApplication(view, win);
     }
+
+    OpenURLs(options.URLContexts);
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts
+{
+    OpenURLs(contexts);
 }
 
 /* Nothing is drawn in the background : the GPU can't be used there */

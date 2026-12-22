@@ -267,9 +267,11 @@ interface NidiumSystemStats {
 
 interface NidiumOS {
     readonly language: string;
-    readonly platform: string;
+    readonly platform: "windows" | "mac" | "linux" | "ios";
     /** Instantaneous gauges and cumulative CPU / I/O counters for this process and host. */
     stats(): NidiumSystemStats;
+    /** The IPv4 addresses of this machine on its networks, not the loopback: what another device connects to */
+    addresses(): string[];
 }
 
 declare const OS: NidiumOS;
@@ -458,6 +460,12 @@ interface NidiumWindow extends NidiumEventEmitter {
     readonly keyboardRect: NidiumRect;
     /** The appearance of the system. `colorschemechange` tells when it changes. */
     readonly colorScheme: "light" | "dark";
+    /**
+     * The link the system gave the application to open (`nidium://...`, a QR code read by the camera of a phone), "" when
+     * there is none. It stays for an application that replaces this one: who handles it sets it to "". The `openurl`
+     * event tells when one comes while the application runs
+     */
+    openedURL: string;
     /** Locked content aspect ratio (width / contentHeight), or 0 for free resize. */
     aspectRatio: number;
     /** Vertical system wheel per window. By default wheel down moves page content up. */
@@ -2054,6 +2062,8 @@ interface NidiumUI {
     // Imperative overlays & helpers from framework/ui/*.js
     toast(title: string, options?: { description?: string; variant?: "default" | "success" | "warning" | "destructive" | "info" | string; duration?: number; action?: { label: string; onClick: () => void } }): any;
     dialog(options?: Record<string, any>): any;
+    /** The modules of a QR code, without its margin: true is dark */
+    qrMatrix(text: string): { size: number; get(x: number, y: number): boolean };
     drawer(options?: Record<string, any>): any;
     sheet(options?: Record<string, any>): any;
     menu(anchor: Canvas, items: any[], options?: Record<string, any>): any;
@@ -2110,6 +2120,7 @@ interface NidiumUI {
     InputOtp: NidiumUIComponentConstructor;
     Kanban: NidiumUIComponentConstructor;
     Kbd: NidiumUIComponentConstructor;
+    Qrcode: NidiumUIComponentConstructor;
     List: NidiumUIComponentConstructor;
     ListItem: NidiumUIComponentConstructor;
     Markdown: NidiumUIComponentConstructor;
@@ -2839,7 +2850,7 @@ declare module "BackButton" {
         color?: string;
         background?: string;
         onBack?: () => boolean | void;
-    }): { readonly canvas: Canvas; remove(): void } | null;
+    }): { readonly canvas: Canvas | null; visible: boolean; remove(): void } | null;
 }
 
 declare module "AnimationBlock" {

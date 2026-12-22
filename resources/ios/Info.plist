@@ -66,6 +66,18 @@
 	<!-- The encryption of nidium is the one of TLS (HTTPS, WebSocket), which export rules exempt -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- nidium://... : a link, or a QR code read by the camera of the system, opens the application (window.openedURL) -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>${ios_bundle_id}</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nidium</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>The application connects to machines of the local network.</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -691,6 +691,25 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
     });
 }, 4000);
 
+Tests.registerAsync("Mouse a link the system opens is told, and kept until it's read", function(next) {
+    const got = [];
+    const told = (e) => got.push(e.url);
+
+    Assert.equal(window.openedURL, "", "nothing opened yet");
+    window.addEventListener("openurl", told);
+    window._systemEvent("openurl", "nidium://tests/one?a=1");
+
+    setTimeout(() => {
+        window.removeEventListener("openurl", told);
+        const kept = window.openedURL;
+        window.openedURL = "";
+        Assert.equal(got.join(), "nidium://tests/one?a=1", "the event, once");
+        Assert.equal(kept, "nidium://tests/one?a=1", "kept for the application that starts next");
+        Assert.equal(window.openedURL, "", "forgotten once it was followed");
+        next();
+    }, 50);
+}, 2000);
+
 Tests.register("Mouse the bars of a phone are kept where there are none, and nothing vibrates", function() {
     var was = [window.statusBarText, window.statusBarHidden, window.homeIndicatorHidden, window.edgeGesturesDeferred];
 

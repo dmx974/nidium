@@ -64,6 +64,8 @@ public:
     void safeAreaChanged(const float *area);
     /* The keyboard of the screen starts to move : "keyboardchange" */
     void keyboardChanged(const float *rect, double duration);
+    /* The system gave a link to open : "openurl" */
+    void urlOpened(const char *url);
     /* The system became dark, or light : "colorschemechange" */
     void colorSchemeChanged(bool dark);
     void resized(int width, int height);
@@ -221,6 +223,7 @@ protected:
     NIDIUM_DECL_JSGETTER(safeAreaInsets);
     NIDIUM_DECL_JSGETTER(keyboardRect);
     NIDIUM_DECL_JSGETTER(colorScheme);
+    NIDIUM_DECL_JSGETTERSETTER(openedURL);
     NIDIUM_DECL_JSGETTERSETTER(keyboardResize);
     NIDIUM_DECL_JSGETTERSETTER(statusBarText);
     NIDIUM_DECL_JSGETTERSETTER(statusBarHidden);

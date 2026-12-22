@@ -1077,6 +1077,17 @@ void UIInterface::setKeyboardRect(float x, float y, float width, float height, d
     }
 }
 
+void UIInterface::setOpenedURL(const char *url)
+{
+    m_OpenedURL = url ? url : "";
+
+    JSWindow *window = m_OpenedURL.empty() ? nullptr : this->eventWindow();
+
+    if (window) {
+        window->urlOpened(m_OpenedURL.c_str());
+    }
+}
+
 void UIInterface::setColorScheme(bool dark)
 {
     if (dark == m_Dark) {

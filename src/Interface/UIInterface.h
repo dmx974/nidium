@@ -671,6 +671,21 @@ public:
     }
 
     /*
+        The system gave the application a link to open (nidium://..., the camera of a phone over a
+        QR code) : kept until the application takes it, which can be started by it or replaced
+        since (window.openedURL, "openurl")
+    */
+    void setOpenedURL(const char *url);
+    void clearOpenedURL()
+    {
+        m_OpenedURL.clear();
+    }
+    const std::string &getOpenedURL() const
+    {
+        return m_OpenedURL;
+    }
+
+    /*
         Whether the system is dark (its appearance : prefers-color-scheme, window.colorScheme). Set
         by the platform when it knows, and each time it changes.
     */
@@ -1142,6 +1157,7 @@ protected:
     KeyboardResize m_KeyboardResize = kKeyboardResize_Animated;
     SystemBars m_SystemBars;
     bool m_Dark                     = false;
+    std::string m_OpenedURL;
     /*
         Nothing is to be drawn (an application of a phone in the background, where the GPU can't be
         used) : the HandleEvents timer doesn't run frames, and the platform stops its display link.
