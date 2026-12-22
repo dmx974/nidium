@@ -1,0 +1,133 @@
+<template>
+    <section ref="frame" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: store.height, overflow: false }">
+        <section ref="space" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: store.height }">
+            <message-row n-for="id in slotIds" :key="id" :slot-id="id"></message-row>
+        </section>
+        <section ref="day" :style="{ position: 'relative', left: 0, top: props.coverTop + 6, width: store.chatWidth, height: 32, opacity: 0 }"></section>
+        <history-scrubber :cover-top="props.coverTop" :cover-bottom="props.coverBottom"></history-scrubber>
+        <section n-if="isAway" class="flex flex-col items-center" :style="{ position: 'relative', left: store.chatWidth - store.insets.right - 58, top: store.height - props.coverBottom - 58, width: 48, height: 48 }">
+            <section class="rounded-full items-center justify-center" :style="{ width: 44, height: 44, backgroundColor: store.palette.solid, borderWidth: 1, borderColor: store.palette.hair }">
+                <tap-icon icon="chevron-down" :tint="store.palette.muted" @press="list.toEnd()"></tap-icon>
+            </section>
+            <count-badge n-if="unread" :style="{ position: 'relative', left: 12, top: -9 }" :count="unread" :tint="store.palette.accent"></count-badge>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { paintPill } from "../chat/bubble-paint.ts";
+    import { useConversation } from "../conversation.ts";
+    import { dayName } from "../design/times.ts";
+    import { useMessageList } from "../messages.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { animate } from "../motion/motion.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* The messages of the open chat. |top| and |bottom| are what the header and the composer cover */
+    const props = defineProps({ coverTop: { type: Number, default: 0 }, coverBottom: { type: Number, default: 0 } });
+    const store = useAppStore();
+    const session = useSession();
+    const conversation = useConversation();
+    const list = useMessageList();
+    const frame = ref<NidiumElement | null>(null);
+    const space = ref<NidiumElement | null>(null);
+    const day = ref<NidiumElement | null>(null);
+    const slotIds = ref<number[]>(list.slots.map((slot) => slot.id));
+    const isAway = ref<boolean>(false);
+    const unread = computed((): number => store.chats.find((row) => row.id == store.chat?.id)?.unread || 0);
+    const stops: (() => void)[] = [];
+
+    /* {{{ The day over the list, while it moves */
+
+    let shownDay = "", fading: (() => void) | null = null;
+
+    function showDay(): void {
+        const row = list.run.rowAt(props.coverTop + 16), record = row?.record;
+        const name = record && "entry" in record ? dayName(record.entry.at) : shownDay;
+        /* Its own label is there */
+        const isTwice = !!row && !!record && "place" in record && record.place.day && row.top + list.run.scroll > props.coverTop - 14;
+        const el = day.value;
+        if (el && list.scroller.moving) {
+            fading?.();
+            fading = null;
+            el.opacity = isTwice ? 0 : 1;
+            if (name != shownDay) {
+                shownDay = name;
+                el.requestPaint();
+            }
+        }
+    }
+
+    function hideDay(): void {
+        const el = day.value;
+        if (el?.opacity) {
+            fading?.();
+            fading = animate(900, (k) => { el.opacity = Math.min(1, 3 - 3 * k); });
+        }
+    }
+
+    /* }}} */
+
+    const place = (): void => list.setView(store.chatWidth, store.height, props.coverTop, props.coverBottom);
+
+    function moved(scroll: number): void {
+        const ratio = window.devicePixelRatio || 1;
+        /* On a pixel: the texts stay sharp */
+        space.value!.translateY = Math.round(scroll * ratio) / ratio;
+        isAway.value = list.run.rows.length > 0 && list.run.gap < -260;
+        showDay();
+    }
+
+    onMounted(() => {
+        const pill = day.value!;
+        /* A style doesn't have it */
+        pill.pointerEvents = false;
+        pill.paint = (ctx: CanvasRenderingContext2D, width: number) => {
+            if (shownDay) {
+                paintPill(ctx, shownDay, width / 2, 16, store.palette);
+            }
+        };
+        stops.push(
+            list.on("moved", moved),
+            list.on("rested", hideDay),
+            list.on("slots", () => { slotIds.value = list.slots.map((slot) => slot.id); }),
+            session.on("jump", (chat, seq) => {
+                if (conversation.chat?.id == chat) {
+                    list.jump(seq);
+                }
+            })
+        );
+        watchEffect(place);
+        watch(() => store.palette, () => list.restyle());
+        watch(() => store.chat?.id, () => {
+            if (conversation.chat !== list.chat) {
+                list.open(conversation.chat);
+            }
+        }, { immediate: true });
+
+        listenGestures(frame.value!, {
+            press: () => !list.scroller.stop(),
+            drag: (axis) => {
+                if (axis != "y") {
+                    return null;
+                }
+                let last = 0;
+                list.scroller.hold();
+                return {
+                    move: (_dx, dy) => {
+                        list.scroller.drag(dy - last);
+                        last = dy;
+                    },
+                    end: (_vx, vy) => list.scroller.release(vy)
+                };
+            }
+        });
+        frame.value!.on("mousewheel", (e: NidiumWheelEvent) => list.scroller.wheel(-e.yrel));
+    });
+
+    onUnmounted(() => {
+        stops.forEach((stop) => stop());
+        list.open(null);
+    });
+</script>

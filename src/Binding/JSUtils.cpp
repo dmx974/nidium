@@ -702,12 +702,18 @@ v8::Local<v8::String> JSUtils::Name(v8::Isolate *cx, const char *name)
     return out;
 }
 
+bool JSUtils::IsUTF8(const char *encoding)
+{
+    return encoding != nullptr
+           && (strcasecmp(encoding, "utf8") == 0 || strcasecmp(encoding, "utf-8") == 0);
+}
+
 v8::Local<v8::String> JSUtils::NewStringWithEncoding(v8::Isolate *cx,
                                                      const char *buf,
                                                      size_t len,
                                                      const char *encoding)
 {
-    if (encoding != NULL && strcasecmp(encoding, "utf8") == 0) {
+    if (IsUTF8(encoding)) {
         v8::Local<v8::String> out;
 
         /* What isn't UTF-8 becomes U+FFFD */
@@ -1279,7 +1285,7 @@ bool JSUtils::StrToJsval(v8::Isolate *cx,
 
     if (encoding) {
         /* A text starting with a byte order mark (Notepad, PowerShell) : not part of it, as TextDecoder */
-        if ((strcasecmp(encoding, "utf8") == 0 || strcasecmp(encoding, "utf-8") == 0)
+        if (IsUTF8(encoding)
             && len >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB
             && (unsigned char)buf[2] == 0xBF) {
             buf += 3;

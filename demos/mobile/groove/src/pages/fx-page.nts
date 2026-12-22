@@ -1,0 +1,45 @@
+<template>
+    <section class="pad">
+        <pk-xy theme="black" :w="padWidth" :h="padHeight" :x="(store.fxX + 1) / 2" :y="store.fxY" accent="#e8c77a" @input="store.setFx($event.x * 2 - 1, $event.y)" @commit="store.releaseFx()"></pk-xy>
+        <span class="legend">dark  &lt;  filter  &gt;  thin    up: echo and space</span>
+    </section>
+    <section class="controls" :width="side ? sideWidth : '100%'">
+        <section class="row">
+            <pk-button theme="black" shape="key" :size="44" label="Hold: Stutter" :momentary="true" :checked="store.stutter" color="#ff6fb5" @toggle="store.setStutter($event.on)"></pk-button>
+            <pk-button theme="black" shape="key" :size="44" label="Latch" :checked="store.latch" color="#e8c77a" @toggle="store.toggleLatch()"></pk-button>
+        </section>
+        <section class="knobs">
+            <pk-knob theme="black" :size="52" label="Tempo" :min="60" :max="200" :step="1" :decimals="0" :value="store.song().bpm" accent="#e8c77a" @input="store.setTempo($event.value)"></pk-knob>
+            <pk-knob theme="black" :size="52" label="Swing" :min="0" :max="100" :step="1" :decimals="0" :value="swing" accent="#e8c77a" @input="store.setFeel('swing', $event.value / 100)"></pk-knob>
+            <pk-knob theme="black" :size="52" label="Pump" :min="0" :max="100" :step="1" :decimals="0" :value="duck" accent="#e8c77a" @input="store.setFeel('duck', $event.value / 100)"></pk-knob>
+            <pk-knob theme="black" :size="52" label="Reverb" :min="0.5" :max="5.5" :step="0.1" :decimals="1" unit="s" :value="store.song().reverb" accent="#e8c77a" @input="store.setFeel('reverb', $event.value)"></pk-knob>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGroove } from "../store.ts";
+
+    /* The XY pad plays the filter, the echo and the space; the knobs set the feel of the pattern */
+    const store = useGroove();
+    const side = computed(() => store.layout.contentWidth > store.layout.contentHeight * 1.15);
+    const sideWidth = computed(() => Math.floor(store.layout.contentWidth * 0.48));
+    const padWidth = computed(() => (side.value ? store.layout.contentWidth - sideWidth.value - 10 : store.layout.contentWidth));
+    const padHeight = computed(() => Math.floor(Math.max(100, side.value ? store.layout.contentHeight - 18 : store.layout.contentHeight - 18 - 44 - 96 - 24)));
+    const swing = computed(() => Math.round(store.song().swing * 100));
+    const duck = computed(() => Math.round(store.song().duck * 100));
+
+    watchEffect(() => {
+        const host: any = $el;
+        host.style.flexDirection = side.value ? "row" : "column";
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, gap: 10 },
+    pad: { flexDirection: "column", alignItems: "center", gap: 2 },
+    legend: { fontSize: 10, color: "#8f8ba8", height: 16, textAlign: "center", width: "100%" },
+    controls: { flexDirection: "column", gap: 10, justifyContent: "center" },
+    row: { flexDirection: "row", justifyContent: "space-evenly", height: 44 },
+    knobs: { flexDirection: "row", justifyContent: "space-evenly", flexWrap: "wrap", gap: 6 }
+</style>

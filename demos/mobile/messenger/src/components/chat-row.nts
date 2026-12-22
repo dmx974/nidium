@@ -1,0 +1,92 @@
+<template>
+    <section class="w-full" style="height: 74, overflow: false">
+        <section class="flex flex-row" style="position: 'relative', right: 0, top: 0, height: 74">
+            <section n-for="action in actions" :key="action.icon" class="flex flex-col items-center justify-center gap-1" :style="{ width: ACTION, height: 74, backgroundColor: action.color, cursor: 'pointer' }" @click="act(action.flag)">
+                <ui-icon :name="'lucide:' + action.icon" size="21" color="#ffffff"></ui-icon>
+                <span class="text-[12px] font-medium text-center w-full" style="color: '#ffffff'">{{ action.label }}</span>
+            </section>
+        </section>
+        <section ref="front" class="flex flex-row items-center w-full gap-3" :style="{ height: 74, paddingLeft: 14 + props.inset, paddingRight: 14, backgroundColor: background, cursor: 'pointer', touchAction: 'pan-y' }">
+            <chat-avatar :name="row.title" :color="row.color" size="54" :online="row.online"></chat-avatar>
+            <section class="flex flex-col flex-1 justify-center gap-0.5" style="height: 74">
+                <section class="flex flex-row items-center w-full gap-1.5" style="height: 24">
+                    <one-line class="flex-1" :words="row.title" size="16.5" weight="600" :tint="palette.text"></one-line>
+                    <ui-icon n-if="row.mute" name="lucide:bell-off" size="14" :color="palette.faint"></ui-icon>
+                    <status-marks n-if="row.status !== null" :status="row.status"></status-marks>
+                    <span class="text-[13px] shrink-0 text-right" :style="{ color: palette.muted, width: 46 }">{{ row.time }}</span>
+                </section>
+                <section class="flex flex-row items-center w-full gap-2" style="height: 24">
+                    <one-line class="flex-1" :words="line" size="15" :tint="row.typing ? palette.accent : palette.muted"></one-line>
+                    <ui-icon n-if="row.pinned && !row.unread" name="lucide:pin" size="15" :color="palette.faint"></ui-icon>
+                    <count-badge n-if="row.unread" class="shrink-0" :count="row.unread" :tint="row.mute ? palette.faint : palette.accent"></count-badge>
+                </section>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { listenGestures } from "../motion/gesture.ts";
+    import { Spring } from "../motion/motion.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore, type ChatRow } from "../store.ts";
+
+    /* A chat in the list. Drawn to the left it shows what can be done with it */
+    type Flag = "pin" | "mute" | "arch";
+    const ACTION = 76;
+
+    const props = defineProps({ row: { type: Object }, selected: { type: Boolean, default: false }, inset: { type: Number, default: 0 } });
+    const emit = defineEmits(["open"]);
+    const store = useAppStore();
+    const front = ref<NidiumElement | null>(null);
+    const row = computed((): ChatRow => props.row);
+    const palette = computed(() => store.palette);
+    const background = computed((): string => props.selected ? palette.value.pressed : palette.value.background);
+    const line = computed((): string => row.value.who && !row.value.typing ? row.value.who + ": " + row.value.preview : row.value.preview);
+    const actions = computed(() => [
+        { flag: "pin" as Flag, label: row.value.pinned ? "Unpin" : "Pin", icon: row.value.pinned ? "pin-off" : "pin", color: "#2b80c0" },
+        { flag: "mute" as Flag, label: row.value.mute ? "Unmute" : "Mute", icon: row.value.mute ? "bell" : "bell-off", color: "#d9831c" },
+        { flag: "arch" as Flag, label: row.value.archived ? "Restore" : "Archive", icon: "archive", color: "#81776e" }
+    ]);
+
+    const slide = new Spring(0, (x) => {
+        if (front.value) {
+            front.value.translateX = x;
+        }
+    });
+
+    /* Something else is done: it closes */
+    watch(() => [store.chat?.id, store.width], () => slide.to(0));
+
+    function act(flag: Flag): void {
+        const { client } = useSession(), chat = client?.chats.get(row.value.id);
+        slide.to(0);
+        if (client && chat) {
+            const isOn = flag == "pin" ? chat.pin > 0 : chat[flag];
+            client.setFlags(chat, { [flag]: !isOn });
+        }
+    }
+
+    onMounted(() => {
+        listenGestures(front.value!, {
+            tap: () => {
+                if (slide.value < -10) {
+                    slide.to(0);
+                } else {
+                    emit("open", row.value.id);
+                }
+            },
+            drag: (axis, direction) => {
+                if (axis != "x" || direction > 0 && slide.value > -1) {
+                    return null;
+                }
+                const from = slide.value, open = -3 * ACTION;
+                return {
+                    /* Past the last action it resists */
+                    move: (dx) => slide.set(Math.min(0, from + dx < open ? open + (from + dx - open) * 0.25 : from + dx)),
+                    end: (speed) => slide.to(slide.value + speed * 0.15 < open / 2 ? open : 0, speed)
+                };
+            }
+        });
+    });
+</script>

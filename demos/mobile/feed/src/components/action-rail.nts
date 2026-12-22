@@ -1,0 +1,47 @@
+<template>
+    <section class="flex flex-col items-center gap-1">
+        <icon-button :icon="liked ? 'ion-heart' : 'lucide:heart'" :tone="liked ? '#ff3b5c' : '#ffffff'" :label="likes" @tap="like()" />
+        <icon-button :icon="saved ? 'ion-bookmark' : 'lucide:bookmark'" :tone="saved ? accent : '#ffffff'" :label="saved ? 'Saved' : 'Save'" @tap="save()" />
+        <icon-button icon="lucide:info" label="Why" @tap="store.open('details')" />
+        <icon-button icon="lucide:external-link" label="Open" @tap="openPage(item.url)" />
+        <icon-button n-if="item.video" :icon="store.muted ? 'lucide:volume-off' : 'lucide:volume-2'" :label="store.muted ? 'Muted' : 'Sound'" @tap="store.mute(!store.muted)" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { openPage } from "../net/browser.ts";
+    import type { FeedItem } from "../sources/types.ts";
+    import { useFeedStore } from "../store.ts";
+    import { count } from "../util/numbers.ts";
+    import { ACCENT } from "../util/theme.ts";
+
+    /* What can be done with an item, under the thumb */
+    const props = defineProps({
+        item: { type: Object, required: true }
+    });
+    const store = useFeedStore();
+    const accent = ACCENT;
+    const item = computed((): FeedItem => props.item as FeedItem);
+
+    const liked = computed((): boolean => !!store.likes[item.value.id]);
+    const saved = computed((): boolean => store.saved.some((other) => other.id == item.value.id));
+    /* The likes of the place it comes from, and yours */
+    const likes = computed((): string => {
+        const total = (item.value.likes || 0) + (liked.value ? 1 : 0);
+        return total ? count(total) : "Like";
+    });
+
+    function like(): void {
+        store.like(item.value);
+        window.haptic?.("light");
+    }
+
+    function save(): void {
+        store.save(item.value);
+        window.haptic?.("light");
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

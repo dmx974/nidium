@@ -47,6 +47,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this.nodes = [];
             this.byId = new Map();
             this.wires = [];

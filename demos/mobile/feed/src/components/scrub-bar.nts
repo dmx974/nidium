@@ -1,0 +1,64 @@
+<template>
+    <section n-if="store.playback != 'none'" ref="bar" :style="place" @mousedown.stop="grab($event)" @click.stop="0"></section>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+    import { useFeedStore } from "../store.ts";
+    import { clamp, clock } from "../util/numbers.ts";
+    import { ACCENT } from "../util/theme.ts";
+
+    /* Where the video is: a thin line, which gets thicker and gives the time under a finger that moves it */
+    const HEIGHT = 44, MARGIN = 14;
+
+    const store = useFeedStore();
+    const screen = useScreen();
+    const bar = ref<NidiumElement | null>(null);
+    /* Where the finger is, from 0 to 1. -1: there is none */
+    const held = ref<number>(-1);
+
+    const span = computed((): number => store.width - store.layout.left - store.layout.right);
+    const place = computed((): NidiumElementStyle => ({
+        position: "relative", left: store.layout.left, top: store.height - store.layout.bottom - HEIGHT, width: span.value, height: HEIGHT
+    }));
+
+    function grab(e: NidiumMouseEvent): void {
+        const at = (x: number): number => clamp((x - store.layout.left - MARGIN) / (span.value - MARGIN * 2), 0, 1);
+        if (!store.duration) return;
+        held.value = at(e.x);
+        UI.drag(e, (dx: number) => { held.value = at(e.x + dx); }, () => {
+            screen.seek(held.value * store.duration);
+            held.value = -1;
+        });
+    }
+
+    function paint(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        const holding = held.value >= 0, wide = w - MARGIN * 2;
+        const t = holding ? held.value : store.duration ? clamp(store.position / store.duration, 0, 1) : 0;
+        const thick = holding ? 6 : 2.5, y = h - 9;
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.26)";
+        ctx.fillRect(MARGIN, y - thick / 2, wide, thick, thick / 2);
+        ctx.fillStyle = holding ? ACCENT : "#ffffff";
+        ctx.fillRect(MARGIN, y - thick / 2, Math.max(thick, wide * t), thick, thick / 2);
+        ctx.beginPath();
+        ctx.arc(MARGIN + wide * t, y, holding ? 8 : 4, 0, Math.PI * 2, false);
+        ctx.fill();
+        if (!holding) return;
+        ctx.font = `700 17px ${UI.theme.fontFamily}`;
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(`${clock(t * store.duration)} / ${clock(store.duration)}`, w / 2, h - 28);
+    }
+
+    watch(bar, (el: NidiumElement | null) => {
+        if (!el) return;
+        el.paint = paint;
+        el.requestPaint();
+    });
+    watch(() => [store.position, store.duration, held.value], () => bar.value?.requestPaint());
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: 0, height: 0 }
+</style>

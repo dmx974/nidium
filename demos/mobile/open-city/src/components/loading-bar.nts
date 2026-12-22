@@ -1,0 +1,54 @@
+<template>
+    <section class="bar">
+        <section class="line">
+            <span class="title">Loading Santa Coralina</span>
+            <span class="percent">{{ percent }}</span>
+        </section>
+        <section ref="track" class="track"></section>
+        <span class="step">{{ store.step }}</span>
+        <span class="hint">{{ hint }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { ease, mix } from "../core/math.ts";
+    import { useGame } from "../store.ts";
+    import { paintBar } from "./poster.ts";
+
+    /* How far the work is, and that one has to wait. What is shown runs after what is done: it never jumps nor stops */
+    const HINT_AFTER = 2.5, CREEP = 0.03;
+    const store = useGame();
+    const track = ref<NidiumElement | null>(null), shown = ref(0), seconds = ref(0);
+    const percent = computed((): string => Math.floor(shown.value * 100) + " %");
+    const hint = computed((): string => seconds.value < HINT_AFTER ? "One moment" : "The first launch is the longest: the graphics are made for this device");
+
+    onMounted(() => {
+        const el = track.value;
+        if (!el) return;
+        let last = performance.now(), here = true, exact = 0, waited = 0;
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => paintBar(ctx, w, h, exact, waited);
+        const step = (now: number): void => {
+            if (!here) return;
+            const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)), ahead = Math.min(0.99, store.progress + CREEP);
+            last = now; waited += dt;
+            exact = Math.max(exact, mix(exact, store.progress, ease(5, dt)), mix(exact, ahead, ease(0.25, dt)));
+            shown.value = Math.floor(exact * 100) / 100;
+            seconds.value = Math.floor(waited * 2) / 2;
+            el.requestPaint();
+            requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+        onUnmounted(() => { here = false; });
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", height: 124 },
+    bar: { width: "100%", maxWidth: 460, height: 124, alignSelf: "center", padding: "0 32" },
+    line: { flexDirection: "row", justifyContent: "space-between", height: 24, width: "100%" },
+    title: { width: 230, height: 22, fontSize: 16, fontWeight: 700, color: "#fff3da" },
+    percent: { width: 60, height: 22, fontSize: 16, fontWeight: 700, color: "#ffd98f", textAlign: "right" },
+    track: { width: "100%", height: 22 },
+    step: { width: "100%", height: 20, fontSize: 13, color: "rgba(255, 243, 218, 0.9)" },
+    hint: { width: "100%", height: 34, fontSize: 12, color: "rgba(255, 243, 218, 0.62)" }
+</style>

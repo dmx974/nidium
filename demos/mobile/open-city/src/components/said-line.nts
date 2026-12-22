@@ -1,0 +1,27 @@
+<template>
+    <section class="said" :style="place">
+        <span class="who" :style="{ color: line.color }">{{ line.name }}</span>
+        <span class="words" :width="store.hud.line.width - 28" :style="{ height: lines * 21 }">{{ line.text }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGame } from "../store.ts";
+    import type { LineView } from "../store.ts";
+
+    /* What somebody says: over the controls while one plays, low on the picture in a scene */
+    const store = useGame();
+    const HEAD = 18, PADS = 18;
+    const line = computed((): LineView => store.line ?? { name: "", color: "#ffffff", text: "" });
+    const lines = computed((): number => Math.max(1, Math.ceil(UI.measureText(line.value.text, { fontSize: 15, fontWeight: 600, fontFamily: UI.theme.fontFamily }) * 1.06 / (store.hud.line.width - 28))));
+    const place = computed(() => {
+        const { x, bottom, width } = store.hud.line, height = HEAD + lines.value * 21 + PADS, end = store.scene ? store.hud.said : bottom;
+        return { left: store.scene ? (store.width - width) / 2 : x, top: end - height, width, height, backgroundColor: store.scene ? "rgba(8, 10, 16, 0.42)" : "rgba(12, 16, 24, 0.66)" };
+    });
+</script>
+
+<style>
+    said: { position: "relative", flexDirection: "column", padding: "8 14 10 14", radius: 14 },
+    who: { height: 18, lineHeight: 18, fontSize: 12, fontWeight: 800, textAlign: "center" },
+    words: { fontSize: 15, lineHeight: 21, fontWeight: 600, color: "#ffffff", textAlign: "center" }
+</style>

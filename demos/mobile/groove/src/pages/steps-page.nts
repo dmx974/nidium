@@ -1,0 +1,46 @@
+<template>
+    <track-chips :sound="true"></track-chips>
+    <section class="modes">
+        <pk-button n-for="m in modes" :key="m.id" theme="black" shape="key" :size="44" :label="m.label" :checked="mode === m.id" :color="color" @toggle="choose(m.id, $el)"></pk-button>
+        <pk-button theme="black" shape="key" :size="44" label="Clear" :momentary="true" @toggle="$event.on && clear()"></pk-button>
+    </section>
+    <step-grid :mode="mode"></step-grid>
+</template>
+
+<script setup lang="ts">
+    import * as session from "../audio/session.ts";
+    import { BASS, SYNTH, TEXTURE, TRACKS } from "../data/tracks.ts";
+    import { useGroove } from "../store.ts";
+
+    const store = useGroove();
+
+    interface Mode { id: string; label: string }
+    const list = (...pairs: string[]): Mode[] => pairs.map((p) => ({ id: p.split(":")[0], label: p.split(":")[1] }));
+    const DRUM = list("on:Steps", "accent:Accent", "chance:Chance", "roll:Roll");
+    const NOTE = list("on:Steps", "note:Note", "len:Length", "slide:Slide");
+    const CHORD = list("on:Steps", "note:Chord", "len:Length", "type:Type");
+
+    /* What a touch on the grid changes, kept while the track allows it */
+    const chosen = ref("on");
+    const modes = computed(() => {
+        if (store.track < BASS) return DRUM;
+        if (store.track === SYNTH) return CHORD;
+        return store.track === TEXTURE ? NOTE.slice(0, 3) : NOTE;
+    });
+    const mode = computed(() => (modes.value.some((m) => m.id === chosen.value) ? chosen.value : "on"));
+    const color = computed(() => TRACKS[store.track].color);
+
+    function choose(id: string, button: any): void {
+        chosen.value = id;
+        nextTick(() => { button.checked = mode.value === id; });
+    }
+
+    function clear(): void {
+        store.edit(() => session.pattern().t[store.track].v.fill(0));
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, gap: 8 },
+    modes: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 44 }
+</style>

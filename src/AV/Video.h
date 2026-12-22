@@ -128,6 +128,8 @@ public:
 
     /* Shared by the main thread and the one that decodes */
     std::atomic<bool> m_Shutdown;
+    /* What FFmpeg reads (a file, the network) stops at once : the video is being closed */
+    std::atomic<bool> m_Interrupted{ false };
     /* The time of the picture that is displayed, or of the seek that looks for one */
     std::atomic<double> m_LastPts;
     std::atomic<bool> m_Playing;

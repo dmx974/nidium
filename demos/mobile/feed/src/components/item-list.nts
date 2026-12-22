@@ -1,0 +1,34 @@
+<template>
+    <ui-scroll-area :style="{ width: room, height: tall }">
+        <section class="flex flex-col w-full">
+            <item-row n-for="item in items" :key="item.id" :item="item" :room="room" @tap="open(item)" />
+            <section style="height: 24"></section>
+        </section>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+    import type { FeedItem } from "../sources/types.ts";
+    import { useFeedStore } from "../store.ts";
+
+    const { toRaw } = require("Reactive");
+
+    /* A list of items that scrolls. The one that is tapped is shown in the feed */
+    defineProps({
+        items: { type: Array, default: () => [] },
+        room: { type: Number, default: 320 },
+        tall: { type: Number, default: 400 }
+    });
+    const store = useFeedStore();
+    const screen = useScreen();
+
+    function open(item: FeedItem): void {
+        store.open("");
+        screen.show(toRaw(item));
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

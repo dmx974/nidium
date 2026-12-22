@@ -1,0 +1,53 @@
+<template>
+    <section class="flex-1 w-full">
+        <chat-wallpaper></chat-wallpaper>
+        <message-list :cover-top="top" :cover-bottom="bottom"></message-list>
+        <section n-if="store.chat" class="flex flex-col" style="position: 'relative', left: 0, top: 0, width: '100%'">
+            <chat-header :chat="store.chat" :back="!store.isWide" :inset="inset" @back="router.back()" @info="openInfo"></chat-header>
+            <pinned-bar n-if="store.chat.pinned" :pinned="store.chat.pinned" :inset="inset" @press="showPinned"></pinned-bar>
+        </section>
+        <section n-if="store.chat" style="position: 'relative', left: 0, bottom: 0, width: '100%'">
+            <chat-composer n-if="store.chat.canWrite" :key="store.chat.id" :inset="inset" @grown="grow"></chat-composer>
+            <section n-else class="flex flex-row items-center justify-center w-full" :style="{ height: READ_ONLY + store.insets.bottom, paddingBottom: store.insets.bottom, backgroundColor: store.palette.glass, backdropFilter: 'blur(18px) saturate(150%)' }">
+                <ui-button variant="ghost" size="lg" @press="toggleMute">{{ store.chat.mute ? "Unmute" : "Mute" }}</ui-button>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { useMessageList } from "../messages.ts";
+    import { infoPath, useAppRouter } from "../router.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* A chat: its messages go under the header and the composer, which are of glass */
+    const READ_ONLY = 52;
+
+    const store = useAppStore();
+    const router = useAppRouter();
+    const conversation = useConversation();
+    const list = useMessageList();
+    const composer = ref<number>(57);
+    const inset = computed((): number => store.isWide ? 0 : store.insets.left);
+    const top = computed((): number => 52 + store.insets.top + (store.chat?.pinned ? 46 : 0));
+    const bottom = computed((): number => store.chat?.canWrite === false ? READ_ONLY + store.insets.bottom : composer.value);
+
+    function grow(height: number): void {
+        composer.value = height;
+    }
+
+    function openInfo(): void {
+        UI.blur();
+        router.push(infoPath(store.chat!.id));
+    }
+
+    function showPinned(): void {
+        list.jump(store.chat!.pinned!.seq);
+    }
+
+    function toggleMute(): void {
+        useSession().client?.setFlags(conversation.chat!, { mute: !store.chat!.mute });
+    }
+</script>

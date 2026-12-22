@@ -1,0 +1,20 @@
+<template>
+    <section class="flex flex-row items-center" :style="{ height: 46, paddingLeft: 14 + props.inset, paddingRight: 14 + store.insets.right, gap: 10, backgroundColor: palette.glass, backdropFilter: 'blur(18px) saturate(150%)', cursor: 'pointer' }" @click="emit('press')">
+        <section :style="{ position: 'relative', left: 0, bottom: 0, width: '100%', height: 1, backgroundColor: palette.hair }"></section>
+        <section :style="{ width: 3, height: 30, radius: 2, backgroundColor: palette.accent }"></section>
+        <section class="flex flex-col flex-1 justify-center" style="height: 44">
+            <span class="w-full text-[13px] font-semibold" :style="{ height: 18, color: palette.accent }">{{ props.pinned.count > 1 ? props.pinned.count + " pinned messages" : "Pinned message" }}</span>
+            <one-line class="w-full" :words="props.pinned.text" size="14" :tint="palette.text" line-height="19"></one-line>
+        </section>
+        <ui-icon name="lucide:pin" size="17" :color="palette.muted"></ui-icon>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+
+    const props = defineProps({ pinned: { type: Object }, inset: { type: Number, default: 0 } });
+    const emit = defineEmits(["press"]);
+    const store = useAppStore();
+    const palette = computed(() => store.palette);
+</script>

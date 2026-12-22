@@ -1,0 +1,60 @@
+<template>
+    <section ref="tools" class="tools" :style="toolsPlace">
+        <round-button :icon="store.sound ? 'ion-volume-medium' : 'ion-volume-mute'" @press="store.toggleSound()" />
+        <round-button icon="ion-refresh" @press="session.reset()" />
+        <round-button :icon="store.tuning ? 'ion-close' : 'ion-levels'" @press="store.toggleTuning()" />
+    </section>
+    <section ref="panel" class="panel" :style="panelPlace">
+        <world-tabs :room="content" />
+        <preset-row :room="content" />
+        <knob-deck n-if="store.tuning" :room="content" />
+        <span n-if="store.tuning" class="readout" :width="content">{{ store.detail }}, {{ store.fps }} frames per second</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { PANEL_PADDING } from "../layout.ts";
+    import { useSession } from "../session.ts";
+    import { useLiquidStore } from "../store.ts";
+    import { glide } from "./motion.ts";
+
+    /* What can be changed, on glass. It leaves while fingers play, and comes back after them */
+    const store = useLiquidStore();
+    const session = useSession();
+    const tools = ref<NidiumElement | null>(null);
+    const panel = ref<NidiumElement | null>(null);
+
+    const content = computed((): number => store.layout.panelWidth - 2 * PANEL_PADDING);
+    const toolsPlace = computed(() => ({ right: store.layout.right, top: store.layout.top + 4 }));
+    const panelPlace = computed(() => {
+        const { aside, panelWidth, right, bottom } = store.layout;
+        return { width: panelWidth, bottom, right: aside ? right : (store.width - panelWidth) / 2 };
+    });
+
+    watch(() => store.playing, (playing: boolean) => {
+        const time = playing ? 260 : 520;
+        glide(panel.value, { opacity: playing ? 0 : 1, translateY: playing ? 36 : 0 }, time);
+        glide(tools.value, { opacity: playing ? 0 : 1, translateY: playing ? -16 : 0 }, time);
+    });
+    onMounted(() => {
+        for (const part of [panel.value, tools.value]) {
+            if (part) {
+                session.addControl(part);
+                part.opacity = 0;
+                glide(part, { opacity: 1 }, 900);
+            }
+        }
+    });
+</script>
+
+<style>
+    tools: { position: "relative", flexDirection: "row", gap: 8 },
+    panel: {
+        position: "relative", flexDirection: "column", padding: 14, gap: 12, radius: 30,
+        backgroundColor: "rgba(12, 14, 20, 0.42)", border: "1 rgba(255, 255, 255, 0.13)",
+        backdropFilter: "blur(26px) saturate(160%)",
+        shadowBlur: 30, shadowColor: "rgba(0, 0, 0, 0.35)", shadowOffsetY: 10
+    },
+    readout: { height: 14, lineHeight: 14, textAlign: "center", fontSize: 11, fontFamily: "system-ui", color: "rgba(255, 255, 255, 0.45)" },
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: false }
+</style>

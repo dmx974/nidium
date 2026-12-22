@@ -1,0 +1,25 @@
+<template>
+    <section class="heat" :style="place">
+        <section class="stars">
+            <ui-icon n-for="(color, n) in stars" :key="n" name="ion-ios-star" :size="20" :color="color"></ui-icon>
+        </section>
+        <span class="note">{{ note }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGame } from "../store.ts";
+
+    /* How much the player is looked for, and what to do about it */
+    const store = useGame();
+    const LEVELS = 5;
+    const place = computed(() => ({ left: store.hud.heat.x, top: store.hud.heat.y, opacity: store.fading > 2 ? 0.7 : 1 }));
+    const stars = computed((): string[] => Array.from({ length: LEVELS }, (_, n) => (n < store.stars ? "#ff5a46" : "rgba(255, 255, 255, 0.35)")));
+    const note = computed((): string => (store.held > 1 ? "Drive, or be detained" : store.fading > 0 ? "They lost you: stay hidden" : "Coast Watch sees you"));
+</script>
+
+<style>
+    heat: { position: "relative", width: 176, flexDirection: "column", gap: 2, padding: "5 10 4 10", radius: 13, backgroundColor: "rgba(12, 16, 24, 0.40)" },
+    stars: { flexDirection: "row", height: 20, gap: 4 },
+    note: { height: 16, lineHeight: 16, fontSize: 12, fontWeight: 700, color: "#ffffff" }
+</style>

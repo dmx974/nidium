@@ -235,6 +235,13 @@
         drive();
     }
 
+    /* The corner of the window they're in moves with it */
+    window.on("resize", () => {
+        if (s_Toasts.length) {
+            restack();
+        }
+    });
+
     /* One loop moves all of them (springs), and stops when they rest */
     function drive() {
         if (s_Driving) {

@@ -177,7 +177,8 @@ scores written this way.
 On Windows (512 frames at 44.1 kHz: 11.6 ms per block), a scene with an engine, tires, wind, an ambience, traffic
 and music takes 0.4 to 1 ms per block.
 
-The engine is plain JavaScript, so it also runs without audio, to write WAV files and check them:
+`SoundCore.js`, the reference of the engine, is plain JavaScript that also runs without audio, to write WAV files and
+check them:
 
 ```sh
 nidium-server render.js --out out      # Run in the sound tool folder with an existing output directory.
@@ -200,10 +201,39 @@ The sound of each demo of `demos/showcase` is one script next to it, driven by t
 
 ## How it is made
 
-`src/Embed/lib/SoundCore.js` is one function that uses nothing outside itself: the context of the audio thread
+There are two engines, which give the same samples for the same commands:
+
+- `src/AV/SoundEngine.cpp`, in C++, is what plays. It's a node of the audio graph (`createNode("sound-engine", 0, 2)`):
+  `Sound.js` gives it the commands, which are converted on the main thread, and no JavaScript runs on the audio thread.
+- `src/Embed/lib/SoundCore.js`, in JavaScript, is the reference: `render.js` renders with it, and it plays with
+  `Sound.native = false` before `Sound.start()`, or with `NIDIUM_JS_SOUND=1`.
+
+A change goes in both, function by function, with the numbers and the random choices in the same order:
+`tests/jsunittest/AV/Sound.js` plays every hit, loop, ambience, score, material and patch on the two, and compares the
+samples. A script can render with the native one too, without audio:
+
+```javascript
+const engine = new SoundEngine(48000, { voices: 32, seed: 7 });
+engine.cmd({ op: "hit", name: "impact", p: { material: "metal" } });    // The commands of SoundCore.js, or a list
+engine.process(left, right, 1024, 0);                                   // Two Float32Array, frames, offset
+```
+
+The native engine has limits that the other one doesn't: 128 loops at once, 1024 notes that wait for their time and 16
+modulations in a patch (it says so on the console for the last one). What is over them isn't played.
+
+`SoundCore.js` is one function that uses nothing outside itself: the context of the audio thread
 only has the standard objects, and a function crosses threads as its source text. `Sound.js` sends it once
 (`node.set("boot", ...)`), then the commands. Nothing is allocated while a block is computed. What to know before
 changing it, all measured in SpiderMonkey: an `int32` addition that overflows (a linear congruential generator)
 keeps the whole function out of the optimizing compiler, so the noise is a xorshift; closure variables written
 per sample are copied to locals; the tables of the engines and of the grains are built when the engine starts
 (building one takes up to 20 ms, a hole in the sound if it waits for the first use).
+
+## On an iPhone
+
+iOS doesn't let an application compile its JavaScript, which is why the engine is native: music, an ambience, two
+engines and impacts take 74 % of a core in `SoundCore.js` without its compiler (6 % with it), and 1.3 % in the native
+engine either way (measured on an M3 Max with `NIDIUM_NO_JIT=1`, not on a phone). Where `SoundCore.js` plays without a
+compiler, it runs at half of the rate of the output (24 kHz, nothing above 12 kHz is heard), which halves that.
+`Sound.half = false` before `Sound.start()` asks for the whole rate, `Sound.half = true` for half of it on any
+platform; the native engine always has the whole rate.

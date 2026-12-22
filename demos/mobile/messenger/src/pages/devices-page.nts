@@ -1,0 +1,101 @@
+<template>
+    <section class="flex-1 flex flex-col w-full" :style="{ backgroundColor: palette.background }">
+        <page-header title="Devices" :inset="store.insets.left" @back="router.back()"></page-header>
+        <section class="flex-1 flex flex-col w-full" :style="{ scrollableY: true, overflow: false, paddingLeft: store.insets.left }">
+            <section class="flex flex-col items-center w-full shrink-0 px-6 pt-6 gap-3">
+                <template n-if="invitation">
+                    <ui-qrcode :value="linkOf(invitation)" size="232"></ui-qrcode>
+                    <span class="w-full text-center text-[16px]" :style="{ color: palette.text }">Scan this with the camera of the phone</span>
+                    <span class="w-full text-center text-[14px]" :style="{ color: palette.muted }">On a computer, open Tern, choose "Link to a device I already use" and type:</span>
+                    <span class="w-full text-center text-[16px] font-mono" :style="{ color: palette.text }">{{ invitation.servers[0] }}</span>
+                    <span class="w-full text-center text-[25px] font-mono font-bold" :style="{ color: palette.accent }">{{ spelled(invitation.code) }}</span>
+                    <span class="w-full text-center text-[14px]" :style="{ color: palette.muted }">Good once, for {{ secondsLeft }} s</span>
+                </template>
+                <template n-else>
+                    <span class="w-full text-center text-[16px]" :style="{ color: palette.muted }">Use the same account, with its chats, on your phone and your computers.</span>
+                    <ui-button size="lg" style="width: '100%'" @press="invite">Link a device</ui-button>
+                </template>
+                <span n-if="problem" class="w-full text-center text-[14px]" :style="{ color: palette.bad }">{{ problem }}</span>
+            </section>
+            <span class="w-full text-[14px] font-semibold px-4 pt-6 pb-1" :style="{ color: palette.muted }">Linked</span>
+            <device-row class="w-full" n-for="device in devices" :key="device.id" :device="device" @remove="remove(device)"></device-row>
+            <section class="shrink-0" :style="{ height: store.insets.bottom + 20 }"></section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { linkOf, spelled, type Invitation } from "../net/linking.ts";
+    import { useAppRouter } from "../router.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+    import type { Device } from "../protocol/types.ts";
+
+    /* The phones and the computers of this account, and the code that links one more */
+    const store = useAppStore();
+    const router = useAppRouter();
+    const session = useSession();
+    const palette = computed(() => store.palette);
+    const devices = ref<Device[]>([]);
+    const invitation = ref<Invitation | null>(null);
+    const secondsLeft = ref<number>(0);
+    const problem = ref<string>("");
+    let counting: number | undefined;
+
+    async function refresh(): Promise<void> {
+        try {
+            devices.value = (await session.client!.ask({ t: "devices" })).devices;
+        } catch (e) {
+            problem.value = "The server can't be reached";
+        }
+    }
+
+    async function invite(): Promise<void> {
+        const client = session.client!;
+        problem.value = "";
+        try {
+            const { code, until, addresses } = await client.ask({ t: "pair" });
+            if (!addresses.length) {
+                problem.value = "This server only answers its own machine. Start it with: nidium-server server.ts --lan";
+                return;
+            }
+            const left = (): number => Math.max(0, Math.ceil((until - client.now()) / 1000));
+            invitation.value = { servers: addresses, code };
+            secondsLeft.value = left();
+            clearInterval(counting);
+            counting = setInterval(() => {
+                secondsLeft.value = left();
+                if (!secondsLeft.value) {
+                    close();
+                }
+            }, 1000);
+        } catch (e) {
+            problem.value = (e as Error).message;
+        }
+    }
+
+    function close(): void {
+        clearInterval(counting);
+        invitation.value = null;
+    }
+
+    async function remove({ id, name }: Device): Promise<void> {
+        const sure = await UI.dialog({
+            title: `Remove ${name}?`, description: "It's disconnected at once, and needs a new code to come back.",
+            actions: [{ label: "Cancel", variant: "outline" }, { label: "Remove", variant: "destructive", value: true }]
+        }).result;
+        if (sure) {
+            session.client?.unlink(id);
+        }
+    }
+
+    const stop = session.on("relinked", () => {
+        close();
+        void refresh();
+    });
+    onMounted(refresh);
+    onUnmounted(() => {
+        stop();
+        clearInterval(counting);
+    });
+</script>

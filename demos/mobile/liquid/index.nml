@@ -1,0 +1,44 @@
+<!-- Liquid: matter computed by the GPU, played with the fingers, that plays music.
+     src/store.ts is the state of the interface, src/components/ shows it, src/session.ts links it to the matter:
+     src/engine/ runs a frame, src/worlds/ has the four kinds of matter and their shaders, src/audio/ the instrument.
+     safearea="manual": the picture goes to the edges of the phone, the controls keep what the system covers free. -->
+<application safearea="manual">
+    <meta>
+        <title>Liquid</title>
+        <viewport>402x874</viewport>
+        <resizable>true</resizable>
+        <minsize>340x340</minsize>
+        <identifier>org.nidium.mobile.liquid</identifier>
+        <statusbar>light</statusbar>
+        <access>../../audio/lib</access>
+    </meta>
+
+    <assets>
+        <script src="../../audio/lib/plugin-ui.js"></script>
+        <script lang="ts" type="module" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/matter-view.nts" />
+    <component src="src/components/world-title.nts" />
+    <component src="src/components/round-button.nts" />
+    <component src="src/components/world-tabs.nts" />
+    <component src="src/components/preset-row.nts" />
+    <component src="src/components/knob-deck.nts" />
+    <component src="src/components/control-panel.nts" />
+    <component src="src/components/loading-cover.nts" />
+
+    <script setup lang="ts">
+        import { useLiquidStore } from "./src/store.ts";
+
+        const store = useLiquidStore();
+    </script>
+
+    <layout>
+        <view class="w-full h-full bg-black">
+            <matter-view />
+            <world-title />
+            <control-panel n-if="store.ready" />
+            <loading-cover n-else />
+        </view>
+    </layout>
+</application>

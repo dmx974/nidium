@@ -155,12 +155,12 @@
     O.backdrop = function() {
         const el = new Elements.element({});
         const s = el.style;
-        const win = O.windowSize();
         s.position = "absolute";
         s.left = 0;
         s.top = 0;
-        s.width = win.width;
-        s.height = win.height;
+        /* All of the layer it's in, whatever size the window gets */
+        s.width = "100%";
+        s.height = "100%";
         s.backgroundColor = "rgba(0, 0, 0, 0.6)";
         s.opacity = 0;
         return el;
@@ -176,8 +176,6 @@
         backdrop.style.justifyContent = "center";
 
         const card = new Surface({});
-        card.cardWidth = options.width || 440;
-        card.style.width = card.cardWidth;
         card.closable = dismissible;
         card.title = options.title || "";
         card.description = options.description || "";
@@ -186,9 +184,20 @@
         let body = options.body;
         if (typeof body == "string") {
             body = O.textBody(body);
-            body.style.height = UI.wrapText(options.body, card.cardWidth - 48, { fontSize: 14 }).length * 21;
         }
         body && card.add(body);
+
+        /* As wide as it asks for, in the window (a phone is narrower than most dialogs) */
+        const fit = () => {
+            card.cardWidth = Math.min(options.width || 440, O.windowSize().width - 32);
+            card.style.width = card.cardWidth;
+            card.measure();
+            if (typeof options.body == "string") {
+                body.style.height = UI.wrapText(options.body, card.cardWidth - 48, { fontSize: 14 }).length * 21;
+            }
+            card.requestPaint();
+        };
+        fit();
 
         let resolve;
         const result = new Promise((r) => { resolve = r; });
@@ -214,6 +223,7 @@
             trapFocus: true,
             closeOnEscape: dismissible,
             closeOnOutside: dismissible,
+            onResize: fit,
             onClose: () => {
                 anim && anim.stop();
                 const from = card.style.opacity;
@@ -279,6 +289,12 @@
             this._openAtLoad = attributes && (attributes.open === "true" || attributes.open === true);
         }
 
+        /* As in <ui-sheet> : created where it stays, its bindings go on */
+        createTree(children) {
+            this._body = UI.bodyOf(this, 12);
+            return this._body.createTree(children);
+        }
+
         onload() {
             super.onload();
             this._takeBody();
@@ -294,9 +310,7 @@
                 return this._body;
             }
             if (!this._body) {
-                this._body = new Elements.element({});
-                this._body.style.flexDirection = "column";
-                this._body.style.gap = 12;
+                this._body = UI.bodyOf(this, 12);
             }
             for (const child of children) {
                 child.removeFromParent();

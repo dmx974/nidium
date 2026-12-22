@@ -1396,6 +1396,40 @@ test("canvas on the window", async function() {
     await noError(device);
 });
 
+test("canvas with its own pixels per point", async function() {
+    const device = await getDevice();
+    const canvas = new Canvas(60, 40);
+
+    canvas.position = "absolute";
+    canvas.left = 10;
+    canvas.top = 10;
+    document.canvas.add(canvas);
+
+    const context = canvas.getContext("webgpu", { pixelRatio: 0.5 });
+
+    context.configure({ device: device, format: "bgra8unorm" });
+
+    const texture = render(device, context, [1, 0, 0, 1]);
+
+    Assert.equal(texture.width, 30, "Half a pixel per point");
+    Assert.equal(texture.height, 20, "And as many lines");
+
+    const screen = await readScreen();
+
+    assertPixel(screen(12, 12), [255, 0, 0, 255], "It's stretched to the canvas");
+    assertPixel(screen(67, 47), [255, 0, 0, 255], "To its other end");
+    assertPixel(screen(73, 30), [255, 255, 255, 255], "And not further");
+
+    canvas.width = 30;
+    Assert.equal(render(device, context, [0, 1, 0, 1]).width, 15, "It follows the size of the canvas");
+    canvas.removeFromParent();
+
+    const other = new Canvas(60, 40);
+
+    other.getContext("webgpu", { pixelRatio: 100 }).configure({ device: device, format: "bgra8unorm" });
+    Assert.equal(other.getContext("webgpu").getCurrentTexture().width, 60 * RATIO, "What can't be asked is the display's");
+});
+
 test("canvas formats and alpha", async function() {
     const device = await getDevice();
     const canvas = createCanvas();

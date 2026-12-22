@@ -385,8 +385,25 @@
         return base;
     }
 
+    /*
+        leading-* : the line heights of STATIC are the ones of the small texts of an interface (16). A
+        larger text has lines of its size : in a line that is shorter, a text is cut (nothing is drawn
+        out of its canvas, so "none" is what the letters take, not 1).
+    */
+    const LEADING = {
+        "leading-none": 1.2, "leading-tight": 1.25, "leading-snug": 1.375,
+        "leading-normal": 1.5, "leading-relaxed": 1.625, "leading-loose": 2
+    };
+
+    /* The line height |token| gives a text of |fontSize| */
+    function leadingOf(token, fontSize) {
+        return Math.max(STATIC[token].lineHeight, Math.round(LEADING[token] * (fontSize || 0)));
+    }
+
     module.exports = {
         resolve: resolveCore,
+        LEADING,
+        leadingOf,
         resolveClasses,
         PALETTE
     };

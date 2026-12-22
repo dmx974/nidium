@@ -372,6 +372,15 @@ public:
     */
     virtual void restartApplication(const char *path = NULL);
 
+    /*
+        document.run() : another application in the place of this one, which is remembered.
+        backToApplication() runs the one that ran this one (false : there is none), whose files stay
+        out of the reach of the one it ran.
+    */
+    void replaceApplication(const char *path);
+    bool backToApplication();
+    bool hasPreviousApplication() const { return !m_PreviousApplications.empty(); }
+
     // The UI survives document.run() even though its JS global is replaced.
     int inspectorPort = 0;
     virtual int waitingInspector() const { return 0; }
@@ -659,6 +668,21 @@ public:
     const float *getSafeArea() const
     {
         return m_SafeArea;
+    }
+
+    /*
+        The system gave the application a link to open (nidium://..., the camera of a phone over a
+        QR code) : kept until the application takes it, which can be started by it or replaced
+        since (window.openedURL, "openurl")
+    */
+    void setOpenedURL(const char *url);
+    void clearOpenedURL()
+    {
+        m_OpenedURL.clear();
+    }
+    const std::string &getOpenedURL() const
+    {
+        return m_OpenedURL;
     }
 
     /*
@@ -1030,6 +1054,7 @@ protected:
     */
     int m_Turn = 0;
     char *m_FilePath;
+    std::vector<std::string> m_PreviousApplications;
     bool m_Initialized;
     bool m_IsOffscreen;
     bool m_ReadPixelInBuffer;
@@ -1132,6 +1157,7 @@ protected:
     KeyboardResize m_KeyboardResize = kKeyboardResize_Animated;
     SystemBars m_SystemBars;
     bool m_Dark                     = false;
+    std::string m_OpenedURL;
     /*
         Nothing is to be drawn (an application of a phone in the background, where the GPU can't be
         used) : the HandleEvents timer doesn't run frames, and the platform stops its display link.

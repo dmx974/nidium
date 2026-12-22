@@ -268,3 +268,31 @@ Tests.registerAsync("SourceNode mixed with a source that doesn't play", function
     playing.open("AV/sine-48k.flac");
     paused.open("AV/sine-48k.flac");
 }, 5000);
+
+Tests.registerAsync("SourceNode play() in the ready event of a sound in memory", function(next) {
+    const source = dsp.createNode("source", 0, 2), target = dsp.createNode("target", 2, 0);
+
+    dsp.connect(source.output[0], target.input[0]);
+    dsp.connect(source.output[1], target.input[1]);
+    source.on("ready", () => {
+        source.play();
+        setTimeout(() => {
+            const position = source.position;
+
+            source.close();
+            Assert(position > 0, "It plays: " + position);
+            next();
+        }, 800);
+    });
+    source.open(File.readSync("AV/test.mp3"));
+}, 5000);
+
+Tests.registerAsync("SourceNode close() in the ready event of a sound in memory", function(next) {
+    const source = dsp.createNode("source", 0, 2);
+
+    source.on("ready", () => {
+        source.close();
+        setTimeout(next, 100);
+    });
+    source.open(File.readSync("AV/test.mp3"));
+}, 5000);

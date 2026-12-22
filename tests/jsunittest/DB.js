@@ -62,6 +62,21 @@ Tests.register("DB.delete", function() {
     db.close();
 });
 
+Tests.register("DB opened twice is the same database", function() {
+    var first = new DB("private://tests"), second = new DB("private://tests");
+
+    first.set("shared", "one");
+    Assert.strictEqual(second.get("shared"), "one", "what one writes the other reads");
+    first.close();
+    second.set("shared", "two");
+    Assert.strictEqual(second.get("shared"), "two", "still open for the second");
+    second.close();
+
+    var again = new DB("private://tests");
+    Assert.strictEqual(again.get("shared"), "two");
+    again.close();
+});
+
 Tests.register("DB.drop", function() {
     var db = new DB("private://tests");
 
@@ -72,4 +87,16 @@ Tests.register("DB.drop", function() {
     });
 
     db.close(); // noop
+});
+
+/* private:// is a scheme of the frontend, as this suite */
+Tests.register("File, a new directory of private://", function() {
+    const path = "private://made/by/a-test.txt", file = new File(path, { encoding: "utf-8" });
+
+    file.openSync("w+");
+    file.writeSync("here");
+    file.closeSync();
+    Assert.strictEqual(File.readSync(path, { encoding: "utf-8" }), "here");
+    new File("private://made").rmrf();
+    Assert.strictEqual(File.statSync(path), null);
 });

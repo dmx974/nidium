@@ -186,6 +186,7 @@ function createStore(id, options) {
         options = { setup: options };
     }
     const persist = persistOptions(id, options.persist);
+    let unsaved = false;
 
     /* The store lives outside the scope of the component that created it first */
     const scope = R.effectScope();
@@ -351,7 +352,11 @@ function createStore(id, options) {
                 try {
                     db().set(persist.key, saved);
                 } catch (e) {
-                    console.error(`Store "${id}" : can't save it : ${e}`);
+                    /* Once : another process of the application can have the database for as long as it runs */
+                    if (!unsaved) {
+                        console.error(`Store "${id}" : can't save it : ${e}`);
+                    }
+                    unsaved = true;
                 }
             }
             for (const fn of Array.from(subscribers)) {

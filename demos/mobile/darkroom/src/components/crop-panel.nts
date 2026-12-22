@@ -1,0 +1,43 @@
+<!-- Crop: the shape, quarter turns, mirror, straighten and perspective. Drag the frame on the picture. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-2">
+        <section ref="row" class="w-full h-11">
+            <section class="flex flex-row w-[600px] h-11 px-2 gap-1">
+                <ui-button n-for="a in aspects" :key="a.id" size="sm" :variant="store.settings.crop.aspect == a.id ? 'secondary' : 'ghost'" @press="store.setAspect(a.id)">{{ a.label }}</ui-button>
+            </section>
+        </section>
+        <section class="flex flex-row w-full justify-center gap-2 h-11">
+            <ui-button size="sm" variant="outline" icon="ion-refresh" @press="store.turn()">Rotate</ui-button>
+            <ui-button size="sm" variant="outline" icon="ion-arrow-swap" @press="store.mirror()">Mirror</ui-button>
+            <ui-button size="sm" variant="ghost" @press="store.resetCrop()">Reset</ui-button>
+        </section>
+        <section class="flex flex-row w-full justify-center gap-5 h-[96px]">
+            <pk-knob n-for="f in faders" :key="f.key" theme="glass" accent="#ffb547" size="52" :label="f.label" :min="-f.range" :max="f.range" :step="f.step" :decimals="f.step < 1 ? 1 : 0" defaultValue="0" bipolar="true" :value="store.settings.crop[f.key]" @input="set(f.key, $event.value)" @commit="store.commit(f.label)"></pk-knob>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { scrollSideways } from "../editor/scroll.ts";
+    import { ASPECTS } from "../model/catalog.ts";
+    import { useStore } from "../store.ts";
+
+    type Lean = "angle" | "persV" | "persH";
+    const store = useStore();
+    const aspects = ASPECTS;
+    const faders: { key: Lean; label: string; range: number; step: number }[] = [
+        { key: "angle", label: "Straighten", range: 15, step: 0.1 },
+        { key: "persV", label: "Vertical", range: 100, step: 1 },
+        { key: "persH", label: "Horizontal", range: 100, step: 1 }
+    ];
+    function set(key: Lean, value: number): void {
+        store.edit((s) => { s.crop[key] = value; });
+    }
+
+    const row = ref<NidiumElement | null>(null);
+    onMounted(() => scrollSideways(row.value));
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

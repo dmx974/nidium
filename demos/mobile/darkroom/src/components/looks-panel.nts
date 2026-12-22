@@ -1,0 +1,39 @@
+<!-- The sixteen looks, previewed on the picture, and their strength. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-3">
+        <section ref="row" class="w-full h-[96px]">
+            <section class="flex flex-row w-[1376px] h-[96px] px-2 gap-2">
+                <section n-for="look in looks" :key="look.id" class="flex flex-col w-[72px] h-[96px] items-center gap-1" @click="choose(look.id)">
+                    <section :class="look.id == store.settings.look ? 'w-[72px] h-[72px] p-0.5 rounded-xl bg-[#ffb547]' : 'w-[72px] h-[72px] p-0.5 rounded-xl bg-transparent'">
+                        <picture-thumb :name="'look:' + look.id" size="68"></picture-thumb>
+                    </section>
+                    <span :class="look.id == store.settings.look ? 'w-[72px] text-center text-[10px] text-zinc-100 h-4' : 'w-[72px] text-center text-[10px] text-zinc-500 h-4'">{{ look.name }}</span>
+                </section>
+            </section>
+        </section>
+        <pk-knob theme="glass" accent="#ffb547" size="50" label="Strength" min="0" max="100" step="1" decimals="0" defaultValue="100" :value="store.settings.lookStrength" @input="strength($event.value)" @commit="store.commit('Look strength')"></pk-knob>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { scrollSideways } from "../editor/scroll.ts";
+    import { LOOKS } from "../model/catalog.ts";
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const looks = [{ id: -1, name: "Original" }, ...LOOKS.map((l, id) => ({ id, name: l.name }))];
+    function choose(id: number): void {
+        window.haptic("light");
+        store.set("look", id, id < 0 ? "No look" : LOOKS[id].name);
+    }
+    function strength(value: number): void {
+        store.edit((s) => { s.lookStrength = value; });
+    }
+
+    const row = ref<NidiumElement | null>(null);
+    onMounted(() => scrollSideways(row.value));
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

@@ -87,7 +87,10 @@ public:
         });
     }
     /* The view has another size (rotation, split view), in points. Its safe area : UIInterface::setSafeArea() */
-    void viewResized(int width, int height);
+    /* |imageWidth|, |imageHeight| : the images of a view that goes to another size (0 : the ones of the view) */
+    void viewResized(int width, int height, float imageWidth = 0, float imageHeight = 0);
+    /* What the system covers of the view is another, or will be once it has turned */
+    void viewInsetsChanged();
     /* In the background nothing is drawn (the GPU can't be used there) : UIInterface::m_Suspended */
     void setActive(bool active);
     /* From the display link */

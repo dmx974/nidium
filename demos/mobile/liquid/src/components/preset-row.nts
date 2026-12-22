@@ -1,0 +1,34 @@
+<template>
+    <section class="row" :width="room">
+        <section n-for="(preset, index) in store.info.presets" :key="store.info.id + preset.name" class="preset" @click="choose(index)">
+            <section class="ring" :borderColor="index === store.preset ? preset.colors[0] : 'rgba(255, 255, 255, 0)'">
+                <section class="drop" :backgroundColor="preset.colors[1]">
+                    <section class="shine" :backgroundColor="preset.colors[0]"></section>
+                </section>
+            </section>
+            <span class="name" :color="index === store.preset ? '#ffffff' : 'rgba(255, 255, 255, 0.58)'">{{ preset.name }}</span>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useLiquidStore } from "../store.ts";
+
+    /* The matters of this world */
+    defineProps({ room: { type: Number, default: 320 } });
+    const store = useLiquidStore();
+
+    function choose(index: number): void {
+        store.setPreset(index);
+        window.haptic("light", 0.7);
+    }
+</script>
+
+<style>
+    row: { flexDirection: "row", justifyContent: "space-between", height: 62 },
+    preset: { flexGrow: 1, flexShrink: 1, flexBasis: 0, height: 62, alignItems: "center", gap: 4, cursor: "pointer" },
+    ring: { width: 42, height: 42, radius: 21, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+    drop: { width: 32, height: 32, radius: 16, padding: 3 },
+    shine: { width: 20, height: 20, radius: 10 },
+    name: { width: 78, height: 16, lineHeight: 16, textAlign: "center", fontSize: 12, fontFamily: "system-ui" }
+</style>

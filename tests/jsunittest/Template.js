@@ -348,6 +348,93 @@ Tests.registerAsync("Template ref= sets a ref to the element", function(next) {
     next();
 }, 2000);
 
+Tests.registerAsync("Template <template n-if> groups elements", async function(next) {
+    var on = TR.ref(true), more = TR.ref(false), list = TR.ref([1, 2]);
+    var box = TplMount('<section><span>first</span><template n-if="on"><span>a</span><template n-if="more"><span>b</span></template>' +
+                       '<template n-for="i in list"><span>{{ i }}</span></template></template><span n-else>none</span><span>last</span></section>',
+                       { on: on, more: more, list: list });
+    var texts = () => TplText(TplKids(box)[0]).join();
+
+    Assert.equal(texts(), "first,a,1,2,last");
+    more.value = true;
+    list.value = [1, 2, 3];
+    await TR.nextTick();
+    Assert.equal(texts(), "first,a,b,1,2,3,last");
+    on.value = false;
+    await TR.nextTick();
+    Assert.equal(texts(), "first,none,last");
+    on.value = true;
+    await TR.nextTick();
+    Assert.equal(texts(), "first,a,b,1,2,3,last");
+    box.removeFromParent();
+    next();
+}, 2000);
+
+Tests.registerAsync("Template :style only sets what changed", async function(next) {
+    var look = TR.ref({ width: 40, opacity: 1 });
+    var box = TplMount('<section><section :style="look"></section></section>', { look: look });
+    var el = TplKids(TplKids(box)[0])[0];
+
+    el.style.opacity = 0.5;             /* As an animation does */
+    look.value = { width: 60, opacity: 1 };
+    await TR.nextTick();
+    Assert.equal(el.style.width + " " + el.style.opacity, "60 0.5");
+    look.value = { width: 60, opacity: 0.8 };
+    await TR.nextTick();
+    Assert.equal(Math.round(el.style.opacity * 10), 8);
+    box.removeFromParent();
+    next();
+}, 2000);
+
+Tests.registerAsync("Template :style forgets what its object hasn't anymore", async function(next) {
+    var look = TR.ref({ width: 50, height: 20, opacity: 0.5, backgroundColor: "#ff0000", left: 30, position: "relative", flexGrow: 1 });
+    var box = TplMount('<section style="width: 300; height: 300; alignItems: \'flex-start\'"><section :style="look" class="h-8"><section style="width: 80; height: 10"></section></section></section>', { look: look });
+    var el = TplKids(TplKids(box)[0])[0];
+    var size = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        var d = el.getDimensions();
+        done([d.width, d.height, Math.round(el.opacity * 10) / 10, el.style.backgroundColor, el.position].join(" "));
+    })));
+    var first = await size();
+    look.value = { opacity: 0.8 };
+    await TR.nextTick();
+    var second = await size();
+    look.value = null;
+    await TR.nextTick();
+    var third = await size();
+    look.value = { width: 60 };
+    await TR.nextTick();
+    var last = await size();
+    box.removeFromParent();
+    Assert.strictEqual(first, "50 20 0.5 #ff0000 relative");
+    Assert.strictEqual(second, "80 32 0.8  default", "its content, its class, and nothing painted");
+    Assert.strictEqual(third, "80 32 1  default");
+    Assert.strictEqual(last, "60 32 1  default");
+    next();
+}, 4000);
+
+Tests.registerAsync("Template ref= of a ref that has an array collects the rows of a n-for", async function(next) {
+    var rows = TR.ref([]), list = TR.ref(["a", "b", "c"]);
+    var box = TplMount('<section n-for="id in list" :key="id" ref="rows" :id="id"></section>', { rows: rows, list: list });
+    var ids = () => rows.value.map((el) => el.id).join(" ");
+    var all = ids();
+
+    list.value = ["a", "c", "d"];
+    await TR.nextTick();
+    var changed = ids();
+    box.removeFromParent();
+    var after = rows.value.length;
+    Assert.strictEqual(all, "a b c");
+    Assert.strictEqual(changed, "a c d", "the one that went left it, the new one came");
+    Assert.strictEqual(after, 0, "nothing once they are removed");
+    next();
+}, 2000);
+
+Tests.register("Template an import only the template uses is kept in a TypeScript setup", function() {
+    var js = Nidium.stripTypes('import { ITEMS, type Item } from "./items.ts";', "card.nts?setup");
+    Assert.ok(js.includes("ITEMS") && !js.includes("type Item"), js);
+    Assert.ok(!Nidium.stripTypes('import { ITEMS } from "./items.ts";', "mod.ts").includes("ITEMS"), "a module drops it");
+});
+
 Tests.registerAsync("Template NML 1 trees don't go through the templates", function(next) {
     Assert.equal(TPL.handles([{ type: "section", attributes: { class: "a", "on:click": "x()" }, children: [] },
                               { type: "textNode", text: "plain" }]), false);
@@ -755,3 +842,30 @@ Tests.registerAsync("Template <script setup> keeps with() for what it writes thr
     box.removeFromParent();
     next();
 }, 2000);
+
+["sheet", "drawer", "dialog", "popover"].forEach((kind) => {
+    Tests.registerAsync(`Template in a <ui-${kind}>, opened twice`, async function(next) {
+        const text = TR.ref("one"), wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const box = TplMount(`<section><ui-${kind}>${kind == "popover" ? "<span>trigger</span>" : ""}<span>{{ text }}</span><span n-if="text == 'two'">more</span></ui-${kind}></section>`,
+                             { text: text });
+        const el = TplKids(TplKids(box)[0])[0], body = el._body || el._content, shown = () => TplText(body).join();
+
+        el.open();
+        await wait(400);
+        Assert.equal(shown(), "one");
+        el.close();
+        await wait(500);
+        el.open();
+        text.value = "two";
+        await wait(400);
+        Assert.equal(shown(), "two,more", "it still follows");
+        Assert(body.getParent(), "it's shown");
+        el.close();
+        await wait(500);
+        box.removeFromParent();
+        text.value = "gone";
+        await wait(20);
+        Assert.equal(shown(), "two,more", "it ends with its tag");
+        next();
+    }, 5000);
+});

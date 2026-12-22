@@ -55,6 +55,11 @@ This repository is a fork of nidium/Nidium (the `upstream` remote). What it has 
   in demo commands. See [runtime setup](docs/en/guide/getting-started/installing.md).
   Run `node tools/check-demo-docs.cjs` from the repository root to verify the demo guides.
 
+- **An application or a demo is written as `demos/boilerplate` is**: TypeScript, a typed store, `.nts` components,
+  reactive state, one role per file, never everything in one script; and with the controls that exist (the knobs
+  and faders of `demos/audio/lib/plugin-ui.js`, the UI kit) before any drawn by hand. Read
+  [the conventions](obsidian/Nidium/Design/App-Conventions.md) before making one.
+
 - **Scrolling invariant**. Wheel down → page content moves up → scrollbar thumb moves down. This must work
   with a plain `<ui-scroll-area>` and zero options. Nidium inverts SDL Y once. Keep `invert` off by default.
   See [the wheel contract and regression tests](obsidian/Nidium/Architecture/Wheel.md).
@@ -222,7 +227,16 @@ cmake --build --preset release    # desktop and server in bin/
     else `embed://default.nml`. `-DNIDIUM_APP=<dir>` makes the bundle of an application: its files in `app/`,
     the `<identifier>` and the `<title>` of its NML (`NIDIUM_APP_NML`, `index.nml`), its `icon.png` (`actool`),
     its native modules (`<dir>/native/*/CMakeLists.txt`, linked as the ones of `NIDIUM_MODULES`). A device needs
-    `NIDIUM_IOS_PROFILE`, `NIDIUM_IOS_TEAM` and `NIDIUM_IOS_SIGN_IDENTITY`. `third-party/nidium-ts` is built by
+    `NIDIUM_IOS_PROFILE`, `NIDIUM_IOS_TEAM` and `NIDIUM_IOS_SIGN_IDENTITY`. A phone (since 2026-12-22, an iPhone
+    15 Pro Max) has to trust the Mac and have its developer mode on (`xcrun devicectl list devices
+    --json-output <file>`: `pairingState` paired, `developerModeStatus` enabled; `unsupported` is a cable to plug
+    again with the phone unlocked). The profile is made by building any small Xcode project for it with
+    `xcodebuild -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM=<team>`, which
+    registers the phone with the account of the user: ask first. It's then in
+    `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; never commit it, nor the team. `xcrun devicectl
+    device install app`, then `device process launch --console [--environment-variables '{...}'] <identifier>
+    <nml> <flags>`: a path is in `Documents` (`device copy to --domain-type appDataContainer`) or absolute, in
+    the bundle. Ending that command ends the application too. `third-party/nidium-ts` is built by
     cargo for the target of Rust (`NIDIUM_RUST_TARGET`).
   - A change of `cmake/`, `patch/` or `tools/v8/` for iOS must leave the commands and the environment of the
     desktop as they are (they are the keys of its dependencies): what is for iOS is added in a variable that
@@ -314,9 +328,16 @@ machine of the CI has is read.
 `NIDIUM_MUTE=1` makes the audio output silent (the graph runs as usual, the samples that go out are zeros): what runs
 tests or applications nobody listens to sets it, as `tests/dom/run.sh` does.
 `NIDIUM_HIDDEN_WINDOW=1` never shows the window, and on macOS the application has no icon and doesn't come to the
-front (`SDLUIInterface::createWindowNow()`): everything else runs as usual, frames are drawn at each refresh and the
+front (`SDLUIInterface::createWindowNow()`; `NIDIUM_BACKGROUND=1`, what the tools of `tools/nidium-mcp` start a window
+with, is the same thing out of Windows since 2026-12-22: until then their windows showed on the desktop of a Mac): everything else runs as usual, frames are drawn at each refresh and the
 window can be read back (`getScreenData()`), so the tests that read pixels pass with it. For test runs on a
 desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
+On macOS such a window is still the nidium that runs for the system, which gives it what the user opens (the
+application, an NML, a link) and starts no other: since 2026-12-22 it has another one opened for it
+(`giveToAnother:` in `AppDelegate.mm`). Until then nothing showed for as long as a test ran.
+What is opened inherits the variables of who opens it: `giveToAnother:` takes the `NIDIUM_*` ones out. And no
+window is restored by the system (`main.mm`): after a few crashes it asked "reopen its windows?" before anything
+of nidium ran, and a hidden one waited for the answer forever.
 `NIDIUM_DEVICE_PIXEL_RATIO=2` makes `window.devicePixelRatio` answer 2 (`JSWindow::JSGetter_devicePixelRatio()`,
 0.125 to 8), whatever the display has: a canvas that asks for that ratio gets as many pixels and is stretched
 to the window, which keeps its own. It's how what an application draws for a Retina display is looked at, and
@@ -809,7 +830,7 @@ Other tools:
   ends; a platform where a process that ends looks like a crash (a phone) overrides it to show the reason.
   `displayRefresh(time)` is `displayTick()` for a display link that is on the thread of the loop (a platform
   whose system owns that thread): the frame runs at once, the loop isn't woken up for it.
-  **iOS runs in the simulator** (2026-12-21; never on a device): `Interface/ios` (`UIKitUIInterface`,
+  **iOS runs in the simulator** (2026-12-21) and on an iPhone (2026-12-22, the demos of `demos/mobile` only): `Interface/ios` (`UIKitUIInterface`,
   `NidiumView`, `NidiumTextInput`, `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios`
   are upstream's platform written with the names of this fork (the loop, `createWindowNow()`,
   `applicationFailed(reason, told)`, the audio output and input of this tree), built by the `ios-sim` and `ios`
@@ -819,9 +840,8 @@ Other tools:
   area, `env()`, `<orientation>`, `<minsize>`), and the tests pass (2026-12-22): `tests/dom` `interact` 103,
   `display` 214 and the four targets (three.js on WebGPU is one), and the 892 of the frontend suite, on an
   iPhone held upright (402 by 874 points) and on an iPhone Duo half open (951 by 669, its status bar on the
-  right side; `Tests of the simulator`, below). What a device has and the simulator doesn't was never run: the
-  preset of devices is signed without identity, which no device runs, and haptics, the microphone and a
-  network that only has IPv6 are what the roadmap lists (steps H4 and H6).
+  right side; `Tests of the simulator`, below). What a device has and the simulator doesn't was hardly run: haptics, the
+    microphone and a network that only has IPv6 are what the roadmap lists (steps H4 and H6).
   - Tests of the simulator: an application there only reads its own files, so the suites are copied in the
     documents of the application and given as its arguments (`xcrun simctl install <device>
     bin-ios-sim/nidium.app`, `tests/jsunittest`, `tests/testrunner.js` and `tests/assert.js` copied to
@@ -835,6 +855,12 @@ Other tools:
     within 400 points of width, and counts from the top of the application (`window.contentTop`).
     JS that computes the sound isn't fast enough there without a JIT: the piano demo takes 16 to 25 ms for a
     block of 5.3.
+  - A rotation is animated by UIKit, which gives the view its last size at once: `NidiumView` tells the window
+    the size (and the safe area) the view is shown with at each frame (`startTurn`, `turnStep`, since
+    2026-12-22), the layer nidium draws in has the animation of the view, and the images the size of the step
+    (`MetalContext::setImageSize()`). The page is laid out at each step, as when an edge is dragged on a
+    desktop; until then it had its last size at once, in a view that was mostly white for half a second. An
+    iPhone without a home button isn't turned upside down by the system: the application keeps its side.
   - What the simulator isn't: its Metal resolves no samples into an IOSurface (a WebGL context has one sample
     per pixel there, `ANGLEContext::Antialiases()`), has no texture over 8192 (`ANGLEContext::MaxSize()`), no
     `OES_texture_float_linear`, and VideoToolbox decodes nothing (the CPU does). The process runs as the user
@@ -1445,7 +1471,9 @@ headers from its root (`"include/core/SkCanvas.h"`).
 - An `Image` is decoded by a worker before its `load` event (`JSImage::DecodeTask()`: the pixels and their
   mipmaps, so that the first `drawImage()` only uploads them), within a budget of 256 MB of decoded pixels for
   the process (`kPinnedBudget`, given back when the `Image` goes or gets another `src`). Over it an image stays
-  lazy, decoded by its first draw, as all were. A file whose header reads and whose data is cut gives `error`
+  lazy, decoded by its first draw, as all were. `image.src = null` gives the
+  pixels back at once: what reads pictures only to make textures of them does it, or the next ones are decoded by
+  the frame that uploads them. A file whose header reads and whose data is cut gives `error`
   when it's decoded there, and `load` when it's over the budget.
 - Text: `Graphics::Paragraph` is the rich text of Skia (skparagraph: styles, line breaking, bidi, fonts with fallback,
   placeholders, shaped by HarfBuzz), exposed to JS as `Paragraph` and `TextStyle` (`Binding/JSParagraph.cpp`,
@@ -1589,6 +1617,8 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   - `JSWebGPU.cpp` has what is written by hand: a method listed in `CUSTOM` is declared by the generator and
     implemented there (`JSGPUBuffer::JS_mapAsync()`). `JSWebGPUScript.h` is JS: the error classes and
     `GPUUncapturedErrorEvent`, which are plain classes of the specification with nothing native.
+  - `types/webgpu.d.ts`, the TypeScript declarations, is written from the same IDL and the same rules by
+    `python3 tools/webgpu/declarations.py`: run it after an update of Dawn, and commit what it writes.
   - To add what the IDL has and the binding doesn't: remove its rule and see what the generator says; write it
     by hand only if it can't be deduced.
 - Promises: a method that returns one gives Dawn a `Request` (the promise as a root) with a callback in
@@ -1600,6 +1630,17 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   The finalizers of the classes run there. The only thing freed elsewhere is the ArrayBuffer of a mapped
   range (`getMappedRange()`: external memory, the one of the buffer, with a reference of it): its reference
   is given to the loop to release (`Buffer_ReleaseRange()`).
+- What Dawn asks its host for is `Binding/WebGPUPlatform.cpp` (since 2026-12-22): the threads that compile
+  pipelines, one per core but one, 2 to 8 (2 by default in Dawn; `NIDIUM_WEBGPU_THREADS=<n>` says another number), and
+  the time each step of a compilation takes, on stderr with `NIDIUM_WEBGPU_DEBUG=1` (`Metal.newLibraryWithSource.CacheMiss`
+  is the compiler of Metal: a count and a sum over all the threads). Metal keeps what it compiled in the caches of the
+  application: `devicectl device copy to --remove-existing-content true` empties the whole container on a phone, what
+  the user kept there too, and the next start is a first one.
+  An application asks for all its pipelines at the start, with `createRenderPipelineAsync()`, together: one asked after another waits
+  for it, and one made by `createRenderPipeline()` stops everything meanwhile.
+  An application that goes (`document.run()`, the back button, a reload) leaves requests Dawn answers later, while
+  the next one runs: `JSWebGPU::Shutdown()` ends them before the engine goes (`Request::ended()`, which each callback
+  asks first; what Dawn gives is released). Until 2026-12-22 that ended the process (`tests/replace/run.sh`).
 - Errors: what the conversions refuse throws a `TypeError` at once; what Dawn refuses (validation) goes to
   the error scopes, then to the `uncapturederror` event of the device, then to the console
   (`WebGPU: ...`). The label of an object is in the messages: set them.
@@ -1649,6 +1690,8 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
     On this fork a size the application sets (`canvas.width = 30`) is the one of the context at once
     (`CanvasHandler::resizeContextNow()`), so its next texture has it. The
     `<canvas>` of the DOM has the size its `width` and `height` say, at once.
+    `getContext("webgpu", { pixelRatio })` (since 2026-12-22) gives a canvas of nidium another number of pixels
+    per point than the display, as WebGL has it; without it, the ones of the display.
   - A device that is destroyed, a context that is configured again or dropped with a texture that waits:
     all tested (`canvas of a device that is destroyed`, `canvases that are dropped`).
 - Pictures as textures: `queue.copyExternalImageToTexture()` (by hand in `JSWebGPU.cpp`) takes an `Image`,
@@ -2006,6 +2049,11 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   one, as `demos/starters/sheet` does), and a file of the kit declares nothing in the global scope.
   `nunjucks` is read when a template is first compiled, and `dom/standard.js` only for `dom="standard"`
   (`preload.js` requires it from `__nidiumPreload()`).
+- What a tag of the UI kit shows in an overlay (`<ui-sheet>`, `<ui-drawer>`, `<ui-dialog>`, `<ui-popover>`) is created in a
+  detached column it owns (`UI.bodyOf()`), whose bindings go on when it's taken out of the overlay and end with the
+  tag. A new overlay does the same in its `createTree()`: children moved out of their tag are disposed.
+- A `<template>` in the markup of a template groups elements (`<template n-if>`; an `n-for` one has a single element):
+  rapidxml gives its content as text and counts the ones inside (`patch/rapidxml_nested_template.patch`).
 - Inline `style=` and `on:` attributes are compiled once per text (`framework/core/inline.js`). An inherited
   style (`color`, `fontSize`...) is read by walking up the parents (`ElementStyle.accessors()`;
   `canvas.inherit` is what the canvas sets itself), and setting one paints the text under it again, not the
@@ -2202,8 +2250,16 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   application on `WM_NCACTIVATE`/`WM_NCPAINT`/`WM_SETTEXT`, which `WindowProc` (`WindowsUIInterface.cpp`) prevents.
   SDL limits the size of the window with the frame of its style (`WM_GETMINMAXINFO`): `removeFrameFromSizes()`.
 - Don't change the text of an element from a `paint()`: post it (`setTimeout`), what it asks is lost otherwise.
-- Sound: `require("Sound")` (`docs/en/guide/media/sound.md`) is a procedural engine, frontend only. `SoundCore.js` is
-  one self-contained function sent as text to a custom source node: it runs on the audio thread and can use nothing
+- Sound: `require("Sound")` (`docs/en/guide/media/sound.md`) is a procedural engine, frontend only. Since 2026-12-22
+  the engine is native: `src/AV/SoundEngine.cpp`, a node of the audio graph (`"sound-engine"`,
+  `Binding/JSAudioNodeSoundEngine.cpp`) whose blocks never enter JS. The commands of `Sound.js` stay JS objects,
+  converted once on the main thread (`Binding/JSSoundEngine.cpp`, which is also the `SoundEngine` class that renders
+  without audio). It's the port of `SoundCore.js`, which stays the reference and the fallback (`Sound.native = false`,
+  `NIDIUM_JS_SOUND=1`): **change both**, in the same order (the random numbers), and `AV/Sound.js` compares them
+  sample by sample. No multiplication is fused with an addition there
+  (a pragma, and `-ffp-contract=off`): a note then falls on another sample now and then.
+  A game's sound is 1.3 % of a core of an M3 Max; in `SoundCore.js` 6 %, and 74 % without the JIT (iOS).
+  `SoundCore.js` is one self-contained function sent as text to a custom source node: it runs on the audio thread and can use nothing
   outside itself. Its master ends 6 dB under the limiter (never over -7 dBFS). A demo gets its sound from one script
   next to it (`audio.js`, `score.js`) that listens to the events the demo exposes, never the other way round;
   `node tools/sound/check-demos.js` must report 0 problems after a change. Runs with `NIDIUM_BACKGROUND=1` are
@@ -2225,11 +2281,26 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   (`command(options)`: `cd /d "..." && install.bat` on Windows, `cd "..." && sh install.sh` elsewhere; `OS.js`
   has it). `OS.platform` is `"windows"`, `"mac"`, `"linux"` or `"ios"` (`src/CMakeLists.txt`): the module
   compared it with `"win"` until 2026-12-21, and Windows got the command of a shell.
+- `DB` objects of one path share one database in a process (`Core/DB.cpp`); a second process can't open it.
 - `private://` is the directory of the application in the cache of the user (`IO::PrivateStream`): the one of its
   `<identifier>` (`com.example.app` → `com/example/app`), else `apps/<directory>-<hash of its path>`.
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the
   application (`SystemInterface::launchApplication()`, Windows only so far); `document.run(path)` replaces the
-  current application in the same window.
+  current application in the same window, `path` being relative to the application that asks (since 2026-12-22:
+  it was relative to the directory the process was started in, and nothing was found on iOS), and
+  `document.back()` goes back to the one that ran it, which starts again (false when there is none,
+  `document.canGoBack()`; `UIInterface::replaceApplication()`, `backToApplication()`). The control channel
+  doesn't survive either. `require("BackButton").show()` (`src/Embed/lib/BackButton.js`) is a round button for
+  it at the top left, out of the safe area, which isn't there when nothing ran the application.
+- A link `nidium://...` opens the application on iOS (`CFBundleURLTypes`; not registered on the desktop yet):
+  `window.openedURL` has it until it's set to `""`, also for an application run by `document.run()`, and the window
+  fires `openurl` (`{ url }`). `<ui-qrcode value="...">` draws one for a camera, and `OS.addresses()` gives the IPv4
+  addresses of the machine: `demos/mobile/messenger` links its devices with the three.
+- What draws the window has one context of Skia for the process (`SkiaContext::GetGrContext()`,
+  `NIDIUM_WINDOW_RENDERER`), whatever application is in the window: `tests/replace/run.sh` checks what a replaced
+  one draws. Run it after a change of the window or of the records.
+- What is open in the UI kit (sheet, drawer, dialog, palette, popover) follows the window (`onResize` of
+  `O.open()`, called at its `resize` and `safeareachange`): an overlay that computes a size or a place gives one.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size), down to
   320 by 240 points, or to what `<minsize>900x600</minsize>` says: what the layout of the application needs (under
   it flex items shrink below their content). `minWidth` and `minHeight` in the Vite plugin, which also has `orientation` and `statusBar` for a phone. `<titlebar>hidden</titlebar>` (macOS; `titleBar: "hidden"` in the

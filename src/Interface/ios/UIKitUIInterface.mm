@@ -130,13 +130,15 @@ void UIKitUIInterface::displayRefreshed(uint64_t time)
 
     m_Busy = true;
     /* Its size first : given to the application before this frame */
+    [view turnStep];
     [view keyboardStep];
     /* Where the field typed in is now (the page scrolled) */
     [static_cast<NidiumTextInput *>(m_TextInput) follow];
     this->displayRefresh(time);
     m_Busy = false;
 
-    if (m_TickRanFrame || !m_Events.empty() || m_TouchScroll.busy() || view.keyboardMoves || m_TextPending > 0) {
+    if (m_TickRanFrame || !m_Events.empty() || m_TouchScroll.busy() || view.keyboardMoves || view.turns
+        || m_TextPending > 0) {
         m_IdleTicks = 0;
     } else if (++m_IdleTicks >= kIdleTicks && m_DisplayLink) {
         /* At rest */
@@ -196,7 +198,7 @@ void UIKitUIInterface::setView(void *view)
     if (m_Initialized && m_Renderer) {
         static_cast<Graphics::MetalContext *>(m_Renderer)->setHost(next.layer, nullptr);
         [next tellSize];
-        [next safeAreaInsetsDidChange];
+        [next tellInsets];
     }
 }
 
@@ -651,7 +653,7 @@ bool UIKitUIInterface::pollEvents()
     return true;
 }
 
-void UIKitUIInterface::viewResized(int width, int height)
+void UIKitUIInterface::viewResized(int width, int height, float imageWidth, float imageHeight)
 {
     LoopTurn turn(m_Gnet);
 
@@ -659,7 +661,18 @@ void UIKitUIInterface::viewResized(int width, int height)
         return;
     }
 
-    this->queueEvent([this, width, height] { this->windowResized(width, height); });
+    this->queueEvent([this, width, height, imageWidth, imageHeight] {
+        if (m_Renderer) {
+            static_cast<Graphics::MetalContext *>(m_Renderer)->setImageSize(imageWidth, imageHeight);
+        }
+
+        this->windowResized(width, height);
+    });
+}
+
+void UIKitUIInterface::viewInsetsChanged()
+{
+    [static_cast<NidiumView *>(m_View) tellInsets];
 }
 
 // {{{ Text input

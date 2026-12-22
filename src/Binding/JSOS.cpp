@@ -8,12 +8,22 @@
 #include "JSUtils.h"
 #include "JSModules.h"
 #include "Binding/JSModuleLoader.h"
+#include <algorithm>
+#include <string>
 #include <thread>
+#include <vector>
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <psapi.h>
 #else
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -148,6 +158,66 @@ static bool SystemStats(v8::Isolate *cx, JSCallArgs &args)
 }
 
 
+/*
+    addresses() : the IPv4 addresses of this machine on its networks, not the loopback, which is what
+    another device connects to. In the order of the system.
+*/
+static bool SystemAddresses(v8::Isolate *cx, JSCallArgs &args)
+{
+    std::vector<std::string> found;
+    auto add = [&found](const struct sockaddr_in *addr) {
+        char text[INET_ADDRSTRLEN] = { 0 };
+        const uint32_t ip          = ntohl(addr->sin_addr.s_addr);
+
+        /* 127.x is this machine, 169.254.x an interface nobody gave an address */
+        if ((ip >> 24) == 127 || (ip >> 16) == 0xA9FE || ip == 0
+            || !inet_ntop(AF_INET, &addr->sin_addr, text, sizeof(text))) {
+            return;
+        }
+        if (std::find(found.begin(), found.end(), text) == found.end()) {
+            found.push_back(text);
+        }
+    };
+
+#ifdef _WIN32
+    /* The name of the machine has all its addresses there. The loop started Winsock */
+    char name[256] = { 0 };
+    struct addrinfo hints = {}, *list = nullptr;
+
+    hints.ai_family = AF_INET;
+    if (gethostname(name, sizeof(name) - 1) == 0 && getaddrinfo(name, nullptr, &hints, &list) == 0) {
+        for (struct addrinfo *it = list; it; it = it->ai_next) {
+            add(reinterpret_cast<const struct sockaddr_in *>(it->ai_addr));
+        }
+        freeaddrinfo(list);
+    }
+#else
+    struct ifaddrs *list = nullptr;
+
+    if (getifaddrs(&list) == 0) {
+        for (struct ifaddrs *it = list; it; it = it->ifa_next) {
+            if (it->ifa_addr && it->ifa_addr->sa_family == AF_INET && (it->ifa_flags & IFF_UP)
+                && !(it->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) {
+                add(reinterpret_cast<const struct sockaddr_in *>(it->ifa_addr));
+            }
+        }
+        freeifaddrs(list);
+    }
+#endif
+
+    v8::Local<v8::Context> context = cx->GetCurrentContext();
+    v8::Local<v8::Array> array     = v8::Array::New(cx, static_cast<int>(found.size()));
+
+    for (size_t i = 0; i < found.size(); i++) {
+        if (array->Set(context, static_cast<uint32_t>(i), JSUtils::NewString(cx, found[i].c_str())).IsNothing()) {
+            return false;
+        }
+    }
+    args.rval().setObject(array);
+
+    return true;
+}
+
 void JSOS::RegisterObject(v8::Isolate *cx)
 {
     JSModuleLoader::RegisterNative("OS", JSOS::RegisterModule);
@@ -157,7 +227,8 @@ v8::Local<v8::Object> JSOS::RegisterModule(v8::Isolate *cx)
 {
     v8::Local<v8::Object> exports = JSOS::ExposeObject(cx, "OS");
     if (exports.IsEmpty()
-        || !JSUtils::DefineFunction(cx, exports, "stats", JSNativeCall<SystemStats>, 0)) {
+        || !JSUtils::DefineFunction(cx, exports, "stats", JSNativeCall<SystemStats>, 0)
+        || !JSUtils::DefineFunction(cx, exports, "addresses", JSNativeCall<SystemAddresses>, 0)) {
         return v8::Local<v8::Object>();
     }
 

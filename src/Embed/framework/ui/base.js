@@ -25,6 +25,7 @@
     const Elements = require("Elements");
     const { ElementStyle, StyleContainer } = require("ElementsStyles");
     const R = require("Reactive");
+    const { ElementShadowRoot } = require("../../Symbols.js");
 
     const UI = globalThis.UI = {};
 
@@ -450,6 +451,16 @@
                 previousText.call(this, e);
             }
         };
+
+        /* What is being composed (a dead key, an input method), until it's typed : { val, start } */
+        const previousEdit = window._ontextedit;
+        window._ontextedit = function(e) {
+            if (s_Focused && s_Focused.onCompose) {
+                s_Focused.onCompose(e.val, e.start);
+            } else if (previousEdit) {
+                previousEdit.call(this, e);
+            }
+        };
     }
     UI.install = install;
 
@@ -600,6 +611,19 @@
         }
         s_Layer.bringToFront();
         return s_Layer;
+    };
+
+    /*
+        A detached column for what the tag |owner| has, which goes in an overlay and comes back : its
+        bindings go on when it's removed from there, and end with |owner| (lib/Template.js)
+    */
+    UI.bodyOf = function(owner, gap) {
+        const body = Elements.Create("element", {}, owner[ElementShadowRoot]);
+        body.style.flexDirection = "column";
+        body.style.gap = gap;
+        body._bodyOf = owner;
+        owner._keptBody = body;
+        return body;
     };
 
     /* Where |el| is in the window : { left, top, width, height } */

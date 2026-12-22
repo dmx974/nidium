@@ -1,0 +1,71 @@
+<template>
+    <section></section>
+</template>
+
+<script setup lang="ts">
+    import { useFeedStore } from "../store.ts";
+    import type { SheetId } from "../store.ts";
+
+    const Elements = require("Elements");
+
+    /*
+        The sheet that is open: a drawer from the bottom of a phone, from the right of a wide window. What
+        is in it is made when it opens, for the size there is, and goes with it.
+    */
+    interface Drawer { close(): void; backdrop: NidiumElement }
+
+    const TITLES: Readonly<Record<SheetId, string>> = { search: "Search", saved: "Saved", sources: "Sources", details: "About this item" };
+    /* Milliseconds a drawer takes to leave */
+    const LEAVING = 600;
+    /* What the drawer takes for its title and at its sides. The search leaves room for a keyboard under it */
+    const HEADER = 78, MARGIN = 48, SIDE = 400, SEARCH = 470;
+
+    const store = useFeedStore();
+    let drawer: Drawer | null = null;
+    let made = { width: 0, height: 0 };
+
+    function open(sheet: SheetId): void {
+        const { width, height, insets, layout } = store;
+        const full = (height - insets.top) * 0.86;
+        const size = Math.round(layout.wide ? Math.min(SIDE + insets.right, width * 0.72) : sheet == "search" ? Math.min(SEARCH, full) : full);
+        const props = {
+            room: (layout.wide ? size - insets.right - 8 : width) - MARGIN,
+            tall: (layout.wide ? height : size) - HEADER - Math.max(12, insets.bottom)
+        };
+        const opened: Drawer = UI.drawer({
+            side: layout.wide ? "right" : "bottom", title: TITLES[sheet], size,
+            body: Elements.Create(`${sheet}-sheet`, props),
+            onClose: () => {
+                /* A finger that takes it while it leaves would hold it there for good */
+                setTimeout(() => opened.backdrop.getParent() && opened.backdrop.removeFromParent(), LEAVING);
+                if (drawer !== opened) return;
+                drawer = null;
+                store.open("");
+            }
+        });
+        made = { width, height };
+        drawer = opened;
+    }
+
+    function close(): void {
+        const opened = drawer;
+        drawer = null;
+        opened?.close();
+    }
+
+    watch(() => store.sheet, (sheet: SheetId | "") => {
+        close();
+        if (sheet) open(sheet);
+    });
+    /* A phone that turns: made again. A keyboard only covers what is behind */
+    watch(() => [store.width, store.height], () => {
+        const { sheet, width, height } = store;
+        if (!sheet || window.keyboardRect?.height || (width == made.width && height == made.height)) return;
+        close();
+        open(sheet);
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: 0, height: 0 }
+</style>

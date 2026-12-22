@@ -1,0 +1,57 @@
+<!-- Darkroom: a photo editor whose every adjustment is live on the GPU. -->
+<application safearea="manual">
+    <meta>
+        <title>Darkroom</title>
+        <identifier>org.nidium.mobile.darkroom</identifier>
+        <viewport>402x874</viewport>
+        <resizable>true</resizable>
+        <statusbar>light</statusbar>
+        <access>../../audio/lib</access>
+    </meta>
+
+    <assets>
+        <script src="../../audio/lib/plugin-ui.js"></script>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/picture-thumb.nts" />
+    <component src="src/components/histogram-view.nts" />
+    <component src="src/components/view-buttons.nts" />
+    <component src="src/components/top-bar.nts" />
+    <component src="src/components/photo-stage.nts" />
+    <component src="src/components/tool-bar.nts" />
+    <component src="src/components/knob-row.nts" />
+    <component src="src/components/effects-panel.nts" />
+    <component src="src/components/curve-panel.nts" />
+    <component src="src/components/mixer-panel.nts" />
+    <component src="src/components/grading-panel.nts" />
+    <component src="src/components/looks-panel.nts" />
+    <component src="src/components/crop-panel.nts" />
+    <component src="src/components/blur-panel.nts" />
+    <component src="src/components/masks-panel.nts" />
+    <component src="src/components/history-panel.nts" />
+    <component src="src/components/tool-panel.nts" />
+    <component src="src/components/export-sheet.nts" />
+    <component src="src/pages/gallery-page.nts" />
+    <component src="src/pages/editor-page.nts" />
+
+    <script setup lang="ts">
+        import { useStore } from "./src/store.ts";
+
+        const store = useStore();
+        /* What the phone covers stays free */
+        const pageClass = computed((): string => {
+            const i = store.insets;
+            return `flex flex-col w-full h-full pt-[${i.top}px] pr-[${i.right}px] pb-[${i.bottom}px] pl-[${i.left}px]`;
+        });
+    </script>
+
+    <layout>
+        <view class="w-full h-full bg-[#0b0b0c]">
+            <section :class="pageClass">
+                <gallery-page n-if="store.screen == 'gallery'"></gallery-page>
+                <editor-page n-else></editor-page>
+            </section>
+        </view>
+    </layout>
+</application>

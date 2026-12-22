@@ -1,0 +1,113 @@
+<template>
+    <section ref="root" class="w-full h-full" style="overflow: false, backgroundColor: '#07080b'" @mousedown="press($event)" @click="tap($event)" @mousewheel="wheel($event)">
+        <section ref="pictures" class="layer"></section>
+        <section ref="video" class="layer"></section>
+        <feed-card n-for="page in 3" :key="page" ref="cards" :page="page - 1" />
+        <section n-if="store.playback == 'paused' &amp;&amp; !store.sheet" class="layer flex items-center justify-center" :pointerEvents="false">
+            <ui-icon name="ion-play" size="74" color="rgba(255, 255, 255, 0.72)"></ui-icon>
+        </section>
+        <section ref="hearts" class="layer" :pointerEvents="false"></section>
+
+        <section class="flex flex-col" :style="{ position: 'relative', left: 0, top: store.insets.top, width: '100%' }">
+            <feed-tabs />
+            <news-ticker />
+            <feed-notice />
+        </section>
+        <section ref="pull" :pointerEvents="false" :style="{ position: 'relative', left: (store.width - 36) / 2, top: store.insets.top + 80, width: 36, height: 36, opacity: 0 }">
+            <ui-spinner size="30"></ui-spinner>
+        </section>
+        <section n-if="!store.item" class="flex flex-col items-center justify-center gap-4" :pointerEvents="false" :style="{ position: 'relative', left: 0, top: 0, width: store.width, height: store.height }">
+            <ui-spinner n-if="store.loading" size="34"></ui-spinner>
+            <story-text :content="empty" :room="280" :size="16" :lines="4" align="center" tone="rgba(255, 255, 255, 0.75)" />
+        </section>
+        <scrub-bar />
+        <nav-bar />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+    import type { CardElement } from "../feed/screen.ts";
+    import { useFeedStore } from "../store.ts";
+    import { forgetHolds } from "../util/holds.ts";
+
+    /* The feed: the layers of the screen, and what touches them. feed/screen.ts moves them */
+    const store = useFeedStore();
+    const screen = useScreen();
+    const root = ref<NidiumElement | null>(null);
+    const pictures = ref<NidiumElement | null>(null);
+    const video = ref<NidiumElement | null>(null);
+    const hearts = ref<NidiumElement | null>(null);
+    const pull = ref<NidiumElement | null>(null);
+    const cards = ref<CardElement[]>([]);
+
+    const empty = computed((): string => {
+        if (store.loading) return "Asking the sources";
+        if (store.offline) return "No network, and nothing kept yet. Pull down to try again";
+        return "Nothing here. Turn on more sources, or pull down to refresh";
+    });
+
+    /* {{{ Fingers: the first one is given again as the mouse a frame later, its own events are at once */
+    let finger = false;
+    let turned = 0;
+
+    function press(e: NidiumMouseEvent): void {
+        forgetHolds(e.target);
+        screen.gestures.press(e.x, e.y);
+        finger = !!e.touch;
+        if (!finger) {
+            UI.drag(e, (_dx: number, _dy: number, now: NidiumMouseEvent) => screen.gestures.move(now.x, now.y),
+                (_dx: number, _dy: number, now: NidiumMouseEvent) => screen.gestures.release(now.x, now.y));
+        }
+    }
+
+    function follow(e: FingerEvent): void {
+        if (e.id != 1 || !finger || e.phase == "start") return;
+        if (e.phase == "move") return screen.gestures.move(e.x, e.y);
+        finger = false;
+        if (e.phase == "end") screen.gestures.release(e.x, e.y);
+        else screen.gestures.cancel();
+    }
+
+    function tap(e: NidiumMouseEvent): void {
+        screen.gestures.click(e.x, e.y);
+    }
+
+    /* A wheel, or two fingers on a trackpad, turns one page at a time */
+    function wheel(e: NidiumWheelEvent): void {
+        const now = performance.now();
+        if (Math.abs(e.yrel) < 4 || now - turned < 420) return;
+        turned = now;
+        screen.turn(e.yrel > 0 ? -1 : 1);
+    }
+
+    const KEYS: Readonly<Record<number, () => void>> = {
+        38: () => screen.turn(-1), 40: () => screen.turn(1),
+        37: () => screen.goToTab(store.tabIndex - 1), 39: () => screen.goToTab(store.tabIndex + 1),
+        32: () => screen.togglePause()
+    };
+    /* }}} */
+
+    onMounted(() => {
+        if (!pictures.value || !video.value || !hearts.value || !pull.value) return;
+        screen.attach({
+            pictures: pictures.value, video: video.value, hearts: hearts.value, pull: pull.value,
+            cards: [...cards.value]
+        });
+        window.on("finger", follow);
+        window.on("keydown", (e: NidiumKeyEvent) => {
+            if (!store.sheet) KEYS[e.keyCode]?.();
+        });
+        watch(() => [store.width, store.height, store.layout], () => {
+            const { width, height, layout } = store;
+            screen.resize({ width, height, top: layout.top, bottom: layout.bottom });
+        }, { immediate: true });
+        watch(() => store.sheet, (sheet) => screen.cover(!!sheet));
+        watch(() => store.quality, () => screen.applyQuality());
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", height: "100%" },
+    "layer": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

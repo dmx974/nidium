@@ -279,6 +279,24 @@ void JSWindow::keyboardChanged(const float *rect, double duration)
     this->fireJSEvent("keyboardchange", evVal);
 }
 
+/* The "openurl" event : { url } */
+void JSWindow::urlOpened(const char *url)
+{
+    v8::Local<v8::Object> obje = JSEvents::CreateEventObject(m_Cx);
+
+    if (obje.IsEmpty()) {
+        return;
+    }
+
+    JSObjectBuilder obj(m_Cx, obje);
+
+    obj.set("url", url);
+
+    v8::Local<v8::Value> evVal = obj.jsval();
+
+    this->fireJSEvent("openurl", evVal);
+}
+
 /* The "colorschemechange" event : { scheme : "light" or "dark" } */
 void JSWindow::colorSchemeChanged(bool dark)
 {
@@ -539,13 +557,14 @@ bool JSWindow::finger(int phase, int id, float x, float y, int *pan)
 
     this->fireJSEvent("finger", evVal);
 
-    /* What the finger may scroll (touch-action : pan-x, pan-y), set on the event by the document */
+    /* What the finger may scroll (touch-action : "x", "y", "none"), set on the event by the document */
     v8::Local<v8::Value> axis;
 
     if (pan && JSUtils::GetProperty(m_Cx, obje, "pan", &axis) && axis->IsString()) {
         JSAutoByteString value(m_Cx, axis.As<v8::String>());
 
-        *pan = value.ptr() && strcmp(value.ptr(), "x") == 0 ? 1 : value.ptr() && strcmp(value.ptr(), "y") == 0 ? 2 : 0;
+        *pan = value.ptr() && strcmp(value.ptr(), "x") == 0 ? 1 : value.ptr() && strcmp(value.ptr(), "y") == 0 ? 2
+               : value.ptr() && strcmp(value.ptr(), "none") == 0 ? 3 : 0;
     }
 
     v8::Local<v8::Value> prevented;
@@ -883,6 +902,7 @@ bool JSWindow::JS_simulateText(v8::Isolate *cx, v8::Local<v8::String> text)
         _systemEvent("safearea", top, right, bottom, left)
         _systemEvent("keyboard", x, y, width, height)   the keyboard of the screen, zeros when it goes
         _systemEvent("textselect", start, end)   the system selected in the field that has the focus
+        _systemEvent("openurl", "nidium://...")  the system gave a link to open
 */
 bool JSWindow::JS__systemEvent(v8::Isolate *cx,
                                v8::Local<v8::String> type,
@@ -913,6 +933,11 @@ bool JSWindow::JS__systemEvent(v8::Isolate *cx,
 
     UIInterface *ui = Context::GetObject<Frontend::Context>(cx)->getUI();
     const int ib = b ? static_cast<int>(*b) : 0, ic = c ? static_cast<int>(*c) : 0, id = d ? static_cast<int>(*d) : 0;
+
+    if (ctext.ptr() && !strcmp(ctype.ptr(), "openurl")) {
+        ui->setOpenedURL(ctext.ptr());
+        return true;
+    }
 
     /* What any platform tells of where the application is shown, then the events of this one */
     if (!ctext.ptr() && ui->environmentEvent(ctype.ptr(), ia, ib, ic, id)) {
@@ -1453,6 +1478,33 @@ bool JSWindow::JSGetter_keyboardRect(v8::Isolate *cx, JSRval vp)
     obj.set("height", static_cast<double>(rect[3]));
 
     vp.set(obj.jsval());
+
+    return true;
+}
+
+/*
+    openedURL : the link the system gave the application to open (nidium://...), "" when there is
+    none. It stays for the application that replaces this one (document.run()) : who handles it
+    sets it to "".
+*/
+bool JSWindow::JSGetter_openedURL(v8::Isolate *cx, JSRval vp)
+{
+    const std::string &url    = Context::GetObject<Frontend::Context>(cx)->peekUI()->getOpenedURL();
+    v8::Local<v8::String> str = JSUtils::NewString(cx, url.c_str());
+
+    if (str.IsEmpty()) {
+        return false;
+    }
+
+    vp.setString(str);
+
+    return true;
+}
+
+bool JSWindow::JSSetter_openedURL(v8::Isolate *cx, v8::Local<v8::Value> value)
+{
+    /* Only the system gives one */
+    Context::GetObject<Frontend::Context>(cx)->peekUI()->clearOpenedURL();
 
     return true;
 }
@@ -3137,6 +3189,7 @@ JSPropertySpec *JSWindow::ListProperties()
         CLASSMAPPER_PROP_G(JSWindow, safeAreaInsets),
         CLASSMAPPER_PROP_G(JSWindow, keyboardRect),
         CLASSMAPPER_PROP_G(JSWindow, colorScheme),
+        CLASSMAPPER_PROP_GS(JSWindow, openedURL),
         CLASSMAPPER_PROP_GS(JSWindow, keyboardResize),
         CLASSMAPPER_PROP_GS(JSWindow, statusBarText),
         CLASSMAPPER_PROP_GS(JSWindow, statusBarHidden),

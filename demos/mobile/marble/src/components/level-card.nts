@@ -1,0 +1,42 @@
+<template>
+    <section class="flex flex-col w-full items-center rounded-[28px] bg-[#100c20]/80 border border-white/20 px-4 py-4 gap-2">
+        <span class="w-full text-center text-[11px] font-bold" style="height: 16, lineHeight: 16" :color="accent">{{ kicker }}</span>
+        <section class="flex flex-row items-center w-full gap-2">
+            <ui-button variant="secondary" size="icon" icon="ion-chevron-left" style="width: 46, height: 46" @press="session.select(store.selected - 1)"></ui-button>
+            <span class="flex-1 text-center text-[23px] font-bold text-white" style="height: 32, lineHeight: 32">{{ name }}</span>
+            <ui-button variant="secondary" size="icon" icon="ion-chevron-right" style="width: 46, height: 46" @press="session.select(store.selected + 1)"></ui-button>
+        </section>
+        <span class="w-full text-center text-[13px] text-white/75" style="height: 19, lineHeight: 19">{{ hint }}</span>
+        <star-row n-if="!endless" :bits="bits" :color="accent"></star-row>
+        <ui-button n-else variant="outline" style="height: 46" @press="session.reseed()">New seed</ui-button>
+        <span class="w-full text-center text-[13px] font-semibold text-white/80" style="height: 19, lineHeight: 19">{{ record }}</span>
+        <ui-button n-if="store.open" size="lg" style="height: 52, width: '100%'" @press="session.start(store.selected)">Play</ui-button>
+        <ui-button n-else variant="secondary" size="lg" style="height: 52, width: '100%'" disabled="true">{{ locked }}</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { LEVELS, ENDLESS } from "../game/levels/index.ts";
+    import { clock } from "../level-view.ts";
+    import { THEMES } from "../render/themes.ts";
+
+    const session = useSession();
+    const store = session.store;
+    const accent = computed((): string => THEMES[store.theme].accent);
+    const endless = computed((): boolean => store.selected === ENDLESS);
+    const kicker = computed((): string => endless.value ? "ENDLESS" : `LEVEL ${store.selected + 1} OF ${ENDLESS}`);
+    const name = computed((): string => endless.value ? "Without End" : LEVELS[store.selected].name);
+    const hint = computed((): string => endless.value ? `Seed ${store.seed}: roll as far as you can` : LEVELS[store.selected].hint);
+    const bits = computed((): number => store.records[store.selected]?.stars ?? 0);
+    const locked = computed((): string => `Finish level ${store.selected} first`);
+    const record = computed((): string => {
+        if (endless.value) return store.endlessBest ? `Your best: ${store.endlessBest} m` : "Not tried yet";
+        const best = store.records[store.selected]?.time, par = clock(LEVELS[store.selected].par);
+        return best ? `Best ${clock(best)}   Par ${par}` : `Par ${par}`;
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

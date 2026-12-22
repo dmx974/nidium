@@ -1,0 +1,31 @@
+<!--
+    An application that is replaced in its window (document.run()) : next.nml must draw what it does alone.
+    run.sh reads what it prints.
+-->
+<application>
+    <meta>
+        <title>replaced</title>
+        <viewport>400x300</viewport>
+    </meta>
+    <assets>
+        <script><![CDATA[
+            /* Some frames first : the window has all its images */
+            window.on("ready", () => setTimeout(() => document.run("next.nml"), 400));
+
+            /* What the GPU was asked and answers once this application is gone : it ended the next one */
+            window.on("ready", async () => {
+                const adapter = __nidium__.gpu && await __nidium__.gpu.requestAdapter();
+                const device = adapter && await adapter.requestDevice();
+                const ask = () => {
+                    const buffer = device.createBuffer({ size: 1 << 20, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+                    buffer.mapAsync(GPUMapMode.READ).then(() => buffer.destroy(), () => {});
+                    requestAnimationFrame(ask);
+                };
+                if (device) ask();
+            });
+        ]]></script>
+    </assets>
+    <layout>
+        <spinner></spinner>
+    </layout>
+</application>

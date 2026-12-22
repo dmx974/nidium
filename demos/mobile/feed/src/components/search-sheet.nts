@@ -1,0 +1,36 @@
+<template>
+    <section class="flex flex-col gap-3" :style="{ width: room }">
+        <ui-input :style="{ width: room, height: 44 }" icon="lucide:search" clearable="true" placeholder="A word, a source, a topic" @input="query = $event.value"></ui-input>
+        <section class="flex flex-row flex-wrap gap-2">
+            <ui-button n-for="topic in topics" :key="topic" size="sm" variant="secondary" :style="{ height: 36 }" @press="query = topic">{{ topic }}</ui-button>
+        </section>
+        <story-text :content="summary" :room="room" :size="12.5" tone="#9a9ca8" />
+        <item-list :items="found" :room="room" :tall="tall - 170" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useNewsroom } from "../feed/newsroom.ts";
+    import type { FeedItem } from "../sources/types.ts";
+
+    /* Searches what is on the device: nothing that is typed leaves it */
+    const MOST = 24;
+
+    defineProps({
+        room: { type: Number, default: 320 },
+        tall: { type: Number, default: 500 }
+    });
+    const newsroom = useNewsroom();
+    const query = ref<string>("");
+    const topics = ["space", "science", "climate", "tech", "health"];
+
+    const found = computed((): FeedItem[] => newsroom.feed.search(query.value, MOST));
+    const summary = computed((): string => {
+        if (!query.value.trim()) return "Searches the items on this device. Nothing you type leaves it";
+        return found.value.length ? `${query.value}: ${found.value.length == MOST ? "the latest " + MOST : found.value.length}` : `Nothing about ${query.value}`;
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

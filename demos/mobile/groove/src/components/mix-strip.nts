@@ -1,0 +1,46 @@
+<template>
+    <section class="strip">
+        <section class="column">
+            <pk-long-fader n-if="!master" ref="fader" theme="black" :length="length" :thickness="20" :cap-height="30" :marks="false" :readout="false" :min="0" :max="1" :value="level" :default-value="0.8" :accent="color" @input="store.setSound(track, 'level', $event.value)"></pk-long-fader>
+            <pk-meter ref="meter" theme="black" :channels="master ? 2 : 1" :length="length" :thickness="master ? 7 : 4" :screen="false"></pk-meter>
+        </section>
+        <pk-button n-if="!master" shape="key" :size="30" :label="name" :checked="lit" :color="soloing ? '#ffd24d' : '#ff5d5d'" @toggle="soloing ? store.toggleSolo(track) : store.toggleMute(track)"></pk-button>
+        <span n-else class="master">MASTER</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { levels } from "../audio/bridge.ts";
+    import { TRACKS } from "../data/tracks.ts";
+    import { useGroove } from "../store.ts";
+    import { addMeter } from "../ui/meters.ts";
+
+    /* One channel of the desk: fader, meter, and a key that mutes or solos it */
+    const props = defineProps({ track: { type: Number, default: 0 }, length: { type: Number, default: 120 },
+        soloing: { type: Boolean, default: false } });
+    const store = useGroove();
+    const meter = ref<any>(null);
+
+    const master = computed(() => props.track >= TRACKS.length);
+    const name = computed(() => TRACKS[props.track]?.name ?? "");
+    const color = computed(() => TRACKS[props.track]?.color ?? "#e8c77a");
+    const level = computed(() => (master.value ? 0 : store.song().sound[props.track].level));
+    const lit = computed(() => (props.soloing ? store.solo[props.track] : store.mute[props.track]));
+
+    let remove = () => {};
+    onMounted(() => {
+        remove = addMeter(() => {
+            if (master.value) meter.value?.input(levels.master[0], levels.master[1]);
+            else meter.value?.input(levels.peaks[props.track]);
+        });
+    });
+    onUnmounted(() => remove());
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, flexBasis: 0 },
+    strip: { flexDirection: "column", flexGrow: 1, alignItems: "center", justifyContent: "space-between",
+             paddingTop: 8, paddingBottom: 4, radius: 12, backgroundColor: "#13131c" },
+    column: { flexDirection: "row", gap: 4, alignItems: "center" },
+    master: { fontSize: 10, fontWeight: 700, color: "#8f8ba8", height: 30, textAlign: "center", width: "100%" }
+</style>

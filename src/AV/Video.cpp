@@ -169,6 +169,15 @@ int Video::openInitInternal()
     AVStream *stream;
 
 
+    /*
+        The main thread waits for this one when it closes the video : a read
+        that waits for the network would keep it for as long, and without
+        end when the server is in this process.
+    */
+    m_Container->interrupt_callback.opaque = this;
+    m_Container->interrupt_callback.callback
+        = [](void *video) -> int { return static_cast<Video *>(video)->m_Interrupted; };
+
     int ret
         = avformat_open_input(&m_Container, m_Filename, NULL, NULL);
 
@@ -179,11 +188,13 @@ int Video::openInitInternal()
         return ERR_FAILED_OPEN;
     }
 
-    PthreadAutoLock lock(&AVSource::m_FfmpegLock);
+    /* Reads the file : without the lock, which the main thread takes to close any source */
     if (avformat_find_stream_info(m_Container, NULL) < 0) {
         DPRINT("Couldn't find stream information\n");
         return ERR_NO_INFORMATION;
     }
+
+    PthreadAutoLock lock(&AVSource::m_FfmpegLock);
 
 
     for (unsigned int i = 0; i < m_Container->nb_streams; i++) {
@@ -1612,6 +1623,8 @@ void Video::closeInternal(bool reset)
     this->clearTimer();
 
     if (m_ThreadCreated) {
+        /* The thread has its lock while it reads */
+        m_Interrupted = true;
         this->lockDecodeThread();
 
         m_Shutdown = true;
@@ -1623,7 +1636,8 @@ void Video::closeInternal(bool reset)
         pthread_join(m_ThreadDecode, NULL);
         m_ThreadCreated = false;
 
-        m_Shutdown = false;
+        m_Shutdown    = false;
+        m_Interrupted = false;
     } else {
         this->closeFFMpeg();
     }

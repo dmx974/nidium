@@ -104,6 +104,17 @@ bool SDLUIInterface::createWindowNow(int width, int height)
                                  ? SDL_WINDOW_HIDDEN
                                  : 0;
 
+#ifndef _WIN32
+    /*
+        NIDIUM_BACKGROUND=1, a window of a tool or of a test, is the same
+        thing here : Windows has to show its window for it to be captured,
+        and makes it invisible (UIWindowsInterface::onWindowCreated()).
+    */
+    if (getenv("NIDIUM_BACKGROUND")) {
+        hidden = SDL_WINDOW_HIDDEN;
+    }
+#endif
+
     if (hidden) {
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
     }
@@ -155,9 +166,9 @@ bool SDLUIInterface::createWindowNow(int width, int height)
     this->setGLContextAttribute();
 
     /*
-        NIDIUM_BACKGROUND=1 : a window for tests and tools, shown without
-        taking the focus from the user (and behind the other windows on
-        Windows). It gets the events of simulateMouse() and others.
+        NIDIUM_BACKGROUND=1 : a window for tests and tools, that never takes
+        the focus from the user (invisible on Windows, hidden elsewhere).
+        It gets the events of simulateMouse() and others.
     */
     if (getenv("NIDIUM_BACKGROUND")) {
         SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");

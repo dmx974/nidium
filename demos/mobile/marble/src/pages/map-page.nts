@@ -1,0 +1,55 @@
+<template>
+    <section ref="root" class="flex w-full h-full" :style="page">
+        <section ref="head" class="flex flex-col items-center gap-1" :style="headStyle">
+            <span class="w-full text-center text-[26px] font-bold text-white" style="height: 36, lineHeight: 36">{{ title }}</span>
+            <span class="w-full text-center text-[13px] font-semibold text-white/85" style="height: 19, lineHeight: 19">{{ sub }}</span>
+            <section class="flex flex-row justify-center w-full">
+                <section class="flex flex-col rounded-full bg-black/45 px-3 py-1">
+                    <span class="text-center text-[13px] font-bold" style="height: 19, lineHeight: 19, width: 96" :color="accent">{{ store.stars }} / 36 stars</span>
+                </section>
+            </section>
+        </section>
+        <section ref="side" class="flex flex-col justify-end shrink-0" :style="cardStyle">
+            <level-card />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { passThrough } from "../overlay.ts";
+    import { WORLDS, ENDLESS, worldOf } from "../game/levels/index.ts";
+    import { THEMES } from "../render/themes.ts";
+
+    const session = useSession();
+    const store = session.store;
+    const root = ref<NidiumElement | null>(null);
+    const head = ref<NidiumElement | null>(null);
+    const side = ref<NidiumElement | null>(null);
+
+    const accent = computed((): string => THEMES[store.theme].accent);
+    const title = computed((): string => store.selected === ENDLESS ? "Without End" : WORLDS[worldOf(store.selected)].name);
+    const sub = computed((): string => store.selected === ENDLESS ? "A new way from every seed" : WORLDS[worldOf(store.selected)].sub);
+    /* Held upright, the card is under the island ; on its side, next to it */
+    const page = computed(() => ({
+        flexDirection: store.wide ? "row" : "column",
+        justifyContent: "space-between",
+        paddingTop: store.insets.top + 10, paddingLeft: store.insets.left + 14,
+        paddingRight: store.insets.right + 14, paddingBottom: store.insets.bottom + 12
+    }));
+    /* The widths are numbers on both sides : a style that changes keeps what it isn't given */
+    const headStyle = computed(() => ({
+        width: store.wide ? store.width - store.insets.left - store.insets.right - 28 - 340 : "100%",
+        paddingTop: store.wide ? 36 : 38
+    }));
+    const cardStyle = computed(() => ({ width: store.wide ? 340 : "100%" }));
+
+    onMounted(() => {
+        passThrough(root.value);
+        for (const el of [head.value, side.value]) if (el) el.pointerEvents = false;
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

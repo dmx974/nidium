@@ -1,0 +1,21 @@
+<template>
+    <section class="flex flex-col gap-3" :style="{ width: room }">
+        <item-list n-if="store.saved.length" :items="store.saved" :room="room" :tall="tall" />
+        <ui-empty n-else icon="lucide:bookmark" title="Nothing saved yet" description="Save an item from the feed: it stays here, on this device." :style="{ width: room, height: 220 }"></ui-empty>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useFeedStore } from "../store.ts";
+
+    /* The items that were saved */
+    defineProps({
+        room: { type: Number, default: 320 },
+        tall: { type: Number, default: 500 }
+    });
+    const store = useFeedStore();
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

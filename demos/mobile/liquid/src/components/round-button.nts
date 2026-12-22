@@ -1,0 +1,20 @@
+<template>
+    <section class="button" :backgroundColor="pressed ? 'rgba(255, 255, 255, 0.22)' : 'rgba(12, 14, 20, 0.38)'"
+             @mousedown="pressed = true" @mouseup="pressed = false" @mouseout="pressed = false" @click="emit('press')">
+        <ui-icon :name="icon" size="20" color="#ffffff"></ui-icon>
+    </section>
+</template>
+
+<script setup lang="ts">
+    defineProps({ icon: { type: String, default: "" } });
+    const emit = defineEmits(["press"]);
+    const pressed = ref(false);
+</script>
+
+<style>
+    button: {
+        width: 44, height: 44, radius: 22, alignItems: "center", justifyContent: "center",
+        backdropFilter: "blur(18px) saturate(150%)", border: "1 rgba(255, 255, 255, 0.14)", cursor: "pointer"
+    },
+    ":host": { width: 44, height: 44 }
+</style>

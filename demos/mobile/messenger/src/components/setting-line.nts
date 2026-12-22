@@ -1,0 +1,13 @@
+<template>
+    <section class="flex flex-row items-center w-full gap-3 shrink-0" :style="{ minHeight: 52, paddingLeft: 16, paddingRight: 14 }">
+        <span class="flex-1 text-[16.5px]" :style="{ color: store.palette.text }">{{ props.title }}</span>
+        <slot></slot>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+
+    const props = defineProps({ title: { type: String, default: "" } });
+    const store = useAppStore();
+</script>

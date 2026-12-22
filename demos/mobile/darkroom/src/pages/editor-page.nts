@@ -1,0 +1,49 @@
+<!-- The editor: the picture first, the tool under the thumb; in a wide window the panel goes to the side. -->
+<template>
+    <section :class="store.wide ? 'flex flex-row w-full h-full' : 'flex flex-col w-full h-full'">
+        <section class="flex flex-col flex-1 h-full">
+            <top-bar @export="openExport()"></top-bar>
+            <photo-stage></photo-stage>
+            <section class="flex flex-row w-full h-12 items-center shrink-0">
+                <section n-if="store.loading !== null" class="flex flex-col w-full px-6 gap-1 items-center">
+                    <span class="w-full text-center text-xs text-zinc-300 h-4">{{ developing }}</span>
+                    <ui-progress class="w-full h-1" :value="Math.round(store.loading * 100)"></ui-progress>
+                    <span class="w-full text-center text-[10px] text-zinc-600 h-3">{{ note }}</span>
+                </section>
+                <section n-else class="flex flex-row w-full items-center px-2 gap-2">
+                    <section class="w-24 h-10 shrink-0">
+                        <histogram-view n-if="store.scopes > 0"></histogram-view>
+                    </section>
+                    <span class="flex-1 text-[11px] text-zinc-400 text-center h-4">{{ store.toast }}</span>
+                    <view-buttons></view-buttons>
+                </section>
+            </section>
+        </section>
+        <section :class="sideClass">
+            <section class="w-full flex-1">
+                <tool-panel></tool-panel>
+            </section>
+            <tool-bar></tool-bar>
+        </section>
+        <export-sheet ref="sheet"></export-sheet>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const sheet = ref<{ open(): void } | null>(null);
+    function openExport(): void { sheet.value?.open(); }
+
+    const developing = computed((): string => "Developing " + (store.photo?.title ?? "") + " " + Math.round((store.loading ?? 0) * 100) + "%");
+    const note = computed((): string => store.photo?.generated ? "A generated sample, rendered now on your GPU" : "Reading your file; it stays untouched");
+    /* The panel keeps one height, so the picture does not move from a tool to the next */
+    const sideClass = computed((): string => store.wide
+        ? "flex flex-col w-[320px] h-full shrink-0 bg-[#141416]"
+        : "flex flex-col w-full shrink-0 bg-[#141416] h-[" + (Math.min(250, Math.round(store.height * 0.31)) + 62) + "px]");
+</script>
+
+<style>
+    ":host": { width: "100%", height: "100%" }
+</style>

@@ -1,0 +1,123 @@
+<template>
+    <section ref="face" :style="{ position: 'relative', left: store.chatWidth - store.insets.right - WIDTH, top: 0, width: WIDTH, height: HEIGHT, opacity: 0 }"></section>
+</template>
+
+<script setup lang="ts">
+    import { drawIcon } from "../design/art.ts";
+    import { drawLabel, widthOf } from "../design/text.ts";
+    import { dayName } from "../design/times.ts";
+    import { useMessageList } from "../messages.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { animate } from "../motion/motion.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* The whole history under one finger: comes while a long chat scrolls, and says where it is while it's dragged */
+    const WIDTH = 250, HEIGHT = 56, GRIP = 40, LONG = 300;
+
+    const props = defineProps({ coverTop: { type: Number, default: 0 }, coverBottom: { type: Number, default: 0 } });
+    const store = useAppStore();
+    const list = useMessageList();
+    const face = ref<NidiumElement | null>(null);
+    const isShown = ref<boolean>(false);
+    const stops: (() => void)[] = [];
+    let isDragged = false, y = 0, index = 0;
+    let fading: (() => void) | null = null;
+
+    const range = (): [number, number] => [props.coverTop + 14, store.height - props.coverBottom - 118];
+
+    function moveTo(to: number): void {
+        y = to;
+        if (face.value) {
+            face.value.translateY = y;
+        }
+    }
+
+    function follow(): void {
+        const { run, scroller, chat } = list, row = run.rowAt(props.coverTop);
+        if (isDragged || !chat || !row || chat.last < LONG || !scroller.moving) {
+            return;
+        }
+        const [from, to] = range(), last = run.rows[run.rows.length - 1].index, seen = last - row.index;
+        /* Down to the end at the end, not to where the first one seen is */
+        const k = run.isAtEnd ? 1 : Math.min(1, (row.index - 1) / Math.max(1, chat.last - seen));
+        moveTo(from + (to - from) * k);
+        fading?.();
+        fading = null;
+        isShown.value = true;
+        face.value!.opacity = 1;
+    }
+
+    function hide(): void {
+        const el = face.value;
+        if (el?.opacity && !isDragged) {
+            fading?.();
+            fading = animate(1200, (k) => { el.opacity = Math.min(1, 4 - 4 * k); }, () => { isShown.value = false; });
+        }
+    }
+
+    function dragTo(to: number): void {
+        const { chat, run } = list, [from, end] = range();
+        if (!chat) {
+            return;
+        }
+        moveTo(Math.max(from, Math.min(end, to)));
+        index = Math.max(1, Math.round(1 + (y - from) / (end - from) * (chat.last - 1)));
+        if (y >= end) {
+            run.toEnd();
+        } else {
+            run.goTo(index, props.coverTop + 10);
+        }
+        face.value?.requestPaint();
+    }
+
+    function paintWhere(ctx: CanvasRenderingContext2D, right: number, middle: number): void {
+        const { palette } = store, { chat } = list, entry = chat?.entry(index);
+        const title = entry ? dayName(entry.at) : "\u2026";
+        const place = `${index.toLocaleString("en-US")} of ${chat?.last.toLocaleString("en-US")}`;
+        const name = { size: 15, weight: 600, color: palette.text }, small = { size: 12.5, color: palette.muted };
+        const w = Math.max(widthOf(title, name), widthOf(place, small)) + 28, left = right - w;
+        ctx.fillStyle = palette.solid;
+        ctx.fillRect(left, middle - 24, w, 48, 14);
+        drawLabel(ctx, title, left + w / 2, middle - 9, name, { align: "center" });
+        drawLabel(ctx, place, left + w / 2, middle + 10, small, { align: "center" });
+    }
+
+    onMounted(() => {
+        const el = face.value!;
+        watchEffect(() => { el.pointerEvents = isShown.value; });
+        el.paint = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
+            const { palette } = store, x = width - GRIP, middle = height / 2;
+            ctx.fillStyle = palette.shadow;
+            ctx.fillRect(x, middle - 21, 34, 44, 17);
+            ctx.fillStyle = isDragged ? palette.accent : palette.solid;
+            ctx.fillRect(x, middle - 22, 34, 44, 17);
+            drawIcon(ctx, "chevrons-up-down", x + 17, middle, 19, isDragged ? "#ffffff" : palette.muted);
+            if (isDragged) {
+                paintWhere(ctx, x - 10, middle);
+            }
+        };
+        listenGestures(el, {
+            grab: (at) => {
+                const left = store.isWide ? store.listWidth : 0;
+                if (!isShown.value || at.x - left < store.chatWidth - store.insets.right - GRIP - 8) {
+                    return null;
+                }
+                const start = y;
+                isDragged = true;
+                dragTo(start);
+                return {
+                    move: (_dx, dy) => dragTo(start + dy),
+                    end: () => {
+                        isDragged = false;
+                        el.requestPaint();
+                        hide();
+                    }
+                };
+            }
+        });
+        stops.push(list.on("moved", follow), list.on("rested", hide),
+            useSession().on("page", () => isDragged && el.requestPaint()));
+    });
+    onUnmounted(() => stops.forEach((stop) => stop()));
+</script>

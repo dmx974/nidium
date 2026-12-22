@@ -305,6 +305,7 @@
             anchor: anchor && anchor.getParent ? anchor : null,
             inside: panel,
             restoreFocus: !options.parentMenu,
+            onResize: () => entry.close("resize"),
             onClose: (reason) => {
                 anim && anim.stop();
                 clearTimeout(panel._subTimer);

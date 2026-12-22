@@ -59,7 +59,7 @@ static int nidium_document_restart(void *param)
     struct _nidium_document_restart_async *ndra
         = (struct _nidium_document_restart_async *)param;
 
-    ndra->ui->restartApplication(ndra->location);
+    ndra->ui->replaceApplication(ndra->location);
 
     free(ndra->location);
     free(ndra);
@@ -86,6 +86,30 @@ bool JSDocument::JS_run(v8::Isolate *cx, JSCallArgs &args)
 
     nl_global *net = NidiumJS::GetObject(cx)->m_Net;
     timer_dispatch_async(nidium_document_restart, ndra);
+
+    return true;
+}
+
+static int nidium_document_back(void *param)
+{
+    static_cast<UIInterface *>(param)->backToApplication();
+
+    return 0;
+}
+
+bool JSDocument::JS_canGoBack(v8::Isolate *cx)
+{
+    return Context::GetObject<Frontend::Context>(cx)->getUI()->hasPreviousApplication();
+}
+
+bool JSDocument::JS_back(v8::Isolate *cx)
+{
+    if (!this->JS_canGoBack(cx)) {
+        return false;
+    }
+
+    nl_global *net = NidiumJS::GetObject(cx)->m_Net;
+    timer_dispatch_async(nidium_document_back, Context::GetObject<Frontend::Context>(cx)->getUI());
 
     return true;
 }
@@ -821,6 +845,8 @@ JSFunctionSpec *JSDocument::ListMethods()
 {
     static JSFunctionSpec funcs[] = {
         CLASSMAPPER_FN(JSDocument, run, 1),
+        CLASSMAPPER_FN_TYPED(JSDocument, back),
+        CLASSMAPPER_FN_TYPED(JSDocument, canGoBack),
         CLASSMAPPER_FN(JSDocument, showFPS, 1),
         CLASSMAPPER_FN(JSDocument, setPasteBuffer, 1),
         CLASSMAPPER_FN(JSDocument, getPasteBuffer, 0),

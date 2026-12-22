@@ -75,6 +75,7 @@ Styles of a child in its container:
 
 | Style | Values | |
 |---|---|---|
+| `flex` | number, `"2 0 100"`, `"auto"`, `"none"` | The three below at once, as in CSS: `1` is `flexGrow: 1, flexShrink: 1, flexBasis: 0`, a text gives grow, shrink and basis, `"auto"` is `1 1 auto` and `"none"` is `0 0 auto` |
 | `flexGrow` | number | Share of the free space the child takes (0: none) |
 | `flexShrink` | number | How much it gives back when there isn't enough space |
 | `flexBasis` | number, `"auto"` | Its size along the main axis before growing and shrinking |
@@ -145,6 +146,19 @@ For text with several styles in a paragraph, columns, text around shapes, select
 | `scrollableX`, `scrollableY` | boolean | One axis. `scroll` events are only sent to elements with `scrollableY` |
 | `scrollLeft`, `scrollTop` | number | How far the content is scrolled |
 | `allowNegativeScroll` | boolean | Lets `scrollLeft` and `scrollTop` go under 0 |
+
+### What a finger scrolls
+
+On a touch screen, a finger that moves over something that scrolls scrolls it, and what it pressed is let go. An element that is dragged says so with `touchAction`, as in CSS:
+
+| Value | A finger that comes down on the element |
+|---|---|
+| `"auto"` | Scrolls what is around, if anything does (the default) |
+| `"none"` | Scrolls nothing: every move is a drag (a knob, a map, a curve) |
+| `"pan-y"` | Scrolls up and down, and drags sideways (a slider, a carousel) |
+| `"pan-x"` | Scrolls sideways, and drags up and down |
+
+What an element and its parents say is put together, up to the first one that scrolls. `touchAction` is also a property of an element or of a `Canvas`. The controls of the UI kit that are dragged already have it.
 
 ## Transformations
 

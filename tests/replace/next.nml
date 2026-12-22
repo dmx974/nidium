@@ -1,0 +1,66 @@
+<application>
+    <meta>
+        <title>next</title>
+        <viewport>400x300</viewport>
+    </meta>
+    <assets>
+        <script><![CDATA[
+            const Elements = require("Elements");
+
+            function add(x, paint) {
+                const el = Elements.Create("element");
+                el.paint = paint;
+                Object.assign(el.style, { position: "relative", left: x, top: 10, width: 80, height: 80 });
+                document.canvas.add(el);
+            }
+
+            /* The color of the window at a point */
+            function at(x, y) {
+                const screen = document.getScreenData(), ratio = window.devicePixelRatio;
+                const i = (y * ratio * screen.width + x * ratio) * 4;
+                return [...screen.data.slice(i, i + 3)].join();
+            }
+
+            window.on("ready", () => {
+                /* Played on the window at each frame */
+                add(10, (ctx) => {
+                    ctx.fillStyle = "#ff0000";
+                    ctx.fillRect(0, 0, 80, 80);
+                });
+                /* Kept as an image after a few frames, since they cost more : a path, a shadow */
+                add(110, (ctx) => {
+                    ctx.fillStyle = "#00aa00";
+                    ctx.beginPath();
+                    ctx.moveTo(40, 0);
+                    ctx.lineTo(80, 80);
+                    ctx.lineTo(0, 80);
+                    ctx.closePath();
+                    ctx.fill();
+                });
+                add(210, (ctx) => {
+                    ctx.fillStyle = "#0000ff";
+                    ctx.shadowColor = "#000000";
+                    ctx.shadowBlur = 10;
+                    ctx.fillRect(10, 10, 60, 60, 8);
+                });
+
+                const back = require("BackButton").show(), shown = back.visible;
+                let frames = 0;
+                const step = () => {
+                    document.canvas.style.backgroundColor = frames % 2 ? "#ffffff" : "#fffffe";
+                    if (++frames < 20) {
+                        return requestAnimationFrame(step);
+                    }
+                    const seen = [at(50, 50), at(150, 60), at(250, 50)].join(" ");
+                    back.visible = false;
+                    const ways = [document.canGoBack(), shown, back.visible, back.canvas.isVisible ?? back.visible].join();
+                    const ok = seen == "255,0,0 0,170,0 0,0,255" && ways == "true,true,false,false";
+                    console.log(`REPLACE ${ok ? "PASS" : "FAIL"} ${seen} ${ways}`);
+                    window.quit();
+                };
+                requestAnimationFrame(step);
+            });
+        ]]></script>
+    </assets>
+    <layout></layout>
+</application>

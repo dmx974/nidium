@@ -24,6 +24,16 @@ Tests.register("OS.stats returns counters for the current process", function() {
     if (a.totalBytes) Assert(a.totalBytes > 0, "host memory in bytes");
 });
 
+Tests.register("OS.addresses gives what another device connects to", function() {
+    const list = OS.addresses();
+    Assert(Array.isArray(list), "an array, empty without a network");
+    for (const address of list) {
+        Assert(/^\d{1,3}(\.\d{1,3}){3}$/.test(address), "an IPv4 address");
+        Assert(!address.startsWith("127.") && !address.startsWith("169.254."), "one the others can reach");
+    }
+    Assert.equal(new Set(list).size, list.length, "each one once");
+});
+
 Tests.register("OS.language", function() {
     Assert.equal(typeof OS.language, "string", "OS.language should be a string");
 

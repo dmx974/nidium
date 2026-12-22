@@ -35,6 +35,7 @@ The sources are in `src/Embed/framework/ui`, one file per family of components. 
 | [`<ui-badge>`](#ui-badge) | A small label |
 | [`<ui-avatar>`](#ui-avatar) | An image, or initials on a color, with a status |
 | [`<ui-kbd>`](#ui-kbd) | A key cap |
+| [`<ui-qrcode>`](#ui-qrcode) | A QR code |
 | [`<ui-card>`](#ui-card) | A card, with its header, content and footer |
 | [`<ui-separator>`](#ui-separator) | A line, with an optional label |
 | [`<ui-skeleton>`](#ui-skeleton) | A shimmering placeholder |
@@ -250,7 +251,7 @@ Text entry and choices. A `<ui-field>` adds a label, a hint and an error around 
 
 #### `<ui-input>`
 
-A single line text field with a caret, a selection (keyboard and mouse: click, drag, double click for a word, triple click for all), a password mode with an eye, an icon and a clear button. It has no copy and paste yet (`<ui-code-editor>` has, through `document.setPasteBuffer()` and `getPasteBuffer()`).
+A single line text field with a caret, a selection (keyboard and mouse: click, drag, double click for a word, triple click for all), a password mode with an eye, an icon and a clear button. Ctrl or Cmd with C, X and V use the clipboard of the system (`copy()`, `cut()` and `paste()` do the same from a script; a hidden password is never copied), and a text being composed (a dead key, an input method) shows underlined until it's typed.
 
 | Prop | Type | Default |
 |---|---|---|
@@ -655,6 +656,26 @@ Methods: none.
 
 ```xml
 <ui-kbd>Ctrl</ui-kbd>
+```
+
+#### `<ui-qrcode>`
+
+A QR code of any text, 2331 bytes of UTF-8 at most. It's dark on light in every theme, since many cameras read nothing else, and `size` includes its margin. `UI.qrMatrix(text)` gives the modules alone, `{ size, get(x, y) }`, to draw them another way. On iOS, a code whose text is a link `nidium://...` opens the application from the camera of the phone: `window.openedURL` has it.
+
+| Prop | Type | Default |
+|---|---|---|
+| `value` | String | - |
+| `size` | Number | `200` |
+| `color` | String | `"#000000"` |
+| `background` | String | `"#ffffff"` |
+
+
+Events: none.
+
+Methods: none.
+
+```xml
+<ui-qrcode value="https://example.com" size="220"></ui-qrcode>
 ```
 
 #### `<ui-card>`

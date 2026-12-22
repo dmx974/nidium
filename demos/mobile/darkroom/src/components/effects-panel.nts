@@ -1,0 +1,19 @@
+<!-- Effects: the knobs, then film borders and light leaks. -->
+<template>
+    <section class="flex flex-col w-full gap-2 items-center">
+        <knob-row tool="effects"></knob-row>
+        <section class="flex flex-row w-full justify-center gap-6 h-24">
+            <pk-selector theme="glass" accent="#ffb547" label="Border" options="None|Print|Film|Card" :index="store.settings.border" @input="store.set('border', $event.value, 'Border')"></pk-selector>
+            <pk-selector theme="glass" accent="#ffb547" label="Light leak" options="None|Ember|Corner|Halo|Prism" :index="store.settings.leak" @input="store.set('leak', $event.value, 'Light leak')"></pk-selector>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useStore } from "../store.ts";
+    const store = useStore();
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

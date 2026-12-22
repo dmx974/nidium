@@ -1,0 +1,64 @@
+<template>
+    <section class="flex-1 w-full" style="overflow: false">
+        <section ref="under" :style="{ position: 'relative', left: 0, top: 0, width: store.listWidth, height: store.height }">
+            <chats-page class="flex-1 w-full"></chats-page>
+        </section>
+        <section n-if="store.isWide" class="flex flex-col items-center justify-center" :style="{ position: 'relative', left: store.listWidth, top: 0, width: store.chatWidth, height: store.height, backgroundColor: store.palette.raised }">
+            <span class="w-full text-center text-[16px]" :style="{ color: store.palette.muted }">Choose a chat to read it here</span>
+        </section>
+
+        <push-panel :open="isChat" :docked="store.isWide" :offset="chatLeft" :span="store.chatWidth" @progress="follow" @closed="router.push('/')">
+            <chat-page class="flex-1 w-full"></chat-page>
+        </push-panel>
+        <push-panel :open="name === 'info'" :offset="chatLeft" :span="store.chatWidth" @closed="router.back()">
+            <info-page class="flex-1 w-full"></info-page>
+        </push-panel>
+        <push-panel :open="name === 'new'" :span="store.listWidth" @closed="router.back()">
+            <new-page class="flex-1 w-full"></new-page>
+        </push-panel>
+        <push-panel :open="name === 'settings'" :span="store.listWidth" @closed="router.back()">
+            <settings-page class="flex-1 w-full"></settings-page>
+        </push-panel>
+        <push-panel :open="name === 'devices'" :span="store.listWidth" @closed="router.back()">
+            <devices-page class="flex-1 w-full"></devices-page>
+        </push-panel>
+        <chat-picker ref="picker" title="Forward to" @pick="forward" @closed="store.forwarding = 0"></chat-picker>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { useAppRouter } from "../router.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* The screens, one over the other, as the router says; the chats and one of them side by side in a large window */
+    const store = useAppStore();
+    const router = useAppRouter();
+    const conversation = useConversation();
+    const under = ref<NidiumElement | null>(null);
+    const picker = ref<{ open(): void } | null>(null);
+    const name = computed((): string => router.name.value || "chats");
+    const isChat = computed((): boolean => name.value == "chat" || name.value == "info");
+    const chatLeft = computed((): number => store.isWide ? store.listWidth : 0);
+
+    /* The list goes away a little while a chat comes over it */
+    function follow(progress: number): void {
+        if (under.value) {
+            under.value.translateX = store.isWide ? 0 : -0.26 * store.width * progress;
+        }
+    }
+
+    watch(() => store.forwarding, (seq: number) => {
+        if (seq) {
+            picker.value?.open();
+        }
+    });
+
+    function forward(to: string): void {
+        const message = conversation.chat?.messages.get(store.forwarding);
+        store.forwarding = 0;
+        if (message) {
+            conversation.forward(message, to);
+        }
+    }
+</script>

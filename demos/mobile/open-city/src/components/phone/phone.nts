@@ -1,0 +1,57 @@
+<template>
+    <section class="veil" @mousedown="close($event)"></section>
+    <section class="phone" :style="frame">
+        <section class="head">
+            <phone-tabs n-if="store.wide && !counter" class="grow" />
+            <span n-else class="title" :style="{ fontSize: title.length > 16 ? 17 : 21 }">{{ title }}</span>
+            <span n-if="counter" class="cash">{{ money(store.cash) }}</span>
+            <ui-button variant="secondary" size="icon" icon="ion-close-round" style="width: 44, height: 44" @press="session.show(Page.None)"></ui-button>
+        </section>
+        <section class="page">
+            <map-page n-if="store.page === Page.Map" :room-width="room.width" :room-height="room.height" />
+            <work-page n-else-if="store.page === Page.Work" :room-width="room.width" />
+            <people-page n-else-if="store.page === Page.People" :room-width="room.width" />
+            <radio-page n-else-if="store.page === Page.Radio" :room-width="room.width" />
+            <shop-page n-else-if="counter" :room-width="room.width" />
+            <settings-page n-else :room-width="room.width" />
+        </section>
+        <phone-tabs n-if="!store.wide && !counter" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../../session.ts";
+    import { Page, money, useGame } from "../../store.ts";
+
+    /* The phone of the player, over a city that waits: a page, and the tabs under it, or above it on a wide window.
+       A shop shows its counter in the same frame, without tabs */
+    const store = useGame(), session = useSession();
+    const PAD = 14, HEAD = 48, TABS = 54, GAP = 10;
+    const TITLES: Readonly<Record<Page, string>> = {
+        [Page.None]: "", [Page.Map]: "Santa Coralina", [Page.Work]: "Work", [Page.People]: "People", [Page.Camera]: "", [Page.Radio]: "Car radio", [Page.Settings]: "Settings", [Page.Shop]: ""
+    };
+    const counter = computed((): boolean => store.page === Page.Shop);
+    const title = computed((): string => (counter.value ? store.shop?.name ?? "" : TITLES[store.page]));
+    const frame = computed(() => {
+        const { top, right, bottom, left } = store.insets, across = store.width - left - right - 16, down = store.height - top - Math.max(bottom, 8) - 12;
+        const width = Math.min(across, store.wide ? 760 : 460), height = Math.min(down, 780);
+        return { left: left + 8 + (across - width) / 2, top: top + 6 + (down - height) / 2, width, height };
+    });
+    const room = computed(() => ({ width: frame.value.width - 2 * PAD, height: frame.value.height - 2 * PAD - HEAD - GAP - (store.wide ? 0 : TABS + GAP) }));
+
+    function close(e: NidiumMouseEvent): void {
+        e.stopPropagation();
+        session.show(Page.None);
+    }
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" },
+    veil: { position: "relative", left: 0, top: 0, width: "100%", height: "100%", backgroundColor: "rgba(8, 6, 16, 0.42)" },
+    phone: { position: "relative", flexDirection: "column", padding: 14, gap: 10, radius: 30, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)", backgroundColor: "rgba(20, 22, 34, 0.94)" },
+    head: { flexDirection: "row", height: 48, alignItems: "center", gap: 10 },
+    grow: { flexGrow: 1 },
+    title: { flexGrow: 1, height: 28, lineHeight: 28, fontSize: 21, fontWeight: 800, color: "#ffffff", paddingLeft: 4 },
+    cash: { width: 90, height: 24, lineHeight: 24, fontSize: 18, fontWeight: 800, color: "#7fe3b0", textAlign: "right" },
+    page: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", overflow: false }
+</style>

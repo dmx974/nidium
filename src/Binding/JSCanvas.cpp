@@ -1220,15 +1220,19 @@ bool JSCanvas::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
 
     /* The context is lazy-created */
     if (canvasctx == NULL) {
-        if (ctxmode == CanvasContext::CONTEXT_WEBGL && !m_CanvasHandler->hasSurfaceSize()) {
+        if (ctxmode != CanvasContext::CONTEXT_2D && !m_CanvasHandler->hasSurfaceSize()) {
             /*
                 getContext("webgl", { pixelRatio: window.devicePixelRatio }) : the
                 pixels of the drawing buffer a point of the canvas has, 1 unless
                 asked (CanvasHandler::setSurfaceRatio() says why). Of nidium, for
                 a canvas that follows its layout ; one with its own surface size
                 (the <canvas> of the DOM) has the pixels it was given.
+                A "webgpu" canvas has the pixels of the display (0) unless asked :
+                what draws a whole picture asks for less on a phone, whose
+                3 pixels per point are more than what is seen of them.
             */
-            double pixelRatio = 1;
+            const double unasked = ctxmode == CanvasContext::CONTEXT_WEBGL ? 1 : 0;
+            double pixelRatio    = unasked;
 
             if (args.length() > 1 && args[1]->IsObject()) {
                 v8::Local<v8::Value> value;
@@ -1243,7 +1247,7 @@ bool JSCanvas::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
             }
 
             if (!(pixelRatio >= 0.125 && pixelRatio <= 8)) {
-                pixelRatio = 1;
+                pixelRatio = unasked;
             }
 
             m_CanvasHandler->setSurfaceRatio(static_cast<float>(pixelRatio));

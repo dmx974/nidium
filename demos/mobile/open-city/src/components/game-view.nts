@@ -1,0 +1,45 @@
+<template>
+    <section ref="stage" style="position: 'relative', left: 0, top: 0, width: '100%', height: '100%', touchAction: 'none'"></section>
+</template>
+
+<script setup lang="ts">
+    import { MOUSE } from "../input/touch-pad.ts";
+    import { useSession } from "../session.ts";
+    import { Page, Phase } from "../store.ts";
+
+    /* The picture of the game, and everything that touches it: the fingers, and the mouse as one more */
+    const session = useSession();
+    const { store, pad } = session;
+    const stage = ref<NidiumElement | null>(null);
+    const playing = computed((): boolean => store.phase === Phase.Playing && (store.page === Page.None || store.page === Page.Camera));
+
+    function onFinger(e: NidiumFingerEvent): void {
+        if (e.phase === "start") {
+            session.sound.start();
+            store.touched = true;
+            if (!playing.value) return;
+            if (store.split >= 0 && Math.abs(e.x - store.split * store.width) < 30 && e.y > store.height * 0.36 && e.y < store.height * 0.64) return;
+            /* Kept: it makes no mouse, and scrolls nothing */
+            e.preventDefault();
+            pad.start(e.id, e.x, e.y);
+        } else if (e.phase === "move") pad.move(e.id, e.x, e.y);
+        else pad.end(e.id);
+    }
+
+    onMounted(() => {
+        const el = stage.value;
+        if (!el) return;
+        window.on("finger", onFinger);
+        el.on("mousedown", (e: NidiumMouseEvent) => {
+            session.sound.start();
+            if (!playing.value) return;
+            const { x, y } = e;
+            pad.start(MOUSE, x, y);
+            UI.drag(e, (dx: number, dy: number) => pad.move(MOUSE, x + dx, y + dy), () => pad.end(MOUSE));
+        });
+        session.open(el).catch((error: Error) => {
+            console.log("[open-city] " + error.message + "\n" + error.stack);
+            store.$patch({ phase: Phase.Failed, step: error.message });
+        });
+    });
+</script>

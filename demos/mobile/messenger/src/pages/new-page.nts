@@ -1,0 +1,91 @@
+<template>
+    <section class="flex-1 flex flex-col w-full" :style="{ backgroundColor: palette.background }">
+        <page-header :title="titles[kind]" :inset="store.insets.left" @back="router.back()"></page-header>
+        <section class="flex flex-col w-full shrink-0 gap-3" :style="{ paddingTop: 12, paddingBottom: 8, paddingLeft: 16 + store.insets.left, paddingRight: 16 }">
+            <ui-toggle-group n-model="kind" required="true">
+                <ui-toggle size="lg" value="direct">Message</ui-toggle>
+                <ui-toggle size="lg" value="group">Group</ui-toggle>
+                <ui-toggle size="lg" value="channel">Channel</ui-toggle>
+            </ui-toggle-group>
+            <ui-input n-if="kind !== 'direct'" style="width: '100%'" size="lg" max-length="40" :placeholder="kind === 'group' ? 'Name of the group' : 'Name of the channel'" :value="title" @input="setTitle"></ui-input>
+            <ui-input style="width: '100%'" size="lg" icon="lucide:search" type="search" placeholder="Find people and channels" :value="query" @input="setQuery"></ui-input>
+        </section>
+        <section class="flex-1 flex flex-col w-full" style="scrollableY: true, overflow: false">
+            <person-row class="w-full" n-for="chat in openChats" :key="chat.id" :name="chat.title" :color="chat.color" :note="'Channel, ' + chat.count + ' subscribers'" icon="plus" :inset="store.insets.left" @press="join(chat.id)"></person-row>
+            <person-row class="w-full" n-for="person in people" :key="person.id" :name="person.nick" :color="person.color" :note="person.isBot ? 'Bot. ' + person.about : person.about" :online="person.online && !person.isBot" :icon="iconOf(person.id)" :inset="store.insets.left" @press="choose(person.id)"></person-row>
+            <span n-if="problem" class="w-full text-center text-[15px] pt-6" :style="{ color: palette.muted }">{{ problem }}</span>
+        </section>
+        <section n-if="kind !== 'direct'" class="w-full shrink-0" :style="{ paddingTop: 10, paddingLeft: 16 + store.insets.left, paddingRight: 16, paddingBottom: store.insets.bottom + 12 }">
+            <ui-button size="lg" style="width: '100%'" :disabled="!canCreate" @press="create">{{ members.length ? "Create with " + members.length : "Create" }}</ui-button>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { useAppRouter } from "../router.ts";
+    import { memberRow } from "../rows.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore, type MemberRow } from "../store.ts";
+    import type { ChatKind, OpenChat } from "../protocol/types.ts";
+
+    /* Somebody to write to, a channel to join, or a group or a channel to make */
+    const store = useAppStore();
+    const router = useAppRouter();
+    const session = useSession();
+    const conversation = useConversation();
+    const palette = computed(() => store.palette);
+    const titles: Record<ChatKind, string> = { direct: "New message", group: "New group", channel: "New channel" };
+    const kind = ref<ChatKind>("direct");
+    const title = ref<string>("");
+    const query = ref<string>("");
+    const members = ref<string[]>([]);
+    const people = ref<MemberRow[]>([]);
+    const channels = ref<OpenChat[]>([]);
+    const problem = ref<string>("");
+    const openChats = computed((): OpenChat[] => kind.value == "direct" ? channels.value : []);
+    const canCreate = computed((): boolean => title.value.trim().length > 1);
+
+    const setTitle = (e: { value: string }): void => { title.value = e.value; };
+    const setQuery = (e: { value: string }): void => { query.value = e.value; };
+    const iconOf = (id: string): string => kind.value == "direct" ? "" : members.value.includes(id) ? "circle-check" : "circle";
+
+    watch(query, async (text: string) => {
+        try {
+            const answer = await session.client!.ask({ t: "who", text });
+            people.value = answer.people.map((person) => memberRow(person));
+            channels.value = answer.chats;
+            problem.value = people.value.length + channels.value.length ? "" : "Nobody has this name here";
+        } catch (e) {
+            problem.value = "The server has to be there for this";
+        }
+    }, { immediate: true });
+
+    async function open(chat: Promise<{ chat: string }>): Promise<void> {
+        try {
+            conversation.open((await chat).chat);
+        } catch (e) {
+            problem.value = (e as Error).message;
+        }
+    }
+
+    function choose(id: string): void {
+        if (kind.value == "direct") {
+            UI.blur();
+            void open(session.client!.ask({ t: "create", kind: "direct", members: [id] }));
+        } else {
+            members.value = members.value.includes(id) ? members.value.filter((other) => other != id) : [...members.value, id];
+        }
+    }
+
+    function join(chat: string): void {
+        void open(session.client!.ask({ t: "join", chat }).then(() => ({ chat })));
+    }
+
+    function create(): void {
+        UI.blur();
+        void open(session.client!.ask({
+            t: "create", kind: kind.value, title: title.value.trim(), color: Math.floor(Math.random() * 8), members: members.value
+        }));
+    }
+</script>

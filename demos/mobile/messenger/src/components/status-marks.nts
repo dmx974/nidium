@@ -1,0 +1,19 @@
+<template>
+    <section ref="face" class="shrink-0" style="width: 18, height: 14"></section>
+</template>
+
+<script setup lang="ts">
+    import { drawMarks } from "../design/art.ts";
+    import { painted } from "../design/painted.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* How far a message of ours went: waiting, sent, received, read */
+    const props = defineProps({ status: { type: Number, default: 0 } });
+    const store = useAppStore();
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx) => {
+        const { muted, accent, bad } = store.palette;
+        drawMarks(ctx, props.status, 17, 7, { mark: muted, read: accent, failed: bad });
+    }, () => [props.status, store.palette]);
+</script>

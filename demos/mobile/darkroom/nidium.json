@@ -1,0 +1,13 @@
+{
+  "name": "darkroom",
+  "version": "0.1.0",
+  "description": "A photo editor whose every adjustment is live on the GPU",
+  "identifier": "org.nidium.mobile.darkroom",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check",
+    "test": "nidium index.nml --selftest"
+  },
+  "targets": ["win64", "macos", "ios"],
+  "dependencies": {}
+}

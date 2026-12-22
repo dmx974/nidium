@@ -19,5 +19,6 @@ Run `node tools/check-demo-docs.cjs` at the repository root after changing an en
 - **Design/** — the designs of what comes next:
   - [[NSS-NML-Engine]]: the native element engine (styles, painting, frames), 100x faster, NSS 1 kept
   - [[Reactive-Platform]]: signals, NML 2 templates, stores, `nidium dev`/`pack`, MCP for agents
+  - [[App-Conventions]]: how an application or a demo is written (structure of the boilerplate, TypeScript, reactive, the controls to reuse). Read it before making one
 
 A new note goes in the folder of its kind; links are by name (`[[note]]`), they don't change when a note moves.

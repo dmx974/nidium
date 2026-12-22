@@ -1,0 +1,57 @@
+<template>
+    <section ref="face" class="face" :style="{ width: roomWidth, height: mapHeight }"></section>
+    <section class="row">
+        <span class="hint" :width="roomWidth - 160">{{ hint }}</span>
+        <ui-button variant="secondary" size="icon" icon="ion-minus" style="width: 44, height: 44" @press="view.zoomBy(0.7)"></ui-button>
+        <ui-button variant="secondary" size="icon" icon="ion-plus" style="width: 44, height: 44" @press="view.zoomBy(1.4)"></ui-button>
+        <ui-button variant="secondary" size="icon" icon="ion-navigate" style="width: 44, height: 44" @press="view.center()"></ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { MapView } from "../../map-view.ts";
+    import { useSession } from "../../session.ts";
+    import { useGame } from "../../store.ts";
+
+    /* The island: one finger moves it, two zoom, a tap puts a waypoint that the minimap shows */
+    const props = defineProps({ roomWidth: { type: Number, default: 300 }, roomHeight: { type: Number, default: 400 } });
+    const store = useGame(), session = useSession();
+    const face = ref<NidiumElement | null>(null);
+    const mapHeight = computed((): number => Math.max(80, props.roomHeight - 54));
+    const hint = computed((): string => (store.waypoint ? `Waypoint: ${store.waypoint}` : "Tap to set a waypoint"));
+    const view = new MapView(session, () => face.value?.requestPaint());
+
+    function onFinger(e: NidiumFingerEvent): void {
+        const el = face.value;
+        if (!el) return;
+        const box = el.getDimensions();
+        if (e.phase === "start" && (e.y < box.top || e.y > box.top + box.height || e.x < box.left || e.x > box.left + box.width)) return;
+        view.finger(e.phase, e.id, e.x - box.left, e.y - box.top);
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => view.paint(ctx, w, h);
+        /* The first finger is the mouse too, a frame later: it may have left by then, and its tap would count twice */
+        el.on("mousedown", (e: NidiumMouseEvent & { touch?: boolean }) => {
+            if (e.touch) return;
+            const box = el.getDimensions(), x = e.x - box.left, y = e.y - box.top;
+            view.finger("start", 0, x, y);
+            UI.drag(e, (dx: number, dy: number) => view.finger("move", 0, x + dx, y + dy), () => view.finger("end", 0, 0, 0));
+        });
+        window.on("finger", onFinger);
+        watchEffect(() => {
+            view.resize(props.roomWidth, mapHeight.value);
+        });
+        view.center();
+    });
+    onUnmounted(() => window.removeEventListener?.("finger", onFinger));
+</script>
+
+<style>
+    ":host": { flexDirection: "column", gap: 10 },
+    face: { radius: 16, overflow: false, touchAction: "none" },
+    row: { flexDirection: "row", height: 44, gap: 9, alignItems: "center" },
+    hint: { height: 18, lineHeight: 18, fontSize: 13, color: "#c6cbdb" }
+</style>

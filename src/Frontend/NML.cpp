@@ -96,6 +96,8 @@ void NML::loadFile(const char *file, NMLLoadedCallback cb, void *arg)
         Interface::__NidiumUI->applicationFailed("its file can't be opened");
         return;
     }
+    m_Path = path.path();
+
     /*
         Set the global working directory at the NML location
     */

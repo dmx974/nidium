@@ -710,7 +710,8 @@ public:
         the drawing buffer (the viewport, the scissor, gl_FragCoord,
         readPixels(), the textures an application sizes after its canvas), so
         an application written where a point is a pixel draws the same
-        anywhere. Chosen before the canvas has a context.
+        anywhere. A WebGPU one has the pixels of the display unless it asks
+        for fewer. Chosen before the canvas has a context.
     */
     void setSurfaceRatio(float ratio)
     {

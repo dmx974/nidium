@@ -1,0 +1,51 @@
+<template>
+    <section ref="block" class="flex flex-col gap-1" :style="place">
+        <span class="title" :width="width" :textAlign="align" :color="store.ink">{{ store.info.title }}</span>
+        <span class="hint" :width="width" :textAlign="align" :color="store.ink">{{ store.info.hint }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useLiquidStore } from "../store.ts";
+    import { glide } from "./motion.ts";
+
+    /* The name of the world when it comes, and what fingers do there until they did it once */
+    const store = useLiquidStore();
+    const block = ref<NidiumElement | null>(null);
+    const STAYS = 3200;
+    let leave = 0;
+
+    const width = computed((): number => Math.min(420, store.width - 48));
+    const narrow = computed((): boolean => store.width < 600);
+    const align = computed((): string => (narrow.value ? "center" : "left"));
+    const place = computed(() => ({
+        position: "relative", left: (narrow.value ? (store.width - width.value) / 2 : 24) + store.insets.left, top: store.layout.top + (store.layout.aside ? 58 : 68),
+        width: width.value, height: 80, opacity: 0
+    }));
+
+    function show(visible: boolean): void {
+        glide(block.value, { opacity: visible ? 1 : 0, translateY: visible ? 0 : -10 }, visible ? 700 : 350);
+    }
+
+    function announce(): void {
+        clearTimeout(leave);
+        show(store.ready && !store.playing);
+        if (store.played) {
+            leave = setTimeout(() => show(false), STAYS);
+        }
+    }
+
+    watch(() => [store.world, store.ready], announce);
+    watch(() => store.playing, (playing: boolean) => {
+        if (playing) {
+            clearTimeout(leave);
+            show(false);
+        }
+    });
+</script>
+
+<style>
+    title: { height: 48, lineHeight: 48, fontSize: 42, fontFamily: "system-ui", fontWeight: 300 },
+    hint: { height: 22, lineHeight: 22, fontSize: 15, fontFamily: "system-ui", opacity: 0.88 },
+    ":host": { position: "relative", left: 0, top: 0 }
+</style>

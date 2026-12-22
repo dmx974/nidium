@@ -281,6 +281,7 @@
             let tmp = [];
             const Tailwind = tailwind || (tailwind = require("Tailwind"));
             const variants = [];
+            let leading = null;
             for (let c of str.split(/\s+/)) {
                 if (!c) continue;
                 if (nss && nss[c]) {
@@ -290,7 +291,17 @@
                 } else {
                     const tw = Tailwind.resolve(c);
                     if (tw) tmp.push(tw);
+                    if (c in Tailwind.LEADING) leading = c;
                 }
+            }
+
+            if (leading !== null) {
+                /* With the size of the text, wherever its class is in the list */
+                let size = this.style.fontSize;
+                for (const styles of tmp) {
+                    size = styles.fontSize || size;
+                }
+                tmp.push({ lineHeight: Tailwind.leadingOf(leading, size) });
             }
 
             // Merge all style into |this.style|
@@ -753,6 +764,7 @@
         "paddingTop",
         "paddingBottom",
         "cursor",
+        "pointerEvents",
         "flexDirection",
         "flexWrap",
         "justifyContent",
@@ -798,6 +810,8 @@
         shadowOffsetY :     { inherit:false,    repaint:true},
         /* false : painted by JS (see Elements.nativePaint) */
         nativePaint :       { inherit:false,    repaint:true},
+        /* What a finger may scroll from here : "auto", "none", "pan-x", "pan-y" (core/touch.js) */
+        touchAction :       { inherit:false,    repaint:false},
     };
 
     for (var k in properties) {
@@ -830,6 +844,30 @@
             }
         });
     }
+
+    /*
+        flex, as in CSS : 1 (grows from nothing : flexGrow 1, flexShrink 1, flexBasis 0), "2 0 100"
+        (grow, shrink, basis), "auto" (1 1 auto) or "none" (0 0 auto). Read back as flexGrow.
+    */
+    Object.defineProperty(StyleContainer.Create(Elements.Element.prototype).prototype, "flex", {
+        enumerable: true,
+        get: function() {
+            return this.flexGrow;
+        },
+        set: function(value) {
+            const words = value == "none" ? [0, 0, "auto"]
+                        : value == "auto" ? [1, 1, "auto"]
+                        : String(value).trim().split(/\s+/);
+            const [grow, shrink = 1, basis = 0] = words;
+
+            if (isNaN(parseFloat(grow))) {
+                return;
+            }
+            this.flexGrow = parseFloat(grow);
+            this.flexShrink = parseFloat(shrink);
+            this.flexBasis = basis == "auto" ? "auto" : parseFloat(basis);
+        }
+    });
 
     /* What is behind the element, see BackdropOf() */
     Object.defineProperty(StyleContainer.Create(Elements.Element.prototype).prototype, "backdropFilter", {

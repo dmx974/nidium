@@ -1,0 +1,39 @@
+<template>
+    <section ref="face" class="face" :style="{ width: MARK, height: MARK }"></section>
+</template>
+
+<script setup lang="ts">
+    import { MARK } from "../aim-mark.ts";
+    import { useSession } from "../session.ts";
+
+    /* Where the shots go: four strokes, or a ring with what is left of who is locked. Moved by hand, at each frame */
+    const { aim } = useSession();
+    const face = ref<NidiumElement | null>(null);
+
+    function paint(ctx: CanvasRenderingContext2D, w: number): void {
+        const c = w / 2;
+        ctx.lineCap = "round";
+        for (const [color, width] of [["rgba(0, 0, 0, 0.45)", 5], [aim.locked ? "#ff5a46" : "#ffffff", 2.4]] as const) {
+            ctx.strokeStyle = color; ctx.lineWidth = width;
+            for (let k = 0; k < 4; k++) {
+                const dx = Math.cos(k * Math.PI / 2), dy = Math.sin(k * Math.PI / 2), from = aim.locked ? 15 : 6, to = aim.locked ? 21 : 12;
+                ctx.beginPath(); ctx.moveTo(c + dx * from, c + dy * from); ctx.lineTo(c + dx * to, c + dy * to); ctx.stroke();
+            }
+            if (!aim.locked) continue;
+            ctx.beginPath(); ctx.arc(c, c, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.01, aim.left), false); ctx.stroke();
+        }
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.paint = paint;
+        el.opacity = 0;
+        aim.attach(el);
+    });
+    onUnmounted(() => aim.attach(null));
+</script>
+
+<style>
+    face: { position: "relative" }
+</style>

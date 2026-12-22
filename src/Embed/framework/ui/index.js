@@ -54,6 +54,7 @@ load("embed://framework/ui/base.js");
     "progress": [ "Progress", "ui-progress" ],
     "spinner": [ "Spinner", "ui-spinner" ],
     "kbd": [ "Kbd", "ui-kbd" ],
+    "qrcode": [ "qrMatrix Qrcode", "ui-qrcode" ],
     "alert": [ "Alert", "ui-alert" ],
     "table": [ "Table", "ui-table" ],
     "stat": [ "Stat", "ui-stat" ],

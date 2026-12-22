@@ -1031,8 +1031,24 @@ GrDirectContext *SkiaContext::GetGrContext(Frontend::Context *fctx)
     GrDirectContext *gr        = lc->getGrContext();
 
     if (!gr && fctx != nullptr) {
+#ifdef NIDIUM_WINDOW_RENDERER
+        /*
+            The images of the window belong to it, and they outlive an
+            application that is replaced in its window (document.run()) :
+            the next one takes the same. With another one Skia draws none of
+            its pictures on them.
+        */
+        static GrDirectContext *s_OfWindow = nullptr;
+
+        if (!s_OfWindow) {
+            s_OfWindow = CreateGrContext(fctx).release();
+        }
+
+        gr = s_OfWindow;
+#else
         /* Lives as long as the process, like the main GL context */
         gr = CreateGrContext(fctx).release();
+#endif
         lc->setGrContext(gr);
     }
 

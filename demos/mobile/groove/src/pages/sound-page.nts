@@ -1,0 +1,51 @@
+<template>
+    <track-chips></track-chips>
+    <section class="choice">
+        <pk-selector n-if="waves.length" :key="store.track" theme="black" :options="options" :index="waveIndex" :accent="color" @input="store.setSound(store.track, 'wave', waves[$event.value])"></pk-selector>
+        <pk-button n-else theme="black" shape="key" :size="44" :label="'Play ' + name" :momentary="true" @toggle="$event.on && store.preview(store.track, 0)"></pk-button>
+    </section>
+    <section class="knobs">
+        <section n-for="k in knobs" :key="store.track + k.key" class="cell">
+            <pk-knob theme="black" :size="58" :label="k.label" :min="k.min" :max="k.max" :value="k.value" :step="1" :decimals="0" :accent="color" @input="turn(k.key, $event.value)" @commit="store.commitSound(store.track)"></pk-knob>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { BASS, SYNTH, TRACKS, knobsOf } from "../data/tracks.ts";
+    import type { SoundKey, WaveName } from "../data/types.ts";
+    import { useGroove } from "../store.ts";
+
+    /* The sound of the chosen track: its wave and its knobs */
+    const store = useGroove();
+    const color = computed(() => TRACKS[store.track].color);
+    const name = computed(() => TRACKS[store.track].name);
+
+    const waves = computed((): WaveName[] => {
+        if (store.track === BASS) return ["saw", "square", "sine"];
+        return store.track === SYNTH ? ["pad", "saw", "square", "keys", "organ", "choir"] : [];
+    });
+    const options = computed(() => waves.value.map((w) => w[0].toUpperCase() + w.slice(1)).join("|"));
+    const waveIndex = computed(() => Math.max(0, waves.value.indexOf(store.song().sound[store.track].wave)));
+
+    /* Everything is shown from 0 to 100, but the tune which is in semitones */
+    const scale = (key: SoundKey): number => (key === "tune" ? 1 : 100);
+    const knobs = computed(() => {
+        const sound = store.song().sound[store.track];
+        return knobsOf(store.track).map((k) => ({
+            key: k.key, label: k.label, min: k.min * scale(k.key), max: k.max * scale(k.key),
+            value: Math.round((sound[k.key] as number) * scale(k.key))
+        }));
+    });
+
+    function turn(key: SoundKey, value: number): void {
+        store.setSound(store.track, key, value / scale(key));
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, gap: 8 },
+    choice: { flexDirection: "row", justifyContent: "center", alignItems: "center", height: 44 },
+    knobs: { flexDirection: "row", flexWrap: "wrap", flexGrow: 1, alignContent: "space-evenly" },
+    cell: { width: "25%", alignItems: "center" }
+</style>

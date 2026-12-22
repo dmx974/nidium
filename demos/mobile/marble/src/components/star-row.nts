@@ -1,0 +1,39 @@
+<template>
+    <section ref="face" style="width: 150, height: 46"></section>
+</template>
+
+<script setup lang="ts">
+    /* The three stars of a level, one bit each */
+    const props = defineProps({
+        bits: { type: Number, default: 0 },
+        color: { type: String, default: "#ffc46b" }
+    });
+    const face = ref<NidiumElement | null>(null);
+
+    function star(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, on: boolean): void {
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+            const a = -Math.PI / 2 + i * Math.PI / 5, k = i & 1 ? r * 0.46 : r;
+            if (i) ctx.lineTo(x + Math.cos(a) * k, y + Math.sin(a) * k);
+            else ctx.moveTo(x + Math.cos(a) * k, y + Math.sin(a) * k);
+        }
+        ctx.closePath();
+        ctx.fillStyle = on ? props.color : "rgba(255, 255, 255, 0.16)";
+        ctx.fill();
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+            for (let k = 0; k < 3; k++) {
+                const big = k === 1;
+                star(ctx, w / 2 + (k - 1) * 46, h / 2 + (big ? 0 : 4), big ? 21 : 17, !!(props.bits & (1 << k)));
+            }
+        };
+        watchEffect(() => {
+            void [props.bits, props.color];
+            el.requestPaint();
+        });
+    });
+</script>

@@ -65,7 +65,7 @@
             function run(demo, here) {
                 if (!demo) return;
                 if (here) {
-                    /* document.run() replaces this application by the demo: there is no way back but starting the launcher again */
+                    /* The demo replaces this application, which starts again if it calls document.back() */
                     if (demo.runnable) document.run(appPath(demo.rel));
                     return;
                 }

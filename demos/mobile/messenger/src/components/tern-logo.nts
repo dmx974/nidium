@@ -1,0 +1,13 @@
+<template>
+    <section ref="face" :style="{ width: size, height: size }"></section>
+</template>
+
+<script setup lang="ts">
+    import { drawLogo } from "../design/art.ts";
+    import { painted } from "../design/painted.ts";
+
+    const { size } = defineProps({ size: { type: Number, default: 84 } });
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx) => drawLogo(ctx, 0, 0, size));
+</script>

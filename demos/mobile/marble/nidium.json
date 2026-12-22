@@ -1,0 +1,13 @@
+{
+  "name": "nidium-mobile-marble",
+  "version": "1.0.0",
+  "description": "Aerie: a glass marble above the clouds, a 3D arcade game for one thumb (WebGPU)",
+  "identifier": "org.nidium.mobile.marble",
+  "entry": "index.nml",
+  "scripts": {
+    "check": "nidium-cli check",
+    "test": "nidium-cli test"
+  },
+  "targets": ["win64", "macos", "linux", "ios"],
+  "dependencies": {}
+}

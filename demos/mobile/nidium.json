@@ -1,0 +1,14 @@
+{
+  "name": "nidium-mobile",
+  "version": "0.1.0",
+  "description": "The home screen of the mobile demos",
+  "identifier": "org.nidium.mobile",
+  "entry": "index.nml",
+  "scripts": {
+    "dev": "nidium-cli run dev --port 3650",
+    "check": "nidium-cli check",
+    "test": "nidium-cli test"
+  },
+  "targets": ["win64", "macos", "linux", "ios"],
+  "dependencies": {}
+}

@@ -1,0 +1,57 @@
+<template>
+    <section ref="root" class="flex flex-col w-full h-full justify-between" :style="padding">
+        <section ref="top" class="flex flex-col w-full gap-2">
+            <section ref="bar" class="flex flex-row w-full h-12 items-start">
+                <!-- The corner of the way back to the home screen stays free -->
+                <section class="shrink-0" style="width: 112, height: 44"></section>
+                <section class="flex flex-col flex-1">
+                    <span class="w-full text-center text-[26px] font-bold text-white" style="height: 36, lineHeight: 36">{{ store.clock }}</span>
+                    <span class="w-full text-center text-[11px] font-semibold text-white/80" style="height: 16, lineHeight: 16">{{ store.note }}</span>
+                </section>
+                <section class="flex flex-row items-center justify-end shrink-0 gap-2" style="width: 112">
+                    <section n-if="store.total > 0" class="flex flex-row items-center h-8 rounded-full bg-black/40 border border-white/20" style="width: 58">
+                        <span class="w-full text-center text-[13px] font-bold" style="height: 19, lineHeight: 19" :color="accent">{{ store.crystals }}/{{ store.total }}</span>
+                    </section>
+                    <ui-button variant="secondary" size="icon" icon="ion-pause" style="width: 46, height: 46" @press="session.pause()"></ui-button>
+                </section>
+            </section>
+            <section n-if="store.hint" class="flex flex-row w-full justify-center">
+                <section class="flex flex-col rounded-full bg-black/45 border border-white/15 px-5 py-3" style="maxWidth: 360">
+                    <span class="text-center text-[14px] font-bold text-white" style="height: 20, lineHeight: 20" :width="hintWidth">{{ store.hint }}</span>
+                </section>
+            </section>
+            <span n-if="store.toast" class="w-full text-center text-[22px] font-bold text-white" style="height: 31, lineHeight: 31">{{ store.toast }}</span>
+        </section>
+        <section ref="bottom" class="flex flex-row w-full justify-end">
+            <ui-button variant="secondary" size="icon" icon="ion-refresh" style="width: 46, height: 46" @press="session.restart()"></ui-button>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { passThrough } from "../overlay.ts";
+    import { THEMES } from "../render/themes.ts";
+
+    const session = useSession();
+    const store = session.store;
+    const root = ref<NidiumElement | null>(null);
+    const top = ref<NidiumElement | null>(null);
+    const bar = ref<NidiumElement | null>(null);
+    const bottom = ref<NidiumElement | null>(null);
+    const accent = computed((): string => THEMES[store.theme].accent);
+    const hintWidth = computed((): number => Math.min(store.width - 80, 300));
+    const padding = computed(() => ({
+        paddingTop: store.insets.top + 6, paddingLeft: store.insets.left + 12,
+        paddingRight: store.insets.right + 12, paddingBottom: store.insets.bottom + 12
+    }));
+
+    onMounted(() => {
+        passThrough(root.value);
+        for (const el of [top.value, bar.value, bottom.value]) if (el) el.pointerEvents = false;
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

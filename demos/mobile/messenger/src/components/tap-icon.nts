@@ -1,0 +1,47 @@
+<template>
+    <section ref="face" class="shrink-0" style="width: 44, height: 44, cursor: 'pointer'"></section>
+</template>
+
+<script setup lang="ts">
+    import { drawIcon } from "../design/art.ts";
+    import { painted } from "../design/painted.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { useAppStore } from "../store.ts";
+
+    /*
+        An icon that is 44 points wide for a finger, whatever its size. |filled|: over a disc of the accent.
+        The buttons of the UI kit are for the ones that have a text.
+    */
+    const props = defineProps({
+        icon: { type: String, default: "" },
+        size: { type: Number, default: 23 },
+        tint: { type: String, default: "" },
+        filled: { type: Boolean, default: false },
+        disabled: { type: Boolean, default: false }
+    });
+    const emit = defineEmits(["press"]);
+    const store = useAppStore();
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx) => {
+        const { palette } = store;
+        ctx.save();
+        ctx.globalAlpha = props.disabled ? 0.35 : 1;
+        if (props.filled) {
+            ctx.fillStyle = palette.accent;
+            ctx.fillRect(3, 3, 38, 38, 19);
+        }
+        drawIcon(ctx, props.icon, 22, 22, props.size, props.filled ? "#ffffff" : props.tint || palette.accent);
+        ctx.restore();
+    }, () => [props.icon, props.size, props.tint, props.filled, props.disabled, store.palette]);
+
+    onMounted(() => {
+        listenGestures(face.value!, {
+            tap: () => {
+                if (!props.disabled) {
+                    emit("press");
+                }
+            }
+        });
+    });
+</script>

@@ -1,0 +1,17 @@
+<template>
+    <section class="toast" n-if="store.toast">
+        <span class="message">{{ store.toast }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGroove } from "../store.ts";
+
+    const store = useGroove();
+</script>
+
+<style>
+    toast: { alignSelf: "center", paddingLeft: 18, paddingRight: 18, height: 44, radius: 22, justifyContent: "center",
+             backgroundColor: "rgba(28, 28, 40, 0.96)", borderWidth: 1, borderColor: "rgba(232, 199, 122, 0.7)" },
+    message: { fontSize: 13, color: "#f1edfa", height: 18, whiteSpace: "nowrap" }
+</style>

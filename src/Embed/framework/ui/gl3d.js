@@ -464,6 +464,7 @@ void main() {
                 }
             });
             c.scrollableY = this.wheelZoom;
+            c.touchAction = "none";
             c.on("scroll", (e) => {
                 c.scrollTop = 0;
                 const cam = this._cam;

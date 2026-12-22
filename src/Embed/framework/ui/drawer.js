@@ -31,6 +31,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this.style.position = "absolute";
             this.style.flexDirection = "column";
             this.coating = 30;
@@ -92,7 +93,7 @@
     UI.drawer = function(options = {}) {
         const side = options.side || "bottom";
         const vertical = side == "bottom" || side == "top";
-        const win = O.windowSize();
+        let win = O.windowSize();
         const size = options.size || (vertical ? Math.round(win.height * 0.45) : 380);
         const snaps = (options.snapPoints && options.snapPoints.length ? options.snapPoints : [1])
             .map((p) => Math.round(size * p)).sort((a, b) => a - b);
@@ -179,9 +180,21 @@
             raf = requestAnimationFrame(step);
         };
 
+        /* The window has another size (a phone that turns): the drawer keeps its own and goes along its side */
+        const fit = () => {
+            win = O.windowSize();
+            s.width = vertical ? win.width : size;
+            s.height = vertical ? size : win.height;
+            if (typeof options.body == "string") {
+                body.style.height = UI.wrapText(options.body, (vertical ? win.width : size) - 56, { fontSize: 14 }).length * 21;
+            }
+            place();
+        };
+
         const entry = O.open(backdrop, {
             inside: panel, modal: true, trapFocus: true,
             closeOnEscape: dismissible, closeOnOutside: dismissible,
+            onResize: fit,
             onClose: () => {
                 closing = true;
                 target = -40;
@@ -203,6 +216,8 @@
         let start = 0, samples = [];
         const ctl = {
             dragStart() {
+                /* It goes on closing : nothing would start it again */
+                if (closing) return;
                 stop();
                 start = shown;
                 samples = [{ t: Date.now(), v: shown }];
@@ -221,8 +236,8 @@
                 while (samples.length > 2 && t - samples[0].t > 100) samples.shift();
             },
             dragEnd() {
-                panel.style.cursor = "grab";
                 if (closing) return;
+                panel.style.cursor = "grab";
                 const a = samples[0], b = samples[samples.length - 1];
                 velocity = b && a && b.t > a.t ? (b.v - a.v) / (b.t - a.t) : 0;
                 /* Held still before the release : no throw */
@@ -292,36 +307,42 @@
             this.snapPoints = sp ? String(sp).split(/[ ,]+/).map(Number) : null;
         }
 
+        /* As a <ui-sheet> : the children of the tag are created in a detached column, which comes with open(),
+           so the n-for, n-if and bindings of a template go on */
+        createTree(children) {
+            this._body = UI.bodyOf(this, 12);
+            return this._body.createTree(children);
+        }
+
         onload() {
             super.onload();
             this._takeBody();
         }
 
+        /* Children a script added */
         _takeBody() {
-            if (this._body) return;
             const children = this.getChildren();
-            if (!children.length) return;
-            const body = new Elements.section({});
-            body.style.flexDirection = "column";
-            body.style.gap = 12;
-            for (const c of children) {
-                c.removeFromParent();
-                body.add(c);
+            if (children.length && !this._body) {
+                this._body = UI.bodyOf(this, 12);
             }
-            this._body = body;
+            for (const child of children) {
+                child.removeFromParent();
+                this._body.add(child);
+            }
+            return this._body;
         }
 
         get isOpen() { return !!this._handle; }
 
         open() {
             if (this._handle) return this._handle;
-            this._takeBody();
-            if (this._body && this._body.getParent()) this._body.removeFromParent();
+            const body = this._takeBody();
             this._handle = UI.drawer({
                 side: this.side, title: this.title, description: this.description,
                 size: this.size || undefined, dismissible: this.dismissible,
-                snapPoints: this.snapPoints, body: this._body,
+                snapPoints: this.snapPoints, body,
                 onClose: (value) => {
+                    body && body.getParent() && body.removeFromParent();
                     this._handle = null;
                     this.emit("close", { value });
                 }

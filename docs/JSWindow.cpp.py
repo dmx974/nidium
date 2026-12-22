@@ -261,6 +261,23 @@ EventDoc( "Window._ontextselect", "Function that is called when the system selec
                                                      ("end", "End of the selection", "integer")]), NO_Default, IS_Obligated ) ]
 )
 
+FieldDoc( "Window.openedURL", """The link the system gave the application to open (`nidium://...` on iOS : a link, or a QR code read by the camera of the phone), empty when there is none. It stays for an application that replaces this one with `document.run()` : who handles it sets it to an empty string.""",
+    SeesDocs( "Window.openurl" ),
+    [ExampleDoc( """if (window.openedURL.startsWith("nidium://notes/")) {
+    openNote(window.openedURL);
+    window.openedURL = "";
+}""" )],
+    IS_Static, IS_Public, IS_ReadWrite,
+    "string",
+    NO_Default
+)
+
+EventDoc( "Window.openurl", "Event fired when the system gives a link to open while the application runs.",
+    SeesDocs( "Window.openedURL" ),
+    NO_Examples,
+    [ParamDoc( "event", "Event object", ObjectDoc([ ("url", "The link", "string")]), NO_Default, IS_Obligated ) ]
+)
+
 FieldDoc( "Window.colorScheme", """`dark` when the system is in its dark appearance, `light` otherwise : what `prefers-color-scheme` asks in a standard application. `NIDIUM_COLOR_SCHEME=dark` (or `light`) says it in the place of the system.""",
     SeesDocs( "Window.colorschemechange" ),
     NO_Examples,

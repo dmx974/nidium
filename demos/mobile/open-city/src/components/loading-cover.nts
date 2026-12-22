@@ -1,0 +1,33 @@
+<template>
+    <section class="cover">
+        <section ref="face" class="face"></section>
+        <loading-bar n-if="store.phase === Phase.Loading" :style="{ left: 0, top: store.height - Math.max(store.insets.bottom, 12) - 124, width: '100%' }" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { Phase, useGame } from "../store.ts";
+    import { paintPoster } from "./poster.ts";
+
+    /* A poster of the island while it's made: the sun goes down on the sea as the work gets done */
+    const store = useGame();
+    /* Painted again when the sun moved enough to be seen */
+    const sun = computed((): number => Math.round(store.progress * 20) / 20);
+    const face = ref<NidiumElement | null>(null);
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => paintPoster(ctx, w, h, sun.value, store.step, store.phase === Phase.Failed);
+        watchEffect(() => {
+            void [sun.value, store.width, store.height, store.phase];
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" },
+    cover: { width: "100%", height: "100%" },
+    face: { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

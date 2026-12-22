@@ -1,0 +1,46 @@
+<template>
+    <section class="flex flex-col items-center justify-center" :style="{ width: 56, height: label ? 58 : 48, opacity: down ? 0.55 : 1 }"
+             @mousedown="down = true" @mouseup="down = false" @click.stop="tap()">
+        <section ref="face" style="width: 30, height: 30"></section>
+        <story-text n-if="label" :content="label" :room="56" :size="11.5" :weight="600" align="center" shaded="true" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+
+    /* An icon to touch, 48 points or more, with a word or a number under it. It isn't pressed by a swipe that starts on it */
+    const props = defineProps({
+        icon: { type: String, default: "" },
+        label: { type: String, default: "" },
+        tone: { type: String, default: "#ffffff" }
+    });
+    const emit = defineEmits(["tap"]);
+    const screen = useScreen();
+    const face = ref<NidiumElement | null>(null);
+    const down = ref<boolean>(false);
+
+    function tap(): void {
+        down.value = false;
+        if (!screen.gestures.axis) emit("tap");
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.coating = 6;
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+            ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+            ctx.shadowBlur = 6;
+            UI.drawIcon(ctx, props.icon, w / 2, h / 2, 27, props.tone);
+        };
+        watchEffect(() => {
+            void [props.icon, props.tone];
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexShrink: 0 }
+</style>

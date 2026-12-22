@@ -1,0 +1,48 @@
+<template>
+    <section :style="bar">
+        <section n-for="place in places" :key="place.label" class="flex flex-col items-center justify-center gap-0.5" :style="cell" @click.stop="go(place)">
+            <ui-icon :name="place.icon" size="22" :color="toneOf(place)"></ui-icon>
+            <story-text :content="place.label" :room="64" :size="10.5" :weight="600" align="center" :tone="toneOf(place)" />
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useScreen } from "../feed/screen.ts";
+    import { BAR, SIDE_BAR, useFeedStore } from "../store.ts";
+    import type { SheetId } from "../store.ts";
+
+    /* The places of the application: a bar at the bottom of a phone, at the left of a wide window */
+    interface Place { label: string; icon: string; sheet: SheetId | "" }
+
+    const places: Place[] = [
+        { label: "Feed", icon: "lucide:globe", sheet: "" },
+        { label: "Search", icon: "lucide:search", sheet: "search" },
+        { label: "Saved", icon: "lucide:bookmark", sheet: "saved" },
+        { label: "Sources", icon: "lucide:rss", sheet: "sources" }
+    ];
+    const store = useFeedStore();
+    const screen = useScreen();
+
+    const bar = computed((): NidiumElementStyle => {
+        const { insets, layout, height, width } = store;
+        const glass = { position: "relative", backgroundColor: "rgba(9, 10, 14, 0.78)", borderColor: "rgba(255, 255, 255, 0.07)", borderWidth: 1 };
+        return layout.wide
+            ? { ...glass, left: 0, top: 0, width: layout.left, height, paddingLeft: insets.left, paddingTop: insets.top + 52, flexDirection: "column", gap: 6 }
+            : { ...glass, left: -1, top: height - layout.bottom, width: width + 2, height: layout.bottom + 1, flexDirection: "row", justifyContent: "space-around" };
+    });
+    const cell = computed((): NidiumElementStyle => (store.layout.wide ? { width: SIDE_BAR, height: 56 } : { width: 76, height: BAR }));
+
+    function toneOf(place: Place): string {
+        return store.sheet == place.sheet ? "#ffffff" : "rgba(255, 255, 255, 0.55)";
+    }
+
+    function go(place: Place): void {
+        if (place.sheet) store.open(place.sheet);
+        else screen.toTop();
+    }
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: 0, height: 0 }
+</style>

@@ -1,0 +1,30 @@
+<template>
+    <section class="bar">
+        <pk-button theme="black" shape="key" :size="44" label="Rec" :checked="store.recording" color="#ff5d5d" @toggle="record($el)"></pk-button>
+        <pk-button n-for="r in rates" :key="r.rate" theme="black" shape="key" :size="44" :label="r.label" :checked="store.padRate === r.rate" color="#e8c77a" @toggle="choose(r.rate, $el)"></pk-button>
+    </section>
+    <drum-pads></drum-pads>
+</template>
+
+<script setup lang="ts">
+    import { useGroove } from "../store.ts";
+
+    const store = useGroove();
+    /* A pad hits once, or again and again for as long as it's held: that many times a step */
+    const rates = [{ rate: 0, label: "Hit" }, { rate: 1, label: "Hold" }, { rate: 2, label: "Roll 2" }, { rate: 4, label: "Roll 4" }];
+
+    function choose(rate: number, button: any): void {
+        store.padRate = rate;
+        nextTick(() => { button.checked = store.padRate === rate; });
+    }
+
+    function record(button: any): void {
+        store.toggleRecord();
+        nextTick(() => { button.checked = store.recording; });
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", flexGrow: 1, gap: 10 },
+    bar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 44 }
+</style>

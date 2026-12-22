@@ -1,0 +1,40 @@
+<template>
+    <section class="flex flex-col w-full gap-2.5">
+        <story-text content="Your X token" :room="room" :size="15" :weight="700" />
+        <story-text :content="about" :room="room" :size="12.5" :lines="6" :leading="1.4" tone="#9a9ca8" />
+        <section class="flex flex-row items-center w-full gap-2">
+            <ui-input type="password" :style="{ width: room - 92, height: 44 }" :placeholder="store.hasToken ? 'A token is kept' : 'Bearer token'" :value="typed" @input="typed = $event.value" @submit="keep()"></ui-input>
+            <ui-button style="width: 84, height: 44" :variant="typed ? 'default' : 'secondary'" @press="keep()">{{ typed || !store.hasToken ? "Keep" : "Forget" }}</ui-button>
+        </section>
+        <ui-input n-if="store.hasToken" :style="{ width: room, height: 44 }" icon="lucide:search" :value="query" @submit="newsroom.setQuery('x', $event.value)"></ui-input>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useNewsroom } from "../feed/newsroom.ts";
+    import { useFeedStore } from "../store.ts";
+
+    /* The token of X, which its API asks for: it goes to the private storage of the application, and to that API only */
+    defineProps({
+        room: { type: Number, default: 320 }
+    });
+    const store = useFeedStore();
+    const newsroom = useNewsroom();
+    const typed = ref<string>("");
+
+    const about = "X only answers applications that have a token. Paste the bearer token of your own developer account: "
+        + "it's kept in the private storage of this app on this device, and sent to api.x.com only. X may charge for what is read.";
+    const query = computed((): string => store.sources.find((source) => source.kind == "x")?.target || "");
+
+    /* Nothing typed: the one that is kept is forgotten */
+    function keep(): void {
+        if (!typed.value && !store.hasToken) return;
+        newsroom.setToken(typed.value);
+        UI.toast(typed.value ? "Token kept on this device" : "Token forgotten");
+        typed.value = "";
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

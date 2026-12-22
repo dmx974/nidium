@@ -1,0 +1,26 @@
+<!-- Export as PNG: full size or half, in the private storage or a folder of yours. -->
+<template>
+    <ui-sheet ref="sheet" side="bottom" size="240" title="Export">
+        <section class="flex flex-col w-full items-center gap-3 py-2">
+            <section class="flex flex-row w-full justify-center gap-2 h-11">
+                <ui-button variant="secondary" @press="exportPhoto(1)">Full size</ui-button>
+                <ui-button variant="outline" @press="exportPhoto(0.5)">Half size</ui-button>
+                <ui-button variant="ghost" @press="exportToFolder()">To a folder</ui-button>
+            </section>
+            <span class="w-full text-center text-xs text-zinc-400 h-4">{{ status }}</span>
+            <span class="w-full text-center text-[11px] text-zinc-600 h-4">The original is never touched.</span>
+        </section>
+    </ui-sheet>
+</template>
+
+<script setup lang="ts">
+    import { exportPhoto, exportToFolder } from "../editor/controller.ts";
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const sheet = ref<{ open(): void } | null>(null);
+    const status = computed((): string => store.exporting !== null
+        ? "Developing at full size " + Math.round(store.exporting * 100) + "%"
+        : store.exported ? "Saved " + store.exported.split("/").pop() : "PNG, developed again from the original.");
+    defineExpose({ open: () => sheet.value?.open() });
+</script>

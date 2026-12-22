@@ -289,6 +289,21 @@ Tests.register("File.writeSync", function(next) {
     f.rm();
 });
 
+/* "utf-8", the name everything else has for it, was latin1 until 2026-12-22 (the text of a .nts) */
+Tests.register("File utf-8 is utf8, read and written", function() {
+    var path = "File/file_encoding_test", text = "\u00e9 \u00b7 \u65e5\u672c";
+
+    ["utf8", "utf-8", "UTF-8"].forEach(function(name) {
+        var f = new File(path, { encoding: name });
+        f.openSync("w+");
+        f.writeSync(text);
+        f.closeSync();
+        Assert.strictEqual(File.readSync(path, { encoding: name }), text, name);
+        Assert.strictEqual(File.readSync(path, { encoding: "utf8" }), text, "written as " + name);
+        f.rmrf();
+    });
+});
+
 Tests.register("File.writeSync (no encoding)", function() {
     var f = new File("File/file_write_sync_no_encoding_test");
 

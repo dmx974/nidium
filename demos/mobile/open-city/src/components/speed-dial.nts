@@ -1,0 +1,51 @@
+<template>
+    <section ref="face" class="face" :style="place"></section>
+</template>
+
+<script setup lang="ts">
+    import { Shape } from "../physics/car-types.ts";
+    import { useGame } from "../store.ts";
+
+    /* The speed inside the revs. Drawn here: neither kit has a dial with its number, it's painted when one of them changes */
+    const store = useGame();
+    const face = ref<NidiumElement | null>(null);
+    const place = computed(() => {
+        const { x, y, r } = store.hud.speed;
+        return { left: x - r, top: y - r, width: 2 * r, height: 2 * r };
+    });
+    const FROM = Math.PI * 0.75, SWEEP = Math.PI * 1.5, STEPS = 20, RED = 17;
+
+    function paint(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+        const c = w / 2, r = c - 5;
+        ctx.fillStyle = "rgba(12, 16, 24, 0.50)";
+        ctx.beginPath(); ctx.arc(c, c, c, 0, Math.PI * 2, false); ctx.fill();
+        ctx.lineWidth = 5; ctx.lineCap = "butt";
+        /* One tick per step: lit up to the revs, red near the end */
+        for (let k = 0; k < STEPS; k++) {
+            const a = FROM + SWEEP * (k + 0.14) / STEPS;
+            ctx.strokeStyle = k < store.revs ? (k >= RED ? "#ff4a36" : "#ffb27a") : k >= RED ? "rgba(255, 74, 54, 0.35)" : "rgba(255, 255, 255, 0.18)";
+            ctx.beginPath(); ctx.arc(c, c, r, a, a + SWEEP * 0.72 / STEPS, false); ctx.stroke();
+        }
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ffffff"; ctx.fontFamily = UI.theme.fontFamilyStrong; ctx.fontSize = Math.round(w * 0.31);
+        ctx.fillText(String(store.speed), c, c - 2);
+        ctx.fontFamily = UI.theme.fontFamily; ctx.fontSize = 10; ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        ctx.fillText("km/h", c, c + w * 0.2);
+        ctx.fillStyle = "#ffb27a"; ctx.fontFamily = UI.theme.fontFamilyStrong; ctx.fontSize = 12;
+        ctx.fillText(store.craft == Shape.Heli ? store.altitude + " m" : store.craft == Shape.Boat ? (store.gear < 0 ? "R" : "") : store.gear < 0 ? "R" : String(store.gear), c, h - 11);
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.paint = paint;
+        watchEffect(() => {
+            void [store.speed, store.revs, store.gear, store.width, store.altitude, store.craft];
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    face: { position: "relative" }
+</style>

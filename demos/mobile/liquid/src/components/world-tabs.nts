@@ -1,0 +1,35 @@
+<template>
+    <section class="bar" :width="room">
+        <section ref="thumb" class="thumb" :width="tab" :left="3"></section>
+        <section n-for="(info, index) in infos" :key="info.id" class="tab" :width="tab" @click="store.setWorld(index)">
+            <span class="name" :width="tab" :color="index === store.world ? '#ffffff' : 'rgba(255, 255, 255, 0.58)'">{{ info.title }}</span>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { INFOS, useLiquidStore } from "../store.ts";
+    import { glide } from "./motion.ts";
+
+    /* The worlds. A swipe across the screen changes them too, the thumb then follows */
+    const props = defineProps({ room: { type: Number, default: 320 } });
+    const store = useLiquidStore();
+    const infos = INFOS;
+    const thumb = ref<NidiumElement | null>(null);
+    const tab = computed((): number => (props.room - 6) / infos.length);
+
+    const follow = (duration: number): void => glide(thumb.value, { translateX: store.world * tab.value }, duration);
+    watch(() => store.world, () => {
+        window.haptic("selection");
+        follow(380);
+    });
+    watch(tab, () => follow(1));
+    onMounted(() => follow(1));
+</script>
+
+<style>
+    bar: { flexDirection: "row", height: 44, padding: 3, radius: 22, backgroundColor: "rgba(0, 0, 0, 0.26)" },
+    thumb: { position: "relative", top: 3, height: 38, radius: 19, backgroundColor: "rgba(255, 255, 255, 0.16)" },
+    tab: { height: 38, cursor: "pointer" },
+    name: { height: 38, lineHeight: 38, textAlign: "center", fontSize: 14, fontFamily: "system-ui", fontWeight: 500 }
+</style>

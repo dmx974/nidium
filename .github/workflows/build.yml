@@ -249,6 +249,11 @@ jobs:
         timeout-minutes: 10
         run: tools/ci/run.sh dom-interact ${{ matrix.display }} tests/dom/run.sh interact
 
+      - name: An application replaced in its window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: tools/ci/run.sh replace ${{ matrix.display }} tests/replace/run.sh
+
       - name: Logs
         if: ${{ always() }}
         uses: actions/upload-artifact@v7

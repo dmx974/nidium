@@ -258,6 +258,10 @@ Object.defineProperty(globalThis, "__nidiumPreload", {
     value: function(options, lst) {
         if (options.dom == "none") {
             bare();
+            /* The control channel of agents and tools, when it's asked for (--control) */
+            if (process.argv.some((arg) => String(arg).startsWith("--control"))) {
+                require("RemoteInput").autoStart();
+            }
             return;
         }
 

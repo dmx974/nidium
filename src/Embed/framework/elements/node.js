@@ -413,10 +413,14 @@
             this.__mousetimer__.remove();
         }
 
-        if (this.__mousehold__ && dist<10) {
-            this.fireEvent("holdend", e);
+        if (this.__mousehold__) {
+            /* Also when it moved since : the next press isn't a long one */
             this.__mousehold__ = false;
-            return;
+
+            if (dist < 10) {
+                this.fireEvent("holdend", e);
+                return;
+            }
         }
         /*
             A press that was taken back (e.cancelled : the finger that made it scrolls what is

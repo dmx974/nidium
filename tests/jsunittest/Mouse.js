@@ -462,6 +462,64 @@ Tests.registerAsync("Mouse a finger scrolls what scrolls under it, and its press
 }, 5000);
 
 /*
+    A knob takes the wheel, so it's scrollable, and is dragged up and down : with touchAction "none" its
+    drag isn't taken for a scroll. |action| on what is in a list, which a finger goes up on.
+*/
+function MouseDragUp(action, scrollable, next, end) {
+    var box = MouseCanvas(document.canvas, 20, 20, 100, 100);
+    var content = new Canvas(100, 400), knob = new Canvas(100, 100);
+    var got = [], moves = 0;
+
+    box.overflow = false;
+    box.scrollableY = true;
+    box.add(content);
+    content.add(knob);
+    knob.touchAction = action;
+    knob.scrollableY = scrollable;
+    knob.on("mousedown", function() { got.push("down"); });
+    knob.on("mousemove", function() { moves++; });
+    // (on the list : what it scrolled is under the finger by then)
+    box.on("mouseup", function(e) { got.push(e.cancelled === true ? "cancelled" : "up"); });
+
+    // (the canvases are found where a frame placed them)
+    var steps = [function() {}, function() { window.touch("start", 1, 60, 100); }];
+
+    [90, 80, 70, 60, 50, 40].forEach(function(y) {
+        steps.push(function() { window.touch("move", 1, 60, y); });
+    });
+    steps.push(function() { window.touch("end", 1, 60, 40); });
+
+    MouseSteps(steps, function() {
+        var scrolled = box.scrollTop;
+
+        // What was thrown is stopped
+        window.touch("start", 1, 60, 100);
+        window.touch("end", 1, 60, 100);
+
+        setTimeout(function() {
+            box.removeFromParent();
+            end(got.slice(0, 2).join(" "), moves, scrolled);
+            next();
+        }, 100);
+    });
+}
+
+Tests.registerAsync("Mouse touchAction none : a finger drags what takes the wheel", function(next) {
+    MouseDragUp("none", true, next, function(got, moves, scrolled) {
+        Assert.equal(got, "down up", "the press is kept until the finger lifts");
+        Assert.ok(moves >= 6, "with every move : " + moves);
+        Assert.equal(scrolled, 0, "the list around doesn't scroll");
+    });
+}, 5000);
+
+Tests.registerAsync("Mouse touchAction pan-y : a finger that goes up scrolls the list around", function(next) {
+    MouseDragUp("pan-y", false, next, function(got, moves, scrolled) {
+        Assert.equal(got, "down cancelled");
+        Assert.ok(scrolled > 20, "scrolled by the finger : " + scrolled);
+    });
+}, 5000);
+
+/*
     What scrolls takes a gesture along the axis it scrolls only : a finger that goes sideways on what is
     in a list (a slider) is a drag of it. Until 2026-12-21 the list took it, scrolled by nothing, and the
     press was let go (seen in the simulator of iOS).
@@ -632,6 +690,25 @@ Tests.registerAsync("Mouse the top of the safe area is out of the application, a
         next();
     });
 }, 4000);
+
+Tests.registerAsync("Mouse a link the system opens is told, and kept until it's read", function(next) {
+    const got = [];
+    const told = (e) => got.push(e.url);
+
+    Assert.equal(window.openedURL, "", "nothing opened yet");
+    window.addEventListener("openurl", told);
+    window._systemEvent("openurl", "nidium://tests/one?a=1");
+
+    setTimeout(() => {
+        window.removeEventListener("openurl", told);
+        const kept = window.openedURL;
+        window.openedURL = "";
+        Assert.equal(got.join(), "nidium://tests/one?a=1", "the event, once");
+        Assert.equal(kept, "nidium://tests/one?a=1", "kept for the application that starts next");
+        Assert.equal(window.openedURL, "", "forgotten once it was followed");
+        next();
+    }, 50);
+}, 2000);
 
 Tests.register("Mouse the bars of a phone are kept where there are none, and nothing vibrates", function() {
     var was = [window.statusBarText, window.statusBarHidden, window.homeIndicatorHidden, window.edgeGesturesDeferred];

@@ -1,0 +1,57 @@
+<!-- Color grading: a wheel per tone (an XY pad), then split toning. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-2">
+        <ui-tabs variant="pills" :value="store.zone" @input="store.zone = $event.value">
+            <ui-tab value="shadows" label="Shadows"></ui-tab>
+            <ui-tab value="mids" label="Mids"></ui-tab>
+            <ui-tab value="highs" label="Highs"></ui-tab>
+            <ui-tab value="split" label="Split"></ui-tab>
+        </ui-tabs>
+        <section n-if="store.zone != 'split'" class="flex flex-row w-full justify-center items-center gap-5 h-[168px]">
+            <pk-xy theme="glass" accent="#ffb547" w="156" h="156" :x="pad.x" :y="pad.y" @input="tint($event)" @commit="store.commit('Grading')"></pk-xy>
+            <pk-fader theme="glass" accent="#ffb547" length="130" thickness="44" label="Light" min="-100" max="100" step="1" decimals="0" defaultValue="0" bipolar="true" :value="pad.l" @input="lift($event.value)" @commit="store.commit('Grading')"></pk-fader>
+        </section>
+        <section n-else class="flex flex-row flex-wrap w-full justify-center gap-x-3 h-[168px]">
+            <section n-for="k in splits" :key="k.key" class="w-[96px] h-[82px] items-center justify-center">
+                <pk-knob theme="glass" accent="#ffb547" size="46" :label="k.label" :min="k.min" :max="k.max" step="1" decimals="0" :defaultValue="k.def" :bipolar="k.min < 0" :value="store.settings.split[k.key]" @input="split(k.key, $event.value)" @commit="store.commit('Split toning')"></pk-knob>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import type { Split, Wheel, Zone } from "../model/settings.ts";
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const splits: { key: keyof Split; label: string; min: number; max: number; def: number }[] = [
+        { key: "shadowHue", label: "Dark hue", min: 0, max: 360, def: 215 },
+        { key: "shadowAmount", label: "Darks", min: 0, max: 100, def: 0 },
+        { key: "balance", label: "Balance", min: -100, max: 100, def: 0 },
+        { key: "highHue", label: "Light hue", min: 0, max: 360, def: 40 },
+        { key: "highAmount", label: "Lights", min: 0, max: 100, def: 0 }
+    ];
+    /* The pad goes from 0 to 1, a wheel from -1 to 1 around its neutral centre */
+    const pad = computed((): Wheel => {
+        const wheel = store.settings.grade[store.zone == "split" ? "shadows" : store.zone];
+        return { x: (wheel.x + 1) / 2, y: (wheel.y + 1) / 2, l: wheel.l };
+    });
+    function tint(e: { x: number; y: number }): void {
+        const zone = store.zone as Zone;
+        store.edit((s) => {
+            s.grade[zone].x = e.x * 2 - 1;
+            s.grade[zone].y = e.y * 2 - 1;
+        });
+    }
+    function lift(value: number): void {
+        const zone = store.zone as Zone;
+        store.edit((s) => { s.grade[zone].l = value; });
+    }
+    function split(key: keyof Split, value: number): void {
+        store.edit((s) => { s.split[key] = value; });
+    }
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

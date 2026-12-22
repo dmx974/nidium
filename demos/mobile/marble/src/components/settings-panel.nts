@@ -1,0 +1,29 @@
+<template>
+    <!-- The controls of the audio demos (demos/audio/lib/plugin-ui.js) -->
+    <section class="flex flex-row w-full items-center justify-between" style="height: 108">
+        <pk-knob label="Tilt" theme="glass" size="52" min="0.5" max="1.8" :accent="accent" :value="store.settings.sensitivity"
+            @input="session.setSensitivity($event.value)"></pk-knob>
+        <pk-knob label="Volume" theme="glass" size="52" min="0" max="1" :accent="accent" :value="store.settings.volume"
+            @input="session.setVolume($event.value)"></pk-knob>
+        <pk-switch label="Picture" theme="glass" size="24" options="Auto|High|Low" positions="3" :accent="accent" :index="quality"
+            @input="session.setQuality(QUALITIES[$event.value])"></pk-switch>
+        <pk-button label="Sound" theme="glass" size="44" shape="square" :color="accent" :checked="!store.settings.muted"
+            @toggle="session.toggleMute()"></pk-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { THEMES } from "../render/themes.ts";
+    import type { Quality } from "../game/progress.ts";
+
+    const QUALITIES: Quality[] = ["auto", "high", "low"];
+    const session = useSession();
+    const store = session.store;
+    const accent = computed((): string => THEMES[store.theme].accent);
+    const quality = computed((): number => QUALITIES.indexOf(store.settings.quality));
+</script>
+
+<style>
+    ":host": { flexDirection: "column", width: "100%", flexShrink: 0 }
+</style>

@@ -68,6 +68,9 @@ public:
 protected:
 
     NIDIUM_DECL_JSCALL(run);
+    /* To the application that ran this one with run() : false when there is none */
+    bool JS_back(v8::Isolate *cx);
+    bool JS_canGoBack(v8::Isolate *cx);
     /* A frame is running (see Context::isInFrame()) */
     NIDIUM_DECL_JSGETTER(inFrame);
     NIDIUM_DECL_JSCALL(showFPS);

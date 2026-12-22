@@ -734,8 +734,7 @@ function openFile() {
     try {
         window.openFileDialog(["wav", "mp3", "flac", "ogg", "aac", "m4a", "opus"], (files) => {
             if (!files || !files.length) return;
-            const f = files[0];
-            loadFile(typeof f == "string" ? f : (f.path || f.name || String(f)));
+            loadFile(files[0].filename);
             useSource("file");
         });
     } catch (e) {

@@ -45,6 +45,12 @@ class UIKitUIInterface;
 - (void)tellSize;
 /* At each frame : the window follows the keyboard of the screen while it moves (window.keyboardResize) */
 - (void)keyboardStep;
+/* At each frame : the window has the size the view is shown with while the phone turns */
+- (void)turnStep;
+/* The view goes from a size to another */
+@property (nonatomic, readonly) BOOL turns;
+/* Gives what the system covers of the window (env(safe-area-inset-*)) */
+- (void)tellInsets;
 /* Gives the application whether the system is dark (prefers-color-scheme) */
 - (void)tellColorScheme;
 /* The keyboard moves, and the window with it */

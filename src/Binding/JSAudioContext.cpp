@@ -7,6 +7,7 @@
 #include "Binding/JSAudioContext.h"
 #include "Binding/JSAudioNode.h"
 #include "Binding/JSAudioNodeDSP.h"
+#include "Binding/JSAudioNodeSoundEngine.h"
 #ifndef NIDIUM_NO_CTYPES
 #include "Binding/JSCTypes.h"
 #endif
@@ -169,6 +170,14 @@ bool JSAudioContext::JS_createNode(v8::Isolate *cx, JSCallArgs &args)
                 = new JSAudioNodeStereoEnhancer(cx, in, out);
             node    = tmp;
             nodeObj = tmp->getJSObject();
+        } else if (strcmp("sound-engine", cname.ptr()) == 0) {
+            if (in != 0 || out != 2) {
+                JSUtils::ReportError(cx, "A sound-engine node has no input and 2 outputs");
+                return false;
+            }
+            JSAudioNodeSoundEngine *tmp = new JSAudioNodeSoundEngine(cx, out);
+            node                        = tmp;
+            nodeObj                     = tmp->getJSObject();
         } else if (JSAudioNodeDSP::IsType(cname.ptr())) {
             AV::AudioNodeDSP *dsp
                 = AV::AudioNodeDSP::Create(cname.ptr(), in, out, m_Audio);

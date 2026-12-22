@@ -7,6 +7,7 @@
 #include "Binding/JSAudio.h"
 #include "Binding/JSAudioNode.h"
 #include "Binding/JSAudioNodeDSP.h"
+#include "Binding/JSAudioNodeSoundEngine.h"
 #include "Binding/JSMIDI.h"
 
 using namespace Nidium::AV;
@@ -46,6 +47,8 @@ void JSAudio::RegisterAllObjects(v8::Isolate *cx)
     JSAudioNodeSource::RegisterObject(cx);
     JSAudioNodeTarget::RegisterObject(cx);
     JSAudioNodeDSP::RegisterObject(cx);
+    JSAudioNodeSoundEngine::RegisterObject(cx);
+    JSSoundEngine::RegisterObject(cx);
     JSMIDI::RegisterObject(cx);
     JSMIDIInput::RegisterObject(cx);
 }

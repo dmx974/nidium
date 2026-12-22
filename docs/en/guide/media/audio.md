@@ -42,6 +42,7 @@ src.open("music.ogg");
 | `source` | plays a file or a stream: `open()`, `play()`, `pause()`, `stop()`, `position`, `duration`, `metadata` | |
 | `custom-source` | generates samples in JS, `play()`, `pause()`, `stop()` | yours |
 | `custom` | processes samples in JS | yours |
+| `sound-engine` | the procedural sounds of [`Sound`](sound.md), which makes and drives it | |
 | `gain` | multiplies | `gain` |
 | `delay` | an echo | `delay` (ms), `wet`, `feedback` |
 | `reverb`, `stereo-enhancer` | | `width` for the second one |

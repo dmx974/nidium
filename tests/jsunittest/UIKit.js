@@ -122,6 +122,56 @@ Tests.registerAsync("A sheet keeps out of what the system covers, and in the win
     }, 50);
 }, 5000);
 
+/* What another application ran (a home screen, document.run()) can go back to it ; the runner of the tests was started alone */
+Tests.register("An application nothing ran has nowhere to go back to", function() {
+    Assert.strictEqual(document.canGoBack(), false);
+    Assert.strictEqual(document.back(), false);
+    Assert.strictEqual(require("BackButton").show(), null, "no button");
+});
+
+/* A phone that turns with a panel open: what is open had the size of the window it was opened in */
+Tests.registerAsync("What is open follows the size of the window", function(next) {
+    const width = window.innerWidth, height = window.innerHeight;
+    const sheet = UI.sheet({ side: "right", size: 200, title: "Sheet" });
+    const drawer = UI.drawer({ side: "bottom", size: 120, title: "Drawer" });
+    const dialog = UI.dialog({ width: 440, title: "Dialog", body: "A text that takes a few lines in a narrow window. ".repeat(4) });
+    const command = UI.command([{ label: "One" }]);
+    const open = [sheet, drawer, dialog, command];
+
+    const check = (w, h) => {
+        const size = (el) => { const d = el.getDimensions(); return [d.left, d.top, d.width, d.height].map(Math.round).join(); };
+        Assert.equal(size(sheet.backdrop), [0, 0, w, h].join(), "the backdrop");
+        Assert.equal(size(sheet.panel), [w - 200, 0, 200, h].join(), "the sheet");
+        const d = drawer.panel.getDimensions();
+        Assert.equal([d.left, Math.round(d.top), d.width, d.height].join(), [0, h - 120, w, 120].join(), "the drawer");
+        const card = dialog.card.getDimensions();
+        Assert.equal(card.width, Math.min(440, w - 32), "the dialog fits in the window");
+        Assert(Math.abs(card.left + card.width / 2 - w / 2) <= 1, "the dialog is in the middle");
+        Assert.equal(command.panel.getDimensions().width, Math.min(580, w - 32), "the palette");
+    };
+
+    setTimeout(() => {
+        try {
+            check(width, height);
+            window.setSize(402, 700);
+        } catch (e) {
+            open.forEach((o) => o.close());
+            next();
+            throw e;
+        }
+        setTimeout(() => {
+            try {
+                Assert.equal(window.innerWidth, 402, "the window is narrow");
+                check(402, 700);
+            } finally {
+                open.forEach((o) => o.close());
+                window.setSize(width, height);
+                setTimeout(next, 500);
+            }
+        }, 200);
+    }, 1500);
+}, 8000);
+
 /*
     The files of the kit are loaded when something they add is read: the table of
     framework/ui/index.js must list every tag and every name of UI that a file adds.
@@ -1959,6 +2009,53 @@ function typeText(text) {
     window._ontextinput({ val: text });
 }
 
+Tests.registerAsync("UIKit input : the clipboard and a text being composed", function(next) {
+    const id = name("field"), get = document.getPasteBuffer, set = document.setPasteBuffer;
+    wideCreate(`<ui-input id="${id}" value="one two"></ui-input>`, function(container) {
+        const field = find(container, id);
+        let board = "";
+
+        /* The clipboard of the system is never touched : stubs */
+        document.getPasteBuffer = () => board;
+        document.setPasteBuffer = (text) => { board = text; };
+        try {
+            UI.focus(field);
+            field.select(0, 3);
+            field.onKeyDown({ keyCode: 67, metaKey: true });
+            Assert.equal(board + "|" + field.value, "one|one two", "copied");
+            field.select(3, 7);
+            field.onKeyDown({ keyCode: 88, ctrlKey: true });
+            Assert.equal(board + "|" + field.value, " two|one", "cut");
+            field.onKeyDown({ keyCode: 86, ctrlKey: true });
+            Assert.equal(field.value, "one two", "pasted");
+            field.type = "password";
+            board = "";
+            field.selectAll();
+            field.onKeyDown({ keyCode: 67, metaKey: true });
+            Assert.equal(board, "", "a password isn't copied");
+            field.type = "text";
+
+            field.select(3, 7);
+            window._ontextedit({ val: "´", start: 1 });
+            Assert.equal(field.value, "one´", "composed in place of the selection");
+            window._ontextedit({ val: "に", start: 1 });
+            Assert.equal(field.value, "oneに", "the next step replaces it");
+            window._ontextedit({ val: "", start: 0 });
+            typeText("é");
+            Assert.equal(field.value, "oneé", "then typed");
+            window._ontextedit({ val: "x", start: 1 });
+            typeText("y");
+            Assert.equal(field.value, "oneéy", "typed without an end");
+        } finally {
+            document.getPasteBuffer = get;
+            document.setPasteBuffer = set;
+            UI.blur();
+            container.removeFromParent();
+        }
+        next();
+    });
+}, 4000);
+
 Tests.registerAsync("UIKit input-otp : click, typing, Backspace, paste", function(next) {
     const id = name("otp");
     wideCreate(`<ui-input-otp id="${id}" length="6" separator="3"></ui-input-otp>`, function(container) {
@@ -2126,6 +2223,44 @@ Tests.registerAsync("UIKit tree : 10 000 nodes, wheel, keys, clicks and lazy chi
         });
     });
 }, 5000);
+
+Tests.registerAsync("UIKit drawer : a finger on one that closes doesn't keep it", function(next) {
+    const d = UI.drawer({ side: "bottom", size: 200, title: "Drawer" });
+
+    setTimeout(() => d.close(), 400);
+    setTimeout(() => { d.ctl.dragStart(); d.ctl.dragEnd(); }, 440);
+    setTimeout(() => {
+        const left = !!d.backdrop.getParent();
+
+        left && d.backdrop.removeFromParent();
+        Assert(!left, "it went on closing");
+        next();
+    }, 1200);
+}, 5000);
+
+Tests.registerAsync("The click after a long press that moved isn't lost", function(next) {
+    const box = Elements.Create("section", { style: "position: 'absolute', left: 20, top: 20, width: 200, height: 60" });
+    let clicks = 0;
+
+    document.canvas.add(box);
+    box.on("click", () => clicks++);
+    const wait = (n) => Array.from({ length: n }, () => () => {});
+    MouseSteps([
+        ...wait(2),
+        () => window.simulateMouse("down", 40, 40),
+        ...wait(26),
+        () => window.simulateMouse("move", 90, 40),
+        () => window.simulateMouse("up", 90, 40),
+        ...wait(2),
+        () => window.simulateMouse("down", 60, 40),
+        () => window.simulateMouse("up", 60, 40),
+        ...wait(3)
+    ], () => {
+        box.removeFromParent();
+        Assert.equal(clicks, 1);
+        next();
+    });
+}, 6000);
 
 Tests.registerAsync("UIKit drawer : a slow drag snaps, a throw dismisses", function(next) {
     const d = UI.drawer({ side: "bottom", size: 400, snapPoints: [0.5, 1], title: "Drawer" });
@@ -3133,6 +3268,28 @@ Tests.registerAsync("UIKit a finger that lifted leaves nothing hovered, the mous
         });
     });
 }, 4000);
+
+// }}}
+// {{{ QR code
+
+// What decoders read back (the ones of macOS, when it was written) : a number per matrix
+function modules(text) {
+    const m = UI.qrMatrix(text);
+    let hash = 0x811c9dc5;
+    for (let y = 0; y < m.size; y++) {
+        for (let x = 0; x < m.size; x++) {
+            hash = Math.imul(hash ^ (m.get(x, y) ? 1 : 0), 0x01000193) >>> 0;
+        }
+    }
+    return m.size + ":" + hash.toString(16);
+}
+
+Tests.register("UIKit a QR code has the modules decoders read", function() {
+    Assert.equal(modules("nidium"), "21:f7bd8325", "version 1");
+    Assert.equal(modules("https://example.com/?q=\u00e9\u20ac"), "29:2bc282f9", "UTF-8");
+    Assert.equal(modules("0123456789abcdef".repeat(20)), "69:b215a23b", "with the number of its version, and blocks of two lengths");
+    Assert.throws(() => UI.qrMatrix("x".repeat(2332)), "more than a code holds");
+});
 
 // }}}
 

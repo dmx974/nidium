@@ -56,6 +56,11 @@ public:
     static MetalContext *Create(void *host, void *view);
     /* The window has another view (a scene of iOS that was connected again) : the layer moves into it */
     void setHost(void *host, void *view);
+    /*
+        The images have this size, in points, and not the one of the host : while the host goes from a
+        size to another (a phone that turns), its layer already says the last one. 0 : the host's
+    */
+    void setImageSize(float width, float height);
     ~MetalContext() override;
 
     /* See WindowRenderer */
@@ -118,6 +123,7 @@ private:
     void *m_View    = nullptr;
     void *m_Host    = nullptr;
     void *m_Layer   = nullptr;
+    float m_ImageWidth = 0, m_ImageHeight = 0;
     void *m_Device  = nullptr;
     void *m_Queue   = nullptr;
 

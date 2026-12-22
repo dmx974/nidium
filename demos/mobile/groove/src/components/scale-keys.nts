@@ -1,0 +1,115 @@
+<template>
+    <section ref="dots" class="dots" :width="keyWidth * 8"></section>
+    <pk-keyboard ref="board" theme="black" :low="low" :keys="13" :key-width="keyWidth" :key-height="keyHeight" :accent="color" @noteon="press($event.note, $event.velocity)" @noteoff="lift($event.note)"></pk-keyboard>
+</template>
+
+<script setup lang="ts">
+    import { send } from "../audio/bridge.ts";
+    import { boot, song } from "../audio/session.ts";
+    import { degreeOf, noteOf, SCALES } from "../audio/theory.ts";
+    import { BASS, TEXTURE, TRACKS } from "../data/tracks.ts";
+    import { useGroove } from "../store.ts";
+    import { addSurface } from "../ui/fingers.ts";
+
+    /*
+        One octave of keys locked to the scale: a key that is out of it plays the closest note that is
+        in it, the dots over the keys say which are. |octave| is 0 for the lower keyboard, 1 above.
+    */
+    const props = defineProps({ octave: { type: Number, default: 0 }, keyWidth: { type: Number, default: 46 },
+        keyHeight: { type: Number, default: 120 } });
+    const store = useGroove();
+    const board = ref<any>(null);
+    const dots = ref<NidiumElement | null>(null);
+    let nextId = 5000;
+    const sounding = new Map<number, number>();
+
+    /* The C under the root of the sound that is played, in MIDI */
+    const base = (): number => {
+        if (store.keyTarget === TEXTURE) return 60;
+        const s = store.song();
+        return 12 * Math.floor((s.root + 12 * s.sound[store.keyTarget].octave) / 12);
+    };
+    const low = computed(() => base() + 12 * (props.octave - (store.keyTarget === TEXTURE ? 1 : 0)));
+    const color = computed(() => TRACKS[store.keyTarget].color);
+
+    function degree(note: number): number {
+        if (store.keyTarget === TEXTURE) return note - 60;
+        const s = song();
+        return degreeOf(s.root + 12 * s.sound[store.keyTarget].octave, s.scale, note);
+    }
+
+    function press(note: number, velocity: number): void {
+        if (!boot()) return;
+        const id = ++nextId;
+        sounding.set(note, id);
+        send({ t: "noteOn", track: store.keyTarget, degree: degree(note), chord: store.keyChord,
+            vel: 0.6 + velocity * 0.4, slide: store.keySlide, id });
+        if (store.haptics) window.haptic?.("light", 0.6);
+    }
+
+    function lift(note: number): void {
+        const id = sounding.get(note);
+        if (id === undefined) return;
+        sounding.delete(note);
+        send({ t: "noteOff", id });
+    }
+
+    /* {{{ Fingers: each holds its key, and slides from one to the next */
+    const fingers = new Map<number | string, number>();
+
+    function keyAt(x: number, y: number): { note: number; h: number } | null {
+        const keyboard = board.value;
+        return PluginUI.draw.keyAt(keyboard.keyLayout, x, y);
+    }
+
+    function play(x: number, y: number, id: number | string): void {
+        const key = keyAt(x, y), held = fingers.get(id);
+        if (!key || key.note === held) return;
+        fingers.set(id, key.note);
+        /* The new note first: the bass glides from the one still held */
+        board.value.noteOn(key.note, Math.max(0.05, Math.min(1, 0.3 + 0.7 * y / key.h)));
+        if (held !== undefined) board.value.noteOff(held);
+    }
+
+    function release(_x: number, _y: number, id: number | string): void {
+        const held = fingers.get(id);
+        fingers.delete(id);
+        if (held !== undefined) board.value.noteOff(held);
+    }
+    /* }}} */
+
+    function paintDots(ctx: CanvasRenderingContext2D, _w: number, h: number): void {
+        const keyboard = board.value;
+        if (!keyboard) return;
+        const s = store.song(), scale = SCALES[s.scale];
+        for (const key of keyboard.keyLayout.keys) {
+            const inScale = store.keyTarget === TEXTURE || scale.includes(((key.note - s.root) % 12 + 12) % 12);
+            if (!inScale) continue;
+            const tonic = store.keyTarget !== TEXTURE && ((key.note - s.root) % 12 + 12) % 12 === 0;
+            ctx.fillStyle = tonic ? "#ffffff" : color.value;
+            ctx.beginPath();
+            ctx.arc(key.x + key.w / 2, h / 2, tonic ? 3.5 : 2.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    let remove = () => {};
+    onMounted(() => {
+        remove = addSurface({ element: board.value, down: play, move: play, up: release, mouse: false });
+        const el = dots.value!;
+        el.paint = paintDots;
+        watchEffect(() => {
+            void [store.revision, store.keyTarget, props.keyWidth, low.value];
+            el.requestPaint();
+        });
+    });
+    onUnmounted(() => {
+        remove();
+        for (const note of [...sounding.keys()]) lift(note);
+    });
+</script>
+
+<style>
+    ":host": { flexDirection: "column", alignItems: "center" },
+    dots: { height: 12 }
+</style>

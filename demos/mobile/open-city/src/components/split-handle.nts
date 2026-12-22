@@ -1,0 +1,31 @@
+<template>
+    <section class="line" :style="{ left: x - 1, top: 0, height: store.height }"></section>
+    <section class="grip" :style="{ left: x - 22, top: middle }" @mousedown="slide($event)">
+        <ui-icon name="ion-arrow-swap" :size="22" color="#1b120c"></ui-icon>
+    </section>
+    <span class="tag" :style="{ left: x - 84, top: middle + 10 }">Drawn</span>
+    <span class="tag" :style="{ left: x + 28, top: middle + 10 }">Rebuilt</span>
+    <ui-button variant="secondary" size="icon" icon="ion-close-round" class="close" :style="{ left: x - 22, top: middle + 56 }" @press="session.setSplit(-1)"></ui-button>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { useGame } from "../store.ts";
+
+    /* What the scene is drawn in on the left, what is made of it on the right. The game goes on under it */
+    const store = useGame(), session = useSession();
+    const x = computed((): number => Math.round(store.split * store.width));
+    const middle = computed((): number => Math.round(store.height * 0.42));
+
+    function slide(e: NidiumMouseEvent): void {
+        const from = store.split;
+        UI.drag(e, (dx: number) => session.setSplit(Math.min(0.94, Math.max(0.06, from + dx / store.width))));
+    }
+</script>
+
+<style>
+    line: { position: "relative", width: 2, backgroundColor: "#ffffff", pointerEvents: false },
+    grip: { position: "relative", width: 44, height: 44, radius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "#ffb27a", touchAction: "none" },
+    tag: { position: "relative", width: 56, height: 24, lineHeight: 24, radius: 8, fontSize: 12, fontWeight: 700, textAlign: "center", color: "#ffffff", backgroundColor: "rgba(12, 16, 24, 0.6)" },
+    close: { position: "relative", width: 44, height: 44 }
+</style>

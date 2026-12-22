@@ -411,6 +411,14 @@ static const CFTimeInterval kCaughtAfter = 0.15;
     BOOL m_KeyboardMoves;
     /* Its animation is there (it starts after the notification, a frame may come before) */
     BOOL m_KeyboardStarted;
+    /*
+        A rotation (or a window of an iPad that gets another size) : UIKit gives the view its last size
+        at once and animates it. The size and what the system covers when it started, and whether it
+        goes on (turnStep)
+    */
+    BOOL m_Turns;
+    CGSize m_TurnFrom, m_TurnTo, m_Size;
+    UIEdgeInsets m_InsetsFrom, m_Insets;
 }
 
 @synthesize ui;
@@ -593,9 +601,105 @@ static const CFTimeInterval kCaughtAfter = 0.15;
     }
 
     if (self.ui) {
+        [self startTurn];
         [self tellSize];
-        [self safeAreaInsetsDidChange];
+        [self tellInsets];
     }
+}
+
+/* The animations of the size of the view (UIKit adds one per change, on top of the others) */
+- (NSArray<NSString *> *)sizeAnimations
+{
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+
+    for (NSString *key in self.layer.animationKeys) {
+        CAAnimation *animation = [self.layer animationForKey:key];
+
+        if ([animation isKindOfClass:[CAPropertyAnimation class]]
+            && [((CAPropertyAnimation *)animation).keyPath hasPrefix:@"bounds"]) {
+            [keys addObject:key];
+        }
+    }
+
+    return keys;
+}
+
+/*
+    The view has another size, inside the animation of a rotation : the application is given every size
+    in between (turnStep), as when the edge of a window is dragged on a desktop. The layer nidium draws
+    in is animated as the view is, so the last image drawn always fills it, whatever a frame costs
+*/
+- (void)startTurn
+{
+    if (CGSizeEqualToSize(self.bounds.size, m_Turns ? m_TurnTo : m_Size) || m_Size.width <= 0) {
+        return;
+    }
+
+    NSArray<NSString *> *keys = [self sizeAnimations];
+    CALayer *drawn            = self.layer.sublayers.firstObject;
+
+    if (keys.count == 0 || !drawn) {
+        return;
+    }
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    drawn.frame = self.layer.bounds;
+    [CATransaction commit];
+
+    for (NSString *key in keys) {
+        [drawn addAnimation:[self.layer animationForKey:key] forKey:key];
+    }
+
+    m_TurnFrom   = m_Size;
+    m_TurnTo     = self.bounds.size;
+    m_InsetsFrom = m_Insets;
+    m_Turns      = YES;
+    /* A frame that is drawn before the first step has the size the window still has, not the last one */
+    [self tellSize:m_TurnFrom];
+}
+
+- (BOOL)turns
+{
+    return m_Turns;
+}
+
+- (void)turnStep
+{
+    if (!m_Turns) {
+        return;
+    }
+
+    CALayer *now = self.layer.presentationLayer;
+
+    if ([self sizeAnimations].count > 0 && !now) {
+        /* Not shown yet */
+        return;
+    }
+
+    if ([self sizeAnimations].count == 0) {
+        /* It's where it goes */
+        m_Turns = NO;
+        [self tellSize];
+        [self tellInsets];
+
+        return;
+    }
+
+    CGSize to = self.bounds.size, from = m_TurnFrom, at = now.bounds.size;
+    CGFloat p = fabs(to.width - from.width) > fabs(to.height - from.height)
+                    ? (at.width - from.width) / (to.width - from.width)
+                    : (to.height == from.height ? 1 : (at.height - from.height) / (to.height - from.height));
+
+    p = MIN(MAX(p, 0), 1);
+
+    UIEdgeInsets a = m_InsetsFrom, b = self.safeAreaInsets;
+
+    [self tellSize:CGSizeMake(round(from.width + (to.width - from.width) * p),
+                              round(from.height + (to.height - from.height) * p))];
+    [self tellInsets:UIEdgeInsetsMake(round(a.top + (b.top - a.top) * p), round(a.left + (b.left - a.left) * p),
+                                      round(a.bottom + (b.bottom - a.bottom) * p),
+                                      round(a.right + (b.right - a.right) * p))];
 }
 
 /*
@@ -605,12 +709,20 @@ static const CFTimeInterval kCaughtAfter = 0.15;
 */
 - (void)tellSize
 {
+    if (!m_Turns) {
+        [self tellSize:self.bounds.size];
+    }
+}
+
+- (void)tellSize:(CGSize)size
+{
     UIKitUIInterface *ui = self.ui;
 
     if (ui) {
-        CGSize size = self.bounds.size;
-
-        ui->viewResized(static_cast<int>(size.width), static_cast<int>(MAX(size.height - m_Keyboard, 1)));
+        m_Size = size;
+        /* While it turns the images have the size that is shown, not the one the view already has */
+        ui->viewResized(static_cast<int>(size.width), static_cast<int>(MAX(size.height - m_Keyboard, 1)),
+                        m_Turns ? size.width : 0, m_Turns ? size.height : 0);
     }
 }
 
@@ -740,7 +852,7 @@ static const CFTimeInterval kCaughtAfter = 0.15;
     if (covered != m_Keyboard) {
         m_Keyboard = covered;
         [self tellSize];
-        [self safeAreaInsetsDidChange];
+        [self tellInsets];
     }
 }
 
@@ -780,9 +892,27 @@ static const CFTimeInterval kCaughtAfter = 0.15;
     [super safeAreaInsetsDidChange];
 
     UIKitUIInterface *ui = self.ui;
-    UIEdgeInsets insets  = self.safeAreaInsets;
 
     if (ui) {
+        /* Asked when it's told : a rotation says it before the view has its size, and goes there step by step */
+        ui->queueEvent([ui] { ui->viewInsetsChanged(); });
+    }
+}
+
+- (void)tellInsets
+{
+    if (!m_Turns) {
+        [self tellInsets:self.safeAreaInsets];
+    }
+}
+
+- (void)tellInsets:(UIEdgeInsets)insets
+{
+    UIKitUIInterface *ui = self.ui;
+
+    if (ui) {
+        m_Insets = insets;
+
         float top = insets.top, right = insets.right, left = insets.left;
         float bottom = static_cast<float>(MAX(insets.bottom - m_Keyboard, 0));
 

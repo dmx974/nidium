@@ -1,0 +1,14 @@
+{
+  "name": "meridian",
+  "version": "1.0.0",
+  "description": "A full screen feed of live news, videos and posts, one item per screen",
+  "identifier": "org.nidium.mobile.feed",
+  "entry": "index.nml",
+  "scripts": {
+    "dev": "nidium index.nml",
+    "check": "node ../../../tools/nidium-cli/nidium.js check .",
+    "test": "nidium index.nml --selftest"
+  },
+  "targets": ["macos", "ios", "windows", "linux"],
+  "dependencies": {}
+}

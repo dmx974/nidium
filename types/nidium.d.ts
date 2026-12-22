@@ -7,6 +7,8 @@
  * native APIs, reactive UI framework, and built-in modules.
  */
 
+/// <reference path="./webgpu.d.ts" />
+
 // ============================================================================
 // Core Utility & Event Types
 // ============================================================================
@@ -23,8 +25,6 @@ interface NidiumEvent {
 
 interface NidiumEventEmitter {
     on(event: string, listener: (event: any) => any): this;
-    off?(event: string, listener?: (event: any) => any): this;
-    once?(event: string, listener: (event: any) => any): this;
     addEventListener(event: string, listener: (event: any) => any): void;
     removeEventListener?(event: string, listener: (event: any) => any): void;
     emit(event: string, payload?: any): any;
@@ -267,9 +267,11 @@ interface NidiumSystemStats {
 
 interface NidiumOS {
     readonly language: string;
-    readonly platform: string;
+    readonly platform: "windows" | "mac" | "linux" | "ios";
     /** Instantaneous gauges and cumulative CPU / I/O counters for this process and host. */
     stats(): NidiumSystemStats;
+    /** The IPv4 addresses of this machine on its networks, not the loopback: what another device connects to */
+    addresses(): string[];
 }
 
 declare const OS: NidiumOS;
@@ -386,7 +388,11 @@ interface NidiumInfo {
     readonly version: string;
     readonly build: string;
     readonly revision: string;
+    /** WebGPU, where nidium is built with it (macOS, iOS, Windows). */
+    readonly gpu?: GPU;
 }
+
+declare const __nidium__: NidiumInfo;
 
 type NidiumCursor =
     | "default"
@@ -410,6 +416,27 @@ type NidiumCursor =
 
 type NidiumBackdrop = "acrylic" | "mica" | "blur" | "transparent" | "none";
 
+/** What the system covers of the window: a status bar, a notch, the home indicator. */
+interface NidiumInsets {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+
+/** The `finger` event of the window: each finger of a touch screen, at once. */
+interface NidiumFingerEvent extends NidiumEvent {
+    readonly phase: "start" | "move" | "end" | "cancel";
+    /** From 1: the smallest number that is free */
+    readonly id: number;
+    readonly x: number;
+    readonly y: number;
+    /** Set at the start: the axis along which this finger may scroll */
+    pan?: "x" | "y" | "none";
+    /** The application keeps the finger: it scrolls nothing */
+    preventDefault(): void;
+}
+
 interface NidiumWindow extends NidiumEventEmitter {
     left: number;
     top: number;
@@ -427,6 +454,18 @@ interface NidiumWindow extends NidiumEventEmitter {
     readonly customTitleBar: boolean;
     backdrop: NidiumBackdrop;
     cornerRadius: number;
+    /** `safeareachange` tells when they change. All zero where nothing is covered. */
+    readonly safeAreaInsets: NidiumInsets;
+    /** Where the keyboard of the screen is, all zero without one. `keyboardchange` tells when it changes. */
+    readonly keyboardRect: NidiumRect;
+    /** The appearance of the system. `colorschemechange` tells when it changes. */
+    readonly colorScheme: "light" | "dark";
+    /**
+     * The link the system gave the application to open (`nidium://...`, a QR code read by the camera of a phone), "" when
+     * there is none. It stays for an application that replaces this one: who handles it sets it to "". The `openurl`
+     * event tells when one comes while the application runs
+     */
+    openedURL: string;
     /** Locked content aspect ratio (width / contentHeight), or 0 for free resize. */
     aspectRatio: number;
     /** Vertical system wheel per window. By default wheel down moves page content up. */
@@ -441,6 +480,14 @@ interface NidiumWindow extends NidiumEventEmitter {
     fontShapes?: Record<string, string>;
 
     setSize(width: number, height: number): void;
+    /** A finger, as the system gives one: for tests. */
+    touch(phase: "start" | "move" | "end" | "cancel", id: number, x: number, y: number): void;
+    /** The feedback of the system, `intensity` from 0 to 1 for an impact. False without haptics. */
+    haptic(
+        kind: "light" | "medium" | "heavy" | "soft" | "rigid" | "success" | "warning" | "error" | "selection",
+        intensity?: number
+    ): boolean;
+    haptic(pattern: Array<{ time?: number; duration?: number; intensity?: number; sharpness?: number }>): boolean;
     /** Lock window content aspect ratio (width / contentHeight). Pass 0 to unlock. */
     setAspectRatio(ratio: number): void;
     setPosition?(x: number, y: number): void;
@@ -449,8 +496,8 @@ interface NidiumWindow extends NidiumEventEmitter {
     openURL(url: string): void;
     exec(cmd: string): void;
     openApplication(path: string): boolean;
-    openDirDialog(fn: (list: string[]) => void): void;
-    openFileDialog(types: string[] | null, fn: (list: string[]) => void): void;
+    openDirDialog(fn: (files: File[]) => void): void;
+    openFileDialog(types: string[] | null, fn: (files: File[]) => void): void;
     requestAnimationFrame(fn: (timestamp: number) => void): number;
     cancelAnimationFrame(id: number): void;
     center(): void;
@@ -493,6 +540,8 @@ declare const self: NidiumWindow;
 interface NidiumScreenData {
     width: number;
     height: number;
+    /** RGBA, one row after the other */
+    readonly data: Uint8ClampedArray;
     dpi?: number;
     scale?: number;
 }
@@ -574,6 +623,8 @@ interface NidiumDocument {
 
     parse(nml: string): NidiumDocument;
     getCanvasById(id: string): Canvas | null;
+    /** The canvas a press at this point of the application would be given to, as of the last frame */
+    getCanvasAt(x: number, y: number): NidiumElement | null;
     getElementById<T extends NidiumElement = NidiumElement>(id: string): T | null;
     getElementsByTagName<T extends NidiumElement = NidiumElement>(name: string): T[];
     createElement<T extends NidiumElement = NidiumElement>(name: string): T;
@@ -591,7 +642,11 @@ interface NidiumDocument {
     getPasteBuffer(): string;
     setPasteBuffer(text: string): string;
     showFPS(show?: boolean): void;
-    run(): void;
+    /** Another application in this window, by its path from this one. */
+    run(path?: string): void;
+    /** Back to the application that ran this one, which starts again. False when there is none. */
+    back(): boolean;
+    canGoBack(): boolean;
     loadFont(path: string, family?: string): boolean;
 }
 
@@ -705,7 +760,7 @@ declare class Path2D {
         anticlockwise?: boolean
     ): void;
     rect(x: number, y: number, width: number, height: number): void;
-    roundRect(x: number, y: number, width: number, height: number, radii?: number | number[]): void;
+    roundRect(x: number, y: number, width: number, height: number, radii?: number | { x: number; y: number } | (number | { x: number; y: number })[]): void;
     closePath(): void;
     addPath(path: Path2D, matrix?: NidiumMatrix2D): void;
     op(other: Path2D, operation: Path2DBoolOp): Path2D;
@@ -787,7 +842,7 @@ declare class CanvasRenderingContext2D {
     fillRect(x: number, y: number, w: number, h: number, radius?: number | number[]): void;
     strokeRect(x: number, y: number, w: number, h: number, radius?: number | number[]): void;
     strokRect(x: number, y: number, w: number, h: number, radius?: number | number[]): void;
-    roundRect(x: number, y: number, w: number, h: number, radii?: number | number[]): void;
+    roundRect(x: number, y: number, w: number, h: number, radius?: number): void;
     boxShadow(x: number, y: number, w: number, h: number, radius?: number | number[], blur?: number, color?: string, offsetX?: number, offsetY?: number): void;
     boxBorders(x: number, y: number, w: number, h: number, ...args: any[]): void;
     shadow(blur: number, offsetX: number, offsetY: number, color: string): void;
@@ -1024,24 +1079,6 @@ declare class WebGL2RenderingContext extends WebGLRenderingContext {
     [key: string]: any;
 }
 
-declare class GPU {
-    requestAdapter(options?: Record<string, any>): Promise<any>;
-    getPreferredCanvasFormat(): string;
-}
-
-declare class GPUCanvasContext {
-    readonly canvas: Canvas;
-    configure(configuration: Record<string, any>): void;
-    unconfigure(): void;
-    getConfiguration(): Record<string, any> | null;
-    getCurrentTexture(): any;
-}
-
-declare class GPUQueue {
-    copyExternalImageToTexture(source: any, destination: any, copySize: any): void;
-    [key: string]: any;
-}
-
 declare class Canvas implements NidiumEventEmitter {
     constructor(width?: number, height?: number);
 
@@ -1102,6 +1139,8 @@ declare class Canvas implements NidiumEventEmitter {
     scrollable: boolean;
     scrollableX: boolean;
     scrollableY: boolean;
+    /** What a finger may scroll from here: a drag otherwise */
+    touchAction?: "auto" | "none" | "pan-x" | "pan-y";
     coating: number;
     opacity: number;
     staticLeft: number;
@@ -1176,12 +1215,15 @@ declare class Canvas implements NidiumEventEmitter {
     getContext(type: "2d", options?: Record<string, any>): CanvasRenderingContext2D;
     getContext(type: "webgl" | "experimental-webgl", options?: NidiumWebGLContextOptions): WebGLRenderingContext;
     getContext(type: "webgl2", options?: NidiumWebGLContextOptions): WebGL2RenderingContext;
-    getContext(type: "webgpu", options?: Record<string, any>): GPUCanvasContext;
+    /**
+     * `pixelRatio`: the pixels of the texture per point of the canvas, from 0.125 to 8, stretched to the
+     * canvas. The ones of the display by default: 3 on many phones, where a whole picture is better drawn with 2.
+     */
+    getContext(type: "webgpu", options?: { pixelRatio?: number; [name: string]: any }): GPUCanvasContext;
     getContext(type: string, options?: Record<string, any>): any;
     setContext(ctx: any): void;
 
     on(event: string, listener: (event: any) => any): this;
-    off?(event: string, listener?: (event: any) => any): this;
     addEventListener(event: string, listener: (event: any) => any): void;
     removeEventListener?(event: string, listener: (event: any) => any): void;
     emit(event: string, payload?: any): any;
@@ -1197,6 +1239,7 @@ interface NidiumElementStyle {
     scrollable?: boolean;
     scrollableX?: boolean;
     scrollableY?: boolean;
+    touchAction?: "auto" | "none" | "pan-x" | "pan-y";
     scrollLeft?: number;
     scrollTop?: number;
     allowNegativeScroll?: boolean;
@@ -1215,6 +1258,8 @@ interface NidiumElementStyle {
     bottom?: NidiumLength;
     visible?: boolean;
     pointerEvents?: boolean;
+    /** 1 (grows from nothing), "2 0 100" (grow, shrink, basis), "auto" or "none", as in CSS */
+    flex?: number | string;
     margin?: NidiumLength | number[];
     marginLeft?: NidiumLength;
     marginRight?: NidiumLength;
@@ -1383,7 +1428,8 @@ declare class TextLayout {
 
 declare class Image implements NidiumEventEmitter {
     constructor(src?: string);
-    src: string | File | ArrayBuffer | ArrayBufferView;
+    /** null gives its pixels back at once, instead of when the image is collected */
+    src: string | File | ArrayBuffer | ArrayBufferView | null;
     readonly width: number;
     readonly height: number;
     onload?: (event: NidiumEvent) => void;
@@ -1425,6 +1471,15 @@ declare class AudioNode implements NidiumEventEmitter {
     pause(): void;
     stop(): void;
     close(): void;
+    set(values: Record<string, any>): void;
+    /** The value of a parameter exactly at |time| (seconds, see currentTime) */
+    setAt(name: string, value: number, time: number): void;
+    /** A linear ramp to |value|, from |startTime| (now) to |endTime| */
+    rampTo(name: string, value: number, endTime: number, startTime?: number): void;
+    /** Drops the changes of a parameter that aren't applied yet */
+    cancel(name: string): void;
+    /** What the audio thread measures: "cpu", "reduction"... */
+    meter(name: string): number;
     set(key: string, value: any): void;
     get(key: string): any;
     send(message: any): void;
@@ -1436,6 +1491,19 @@ declare class AudioNode implements NidiumEventEmitter {
     on(event: "message" | "ready" | "play" | "pause" | "end" | "seek" | "buffering" | "error" | string, listener: (event: any) => void): this;
     addEventListener(event: string, listener: (event: any) => void): void;
     emit(event: string, payload?: any): any;
+}
+
+/** The engine of require("Sound"), without audio: it renders in arrays. Its commands are the ones of SoundCore.js. */
+declare class SoundEngine {
+    constructor(sampleRate: number, options?: { voices?: number; modal?: number; spatial?: number; seed?: number });
+    readonly sampleRate: number;
+    /** What the limiter adds, in samples */
+    readonly latency: number;
+    cmd(command: Record<string, any> | Record<string, any>[]): void;
+    process(left: Float32Array, right: Float32Array, frames: number, offset?: number): void;
+    meter(): Record<string, any>;
+    names(): Record<string, string[]>;
+    time(): number;
 }
 
 declare class AudioContext {
@@ -1570,11 +1638,13 @@ declare class File {
     readonly filename: string;
 
     open(mode: string, callback: (err: string | null) => void): void;
-    openSync(mode: string): boolean;
+    /* Throws when it fails */
+    openSync(mode: string): void;
     read(bytes: number, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     readSync(bytes?: number): string | ArrayBuffer;
-    write(buffer: string | ArrayBuffer | ArrayBufferView, callback?: (err: string | null) => void): void;
-    writeSync(buffer: string | ArrayBuffer | ArrayBufferView): number;
+    write(buffer: string | ArrayBuffer, callback: (err: string | null) => void): void;
+    /* Throws when it fails */
+    writeSync(buffer: string | ArrayBuffer): void;
     seek(offset: number, callback?: (err: string | null) => void): void;
     seekSync(offset: number): void;
     close(callback?: (err: string | null) => void): void;
@@ -1583,17 +1653,17 @@ declare class File {
     static read(path: string, options: FileReadOptions, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     static read(path: string, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     static readSync(path: string, options?: FileReadOptions): string;
-    static write(path: string, buffer: string | ArrayBuffer | ArrayBufferView, callback?: (err: string | null) => void): void;
-    static writeSync(path: string, buffer: string | ArrayBuffer | ArrayBufferView): void;
     static statSync(path: string): FileStat | null;
     isDir(): boolean;
-    static rm(path: string): boolean;
-    static rmrf(path: string): boolean;
-    static listFiles(path: string): string[];
+    rm(): void;
+    /* A directory and all it has */
+    rmrf(): void;
+    listFiles(callback: (err: string | null, entries: FSDirEntry[]) => void): void;
 }
 
 interface FSDirEntry {
     name: string;
+    type?: "dir" | "file" | "link" | "socket" | "unknown";
     isDir?: boolean;
     size?: number;
 }
@@ -1605,13 +1675,17 @@ interface NidiumFS {
 declare const FS: NidiumFS;
 declare const fs: NidiumFS;
 
-declare class DB {
-    constructor(path: string);
+/** A database of keys and values, from `require("DB")` or `import DB from "DB"`: there is no global of this name. */
+interface DB {
     set(key: string, value: any): void;
     get<T = any>(key: string): T | undefined;
     delete(key: string): void;
     close(): void;
     drop(): void;
+}
+
+interface NidiumDBConstructor {
+    new (path: string): DB;
 }
 
 // ============================================================================
@@ -2008,6 +2082,8 @@ interface NidiumUI {
     // Imperative overlays & helpers from framework/ui/*.js
     toast(title: string, options?: { description?: string; variant?: "default" | "success" | "warning" | "destructive" | "info" | string; duration?: number; action?: { label: string; onClick: () => void } }): any;
     dialog(options?: Record<string, any>): any;
+    /** The modules of a QR code, without its margin: true is dark */
+    qrMatrix(text: string): { size: number; get(x: number, y: number): boolean };
     drawer(options?: Record<string, any>): any;
     sheet(options?: Record<string, any>): any;
     menu(anchor: Canvas, items: any[], options?: Record<string, any>): any;
@@ -2064,6 +2140,7 @@ interface NidiumUI {
     InputOtp: NidiumUIComponentConstructor;
     Kanban: NidiumUIComponentConstructor;
     Kbd: NidiumUIComponentConstructor;
+    Qrcode: NidiumUIComponentConstructor;
     List: NidiumUIComponentConstructor;
     ListItem: NidiumUIComponentConstructor;
     Markdown: NidiumUIComponentConstructor;
@@ -2273,7 +2350,7 @@ declare function require(id: "Tailwind"): typeof import("Tailwind");
 declare function require(id: "Sound"): typeof import("Sound");
 declare function require(id: "DSP"): typeof import("DSP");
 declare function require(id: "Elements"): typeof import("Elements");
-declare function require(id: "DB"): typeof DB;
+declare function require(id: "DB"): NidiumDBConstructor;
 declare function require(id: "File"): typeof File;
 declare function require(id: "FS" | "fs"): NidiumFS;
 declare function require(id: "HTTP"): typeof HTTP;
@@ -2345,6 +2422,8 @@ declare module "Reactive" {
     export function nextTick(): Promise<void>;
     export function nextTick<T>(fn: () => T): Promise<T>;
     export function effectScope(): EffectScope;
+    /** `fn` is called when the scope that runs now is stopped. */
+    export function onScopeDispose(fn: () => void): () => void;
 }
 
 declare module "Store" {
@@ -2697,6 +2776,13 @@ declare module "Sound" {
     export let error: string | null;
     export let sampleRate: number;
     export let bufferSize: number;
+    /**
+     * The native engine plays (the default), set before start(). False: the one in JavaScript, which gives the
+     * same samples and is the reference.
+     */
+    export let native: boolean;
+    /** The engine in JavaScript runs at half of the rate of the output, set before start(): by default on iOS. */
+    export let half: boolean;
     export let latency: number;
     export const muted: boolean;
     export let onready: (() => void) | undefined;
@@ -2776,6 +2862,29 @@ interface NidiumElementsModule {
     Exists(tag: string): boolean;
     Loader(attributes: { src?: string }): string | undefined;
     [tag: string]: any;
+}
+
+declare module "DB" {
+    const DB: NidiumDBConstructor;
+    export default DB;
+}
+
+declare module "BackButton" {
+    /** A round button that goes back to the application that ran this one; null when there is none. */
+    export function show(options?: {
+        left?: number;
+        top?: number;
+        color?: string;
+        background?: string;
+        onBack?: () => boolean | void;
+    }): { readonly canvas: Canvas | null; visible: boolean; remove(): void } | null;
+}
+
+declare module "AnimationBlock" {
+    /** Animates what |change| sets on |objects|, for |duration| ms */
+    export function setAnimation(change: (...objects: any[]) => any, duration: number, ease: (...args: any[]) => number,
+        ...objects: any[]): { onFinish: () => void; readonly finished: boolean };
+    export const Easing: Record<string, any>;
 }
 
 declare module "Elements" {

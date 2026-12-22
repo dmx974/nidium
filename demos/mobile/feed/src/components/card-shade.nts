@@ -1,0 +1,38 @@
+<template>
+    <section ref="box" class="w-full h-full" :pointerEvents="false"></section>
+</template>
+
+<script setup lang="ts">
+    /* Darkens a video behind the tabs and behind the text. The pictures have theirs from the GPU (gpu/shaders.ts) */
+    const props = defineProps({
+        /* Where the text is: at the left of a wide window, at the bottom otherwise */
+        wide: { type: Boolean, default: false }
+    });
+    const box = ref<NidiumElement | null>(null);
+
+    onMounted(() => {
+        const el = box.value;
+        if (!el) return;
+        el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+            const fade = (x0: number, y0: number, x1: number, y1: number, dark: number): void => {
+                const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
+                gradient.addColorStop(0, `rgba(4, 5, 8, ${dark})`);
+                gradient.addColorStop(0.5, `rgba(4, 5, 8, ${dark * 0.55})`);
+                gradient.addColorStop(1, "rgba(4, 5, 8, 0)");
+                ctx.fillStyle = gradient;
+                ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0) || w, Math.abs(y1 - y0) || h);
+            };
+            fade(0, 0, 0, h * 0.2, 0.6);
+            if (props.wide) fade(0, 0, w * 0.66, 0, 0.88);
+            else fade(0, h, 0, h * 0.36, 0.94);
+        };
+        watchEffect(() => {
+            void props.wide;
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%", flexDirection: "column" }
+</style>

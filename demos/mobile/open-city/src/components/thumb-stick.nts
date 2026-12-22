@@ -1,0 +1,37 @@
+<template>
+    <section class="base" :style="base"></section>
+    <section ref="knob" class="knob" :style="rest"></section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+
+    /* The stick, under the thumb wherever it came down. Its knob is moved by hand: it follows the finger at each event */
+    const session = useSession();
+    const { store, pad } = session;
+    const KNOB = 26;
+    const knob = ref<NidiumElement | null>(null);
+    const middle = ref({ x: 0, y: 0, held: false });
+    const spot = computed(() => (middle.value.held ? middle.value : store.hud.stick));
+    const base = computed(() => {
+        const { r } = store.hud.stick, { x, y } = spot.value;
+        return { left: x - r, top: y - r, width: 2 * r, height: 2 * r, radius: r, opacity: middle.value.held ? 1 : 0.55 };
+    });
+    const rest = computed(() => ({ left: store.hud.stick.x - KNOB, top: store.hud.stick.y - KNOB, width: 2 * KNOB, height: 2 * KNOB }));
+
+    function follow(): void {
+        const { stick } = pad, el = knob.value, at = stick.held ? stick : store.hud.stick;
+        if (stick.held != middle.value.held || Math.hypot(stick.x - middle.value.x, stick.y - middle.value.y) > 1) middle.value = { x: stick.x, y: stick.y, held: stick.held };
+        if (!el) return;
+        el.left = (stick.held ? stick.knobX : at.x) - KNOB;
+        el.top = (stick.held ? stick.knobY : at.y) - KNOB;
+    }
+
+    onMounted(() => { session.stickMoved = follow; });
+    onUnmounted(() => { session.stickMoved = () => {}; });
+</script>
+
+<style>
+    base: { position: "relative", borderWidth: 1.5, borderColor: "rgba(255, 255, 255, 0.35)", backgroundColor: "rgba(12, 16, 24, 0.22)" },
+    knob: { position: "relative", radius: 26, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.7)", backgroundColor: "rgba(255, 255, 255, 0.34)" }
+</style>

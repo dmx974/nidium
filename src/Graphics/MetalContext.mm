@@ -90,6 +90,10 @@ MetalContext *MetalContext::Create(void *hostLayer, void *view)
         */
         CALayer *layer = [CALayer layer];
 
+#if TARGET_OS_IPHONE
+        /* From its corner : what animates the size of the host is all it needs to follow it (NidiumView) */
+        layer.anchorPoint = CGPointZero;
+#endif
         layer.frame = host.bounds;
 #if TARGET_OS_OSX
         layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
@@ -143,6 +147,12 @@ void MetalContext::setHost(void *hostLayer, void *view)
 
     /* What the new host shows is drawn entirely */
     this->damageAll();
+}
+
+void MetalContext::setImageSize(float width, float height)
+{
+    m_ImageWidth  = width;
+    m_ImageHeight = height;
 }
 
 MetalContext::~MetalContext()
@@ -272,7 +282,7 @@ sk_sp<SkSurface> MetalContext::nextSurface(GrDirectContext *gr, SkRegion *dirty)
     @autoreleasepool {
         CALayer *host = (CALayer *)m_Host;
         /* In pixels : the view keeps the scale of its layer */
-        CGSize size   = host.bounds.size;
+        CGSize size   = m_ImageWidth > 0 ? CGSizeMake(m_ImageWidth, m_ImageHeight) : host.bounds.size;
         CGFloat scale = host.contentsScale;
         int width     = nidium_max(static_cast<int>(lround(size.width * scale)), 1);
         int height    = nidium_max(static_cast<int>(lround(size.height * scale)), 1);

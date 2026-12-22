@@ -1,0 +1,157 @@
+<template>
+    <section class="flex flex-col w-full" :style="{ backgroundColor: palette.glass, backdropFilter: 'blur(18px) saturate(150%)', paddingLeft: props.inset, paddingRight: store.insets.right, paddingBottom: base }">
+        <section :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: 1, backgroundColor: palette.hair }"></section>
+        <quoted-bar n-if="store.quoted" :quoted="store.quoted"></quoted-bar>
+        <section class="flex flex-row items-end w-full" style="paddingTop: 6, paddingBottom: 6, paddingLeft: 2, paddingRight: 4">
+            <recording-bar n-if="take.isOn" class="flex-1" :seconds="take.seconds" :level="take.level" :locked="take.isLocked" @cancel="dropTake"></recording-bar>
+            <tap-icon n-if="!take.isOn" icon="paperclip" :tint="palette.muted" @press="attach"></tap-icon>
+            <ui-message-field n-if="!take.isOn" ref="field" class="flex-1" :style="{ height: fieldHeight }" :tint="palette.field" placeholder="Message" max-length="4000" @input="typed" @submit="send" @grown="grow"></ui-message-field>
+            <tap-icon n-if="!take.isOn" :icon="showsEmojis ? 'keyboard' : 'face-slightly-smiling'" :tint="palette.muted" @press="toggleEmojis"></tap-icon>
+            <tap-icon n-if="hasText || take.isLocked" :icon="isEdit ? 'check' : 'arrow-up'" filled="true" size="21" @press="send"></tap-icon>
+            <section n-show="!(hasText || take.isLocked)" ref="microphone" style="width: 44, height: 44">
+                <tap-icon icon="mic" :filled="take.isOn" :tint="palette.accent"></tap-icon>
+            </section>
+        </section>
+        <emoji-panel n-if="showsEmojis" @pick="addEmoji"></emoji-panel>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useTake } from "../composer/take.ts";
+    import { playSound } from "../audio/sounds.ts";
+    import { useConversation } from "../conversation.ts";
+    import { readPicture } from "../media/picture-file.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { launch } from "../launch.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* Where a message is written, or said. It tells its |height|: the list of the messages ends over it */
+    interface Field extends NidiumUIComponent { value: string; insert(text: string): void }
+
+    const EMOJIS = 236, LOCK = -56, CANCEL = -90;
+
+    const props = defineProps({ inset: { type: Number, default: 0 } });
+    const emit = defineEmits(["grown"]);
+    const store = useAppStore();
+    const conversation = useConversation();
+    const palette = computed(() => store.palette);
+    const field = ref<Field | null>(null);
+    const microphone = ref<NidiumElement | null>(null);
+    const fieldHeight = ref<number>(44);
+    const hasText = ref<boolean>(false);
+    const showsEmojis = ref<boolean>(false);
+    const isEdit = computed((): boolean => store.quoted?.kind == "edit");
+    /* Over the keyboard there is no bar of the system */
+    const base = computed((): number => store.insets.bottom);
+    const recording = useTake(() => launch.isTest ? "virtual" : "default", (reason) => UI.toast(reason, { variant: "destructive" }));
+    const take = recording.state;
+
+    watchEffect(() => emit("grown", 13 + base.value + (take.value.isOn ? 44 : fieldHeight.value)
+        + (store.quoted ? 52 : 0) + (showsEmojis.value ? EMOJIS : 0)));
+
+    /* {{{ Writing */
+
+    function typed(e: { value: string }): void {
+        hasText.value = !!e.value.trim();
+        conversation.setTyping(hasText.value ? "text" : "");
+    }
+
+    function grow(e: { height: number }): void {
+        fieldHeight.value = e.height;
+    }
+
+    function setText(text: string): void {
+        if (field.value) {
+            field.value.value = text;
+        }
+        hasText.value = !!text.trim();
+    }
+
+    function send(): void {
+        if (take.value.isOn) {
+            sendTake();
+        } else if (hasText.value) {
+            const text = field.value!.value;
+            setText("");
+            conversation.write(text);
+        }
+    }
+
+    watch(() => store.quoted, (quoted, before) => {
+        if (quoted) {
+            UI.focus(field.value);
+        }
+        if (quoted?.kind == "edit") {
+            setText(quoted.text);
+        } else if (before?.kind == "edit") {
+            setText("");
+        }
+    });
+
+    function toggleEmojis(): void {
+        showsEmojis.value = !showsEmojis.value;
+        if (showsEmojis.value) {
+            /* The panel is in the place of the keyboard */
+            UI.blur();
+        } else {
+            UI.focus(field.value);
+        }
+    }
+
+    const addEmoji = (emoji: string): void => field.value?.insert(emoji);
+
+    function attach(): void {
+        window.openFileDialog(["png", "jpg", "jpeg", "webp"], async (files) => {
+            /* Nothing when it was cancelled */
+            if (files?.length) {
+                try {
+                    conversation.sendPicture(await readPicture(files[0].filename));
+                } catch (e) {
+                    UI.toast(`This picture can't be sent: ${(e as Error).message}`, { variant: "destructive" });
+                }
+            }
+        });
+    }
+
+    /* }}} */
+    /* {{{ A voice: recorded while the button is pressed, or until it's sent when the finger went up */
+
+    function sendTake(): void {
+        const voice = recording.stop();
+        conversation.setTyping("");
+        if (voice) {
+            conversation.sendVoice(voice);
+        }
+    }
+
+    function dropTake(): void {
+        recording.stop();
+        conversation.setTyping("");
+    }
+
+    onMounted(() => {
+        listenGestures(microphone.value!, {
+            grab: () => {
+                UI.blur();
+                playSound("record", store.sound);
+                recording.start();
+                conversation.setTyping("voice");
+                return {
+                    move: (dx, dy) => {
+                        if (dy < LOCK && take.value.isOn) {
+                            recording.lock();
+                        } else if (dx < CANCEL && !take.value.isLocked) {
+                            dropTake();
+                        }
+                    },
+                    end: () => {
+                        if (take.value.isOn && !take.value.isLocked) {
+                            sendTake();
+                        }
+                    }
+                };
+            }
+        });
+    });
+    /* }}} */
+</script>

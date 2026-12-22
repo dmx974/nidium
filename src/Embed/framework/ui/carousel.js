@@ -83,6 +83,7 @@
 
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "pan-y";
             this.coating = 4;
             this.style.overflow = false;
             this.style.flexShrink = 0;

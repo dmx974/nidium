@@ -409,7 +409,7 @@ if(NIDIUM_WEBGPU)
         COMMENT "Generating the WebGPU bindings"
         VERBATIM)
 
-    target_sources(nidiumfrontend PRIVATE Binding/JSWebGPU.cpp Binding/JSWebGPUCanvas.cpp
+    target_sources(nidiumfrontend PRIVATE Binding/JSWebGPU.cpp Binding/JSWebGPUCanvas.cpp Binding/WebGPUPlatform.cpp
                                           ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp)
 
     # What a canvas shows : memory that Dawn and Skia both have, which is what each platform has for that
@@ -485,17 +485,26 @@ if(NIDIUM_AUDIO)
         AV/AudioNodeDSP.cpp
         AV/AudioNodeInput.cpp
         AV/MIDI.cpp
+        AV/SoundEngine.cpp
 
         Binding/JSAudio.cpp
         Binding/JSAudioContext.cpp
         Binding/JSAudioNode.cpp
         Binding/JSAudioNodeDSP.cpp
         Binding/JSAudioNodeInput.cpp
+        Binding/JSAudioNodeSoundEngine.cpp
         Binding/JSMIDI.cpp
+        Binding/JSSoundEngine.cpp
         Binding/JSAV.cpp
         Binding/JSVideo.cpp
 
         Graphics/VideoFrameImage.cpp)
+    # The same samples as SoundCore.js : a product and a sum aren't made one operation (what arm64 does otherwise)
+    if(WIN32)
+        set_source_files_properties(AV/SoundEngine.cpp PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+    else()
+        set_source_files_properties(AV/SoundEngine.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    endif()
     if(WIN32)
         # The frames of D3D11VA drawn by OpenGL (WGL_NV_DX_interop2)
         target_sources(nidiumfrontend PRIVATE Graphics/VideoFrameImage_win.cpp)

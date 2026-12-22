@@ -1,0 +1,58 @@
+<template>
+    <ui-scroll-area class="list">
+        <pk-panel theme="glass" accent="#ff8a5c" class="radio" :style="{ width: roomWidth }">
+            <section class="tuner">
+                <pk-display theme="glass" color="#ffb27a" :value="station.frequency" :digits="5" :size="34"></pk-display>
+                <section class="names">
+                    <span class="name">{{ station.name }}</span>
+                    <span class="song">{{ station.song }}</span>
+                    <span class="band">{{ station.band }}</span>
+                </section>
+            </section>
+            <pk-selector theme="glass" accent="#ffb27a" :options="names" :index="store.station" :w="roomWidth - 32" :size="44" @input="session.tune($event.value)"></pk-selector>
+            <section class="knobs">
+                <pk-knob n-for="knob in knobs" :key="knob.key" theme="glass" accent="#ff8a5c" unit="%" :decimals="0" :min="0" :max="100" :default-value="70"
+                         :size="knobSize" :label="knob.label" :value="store.settings.volumes[knob.key] * 100" @input="turn(knob.key, $event.value / 100)"></pk-knob>
+            </section>
+            <section class="mute">
+                <span class="hint">{{ store.settings.muted ? "Everything is silent" : "Double tap a knob to reset it" }}</span>
+                <pk-button theme="glass" accent="#ff5a46" label="Mute" :size="44" :checked="store.settings.muted" @toggle="session.set({ muted: $event.on })"></pk-button>
+            </section>
+        </pk-panel>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { STATIONS, onAir } from "../../audio/stations.ts";
+    import { useSession } from "../../session.ts";
+    import { useGame } from "../../store.ts";
+    import type { Volumes } from "../../store.ts";
+
+    /* The radio of the car, on the controls of the audio demos. It plays while this page is open */
+    const props = defineProps({ roomWidth: { type: Number, default: 300 } });
+    const store = useGame(), session = useSession();
+    const names = computed((): string => onAir(store.story).map((s) => s.name).join("|"));
+    const station = computed(() => STATIONS[store.station]);
+    const knobSize = computed((): number => (props.roomWidth < 340 ? 44 : 52));
+    const knobs: { key: keyof Volumes; label: string }[] = [
+        { key: "master", label: "Main" }, { key: "radio", label: "Radio" }, { key: "engine", label: "Cars" }, { key: "world", label: "Island" }
+    ];
+
+    function turn(key: keyof Volumes, value: number): void {
+        session.set({ volumes: { ...store.settings.volumes, [key]: value } });
+    }
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    list: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    radio: { flexDirection: "column", gap: 14, marginBottom: 10 },
+    tuner: { flexDirection: "row", gap: 14, alignItems: "center" },
+    names: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    name: { height: 22, lineHeight: 22, fontSize: 17, fontWeight: 800, color: "#ffffff" },
+    song: { height: 18, lineHeight: 18, fontSize: 13, fontWeight: 600, color: "#ffb27a" },
+    band: { height: 16, lineHeight: 16, fontSize: 12, color: "#9aa1b5" },
+    knobs: { flexDirection: "row", justifyContent: "space-between" },
+    mute: { flexDirection: "row", alignItems: "center" },
+    hint: { flexGrow: 1, height: 17, lineHeight: 17, fontSize: 12, color: "#9aa1b5" }
+</style>

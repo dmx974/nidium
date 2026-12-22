@@ -1,0 +1,23 @@
+<template>
+    <pk-button n-for="(name, i) in names" :key="name" shape="key" :size="44" :label="store.queued === i ? name + ' >' : name" :checked="store.scene === i" :color="colors[i]" @toggle="pick(i, $el)"></pk-button>
+</template>
+
+<script setup lang="ts">
+    import { SCENE_NAMES, TRACKS } from "../data/tracks.ts";
+    import { useGroove } from "../store.ts";
+
+    /* The four scenes of the pattern. While it plays, the next one waits for the bar */
+    const store = useGroove();
+    const names = SCENE_NAMES;
+    const colors = [6, 3, 8, 0].map((t) => TRACKS[t].color);
+
+    function pick(i: number, host: NidiumElement): void {
+        store.queueScene(i);
+        /* A button toggles itself: the light stays where the store says */
+        nextTick(() => host.getChildren().forEach((button: any, n: number) => { button.checked = store.scene === n; }));
+    }
+</script>
+
+<style>
+    ":host": { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 52 }
+</style>

@@ -41,6 +41,10 @@ Small, commented demos for discovering the framework. See [basics/README.md](bas
 - [imports](basics/imports/README.md): `<script setup>` importing `.nc` components, `.nss` styles, JSON and CommonJS files as values.
 - [store](basics/store/README.md): a Pinia-style `defineStore()` holding the cart of a small shop.
 
+## Mobile
+
+Seven applications made for a phone and a home screen that opens them. See [mobile/README.md](mobile/README.md).
+
 ## Kit
 
 Screens that show the components of the UI kit (`src/Embed/framework/ui`).

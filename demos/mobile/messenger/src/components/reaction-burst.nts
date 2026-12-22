@@ -1,0 +1,62 @@
+<template>
+    <section ref="face" style="position: 'relative', left: 0, top: 0, width: 220, height: 220, opacity: 0"></section>
+</template>
+
+<script setup lang="ts">
+    import { label } from "../design/text.ts";
+    import { animate, ease } from "../motion/motion.ts";
+    import { useSession } from "../session.ts";
+
+    /* A reaction that is given bursts where the finger was */
+    interface Spark { angle: number; distance: number; size: number; spin: number }
+
+    const HALF = 110;
+    const session = useSession();
+    const face = ref<NidiumElement | null>(null);
+    let emoji = "", progress = 0;
+    let sparks: Spark[] = [];
+    let stop: (() => void) | null = null;
+
+    function burst(what: string, x: number, y: number): void {
+        const el = face.value!;
+        stop?.();
+        emoji = what;
+        sparks = Array.from({ length: 9 }, (_, i) => ({
+            angle: i / 9 * Math.PI * 2 + Math.random() * 0.5, distance: 52 + Math.random() * 44,
+            size: 0.3 + Math.random() * 0.25, spin: Math.random() - 0.5
+        }));
+        el.translateX = x - HALF;
+        el.translateY = y - HALF;
+        el.opacity = 1;
+        stop = animate(900, (k) => {
+            progress = k;
+            el.opacity = Math.min(1, (1 - k) * 2.4);
+            el.requestPaint();
+        }, () => { stop = null; }, ease.linear);
+    }
+
+    function draw(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, turn: number): void {
+        const text = label(emoji, { size: 46, color: "#000000" });
+        ctx.save();
+        ctx.translate(HALF + x, HALF + y);
+        ctx.rotate(turn);
+        ctx.scale(scale, scale);
+        ctx.drawParagraph(text, -text.longestLine / 2, -text.height / 2);
+        ctx.restore();
+    }
+
+    onMounted(() => {
+        face.value!.pointerEvents = false;
+        face.value!.paint = (ctx: CanvasRenderingContext2D) => {
+            if (emoji) {
+                const out = ease.out(progress);
+                for (const { angle, distance, size, spin } of sparks) {
+                    draw(ctx, Math.cos(angle) * distance * out, Math.sin(angle) * distance * out + 40 * progress ** 2, size, spin * progress * 3);
+                }
+                draw(ctx, 0, -26 * out, Math.max(0.01, ease.back(Math.min(1, progress * 2.6))), 0);
+            }
+        };
+    });
+    const ignore = session.on("burst", burst);
+    onUnmounted(ignore);
+</script>

@@ -1,0 +1,94 @@
+<template>
+    <section class="flex-1 flex flex-col items-center w-full" :style="{ backgroundColor: palette.background, paddingTop: store.insets.top, paddingBottom: store.insets.bottom + 16 }">
+        <ui-scroll-area class="flex-1 w-full">
+            <section class="flex flex-col items-center w-full px-6 gap-3" :style="{ paddingTop: short ? 12 : 56 }">
+                <tern-logo size="84"></tern-logo>
+                <span class="text-[34px] font-bold text-center w-full" :style="{ color: palette.text }">Tern</span>
+                <span class="text-[16px] text-center w-full" :style="{ color: palette.muted }">Messages that arrive, over one small server of your own.</span>
+
+                <section class="flex flex-col w-full gap-3" style="maxWidth: 380, marginTop: 22">
+                    <ui-input n-if="isLinking" class="w-full" size="lg" placeholder="Code, ABCD-EFGH" max-length="80" :value="code" @input="setCode" @submit="link"></ui-input>
+                    <ui-input n-else class="w-full" size="lg" placeholder="Your nickname" max-length="20" :value="store.nick" @input="setNick" @submit="connect"></ui-input>
+                    <ui-input class="w-full" size="lg" type="url" placeholder="Server" :value="store.server" @input="setServer" @submit="connect"></ui-input>
+                    <ui-button n-if="isLinking" class="w-full" size="lg" :disabled="isBusy" @press="link">Link this device</ui-button>
+                    <ui-button n-else class="w-full" size="lg" :disabled="!isReady" @press="connect">Connect</ui-button>
+                    <ui-button class="w-full" size="lg" variant="outline" @press="tryDemo">Try it without a server</ui-button>
+                    <ui-button class="w-full" size="lg" variant="ghost" @press="isLinking = !isLinking">{{ isLinking ? "Use a new nickname" : "Link to a device I already use" }}</ui-button>
+                    <span n-if="problem" class="text-[14px] text-center w-full" :style="{ color: palette.bad }">{{ problem }}</span>
+                </section>
+
+                <section class="flex flex-col w-full p-4 gap-1.5 rounded-xl" :style="{ maxWidth: 380, marginTop: 14, backgroundColor: palette.raised }">
+                    <span class="text-[14px] font-semibold w-full" :style="{ color: palette.text }">To start a server</span>
+                    <span class="text-[14px] w-full" :style="{ color: palette.muted }">In the folder of this demo, run:</span>
+                    <span class="text-[14px] font-mono w-full" :style="{ color: palette.accent }">nidium-server server.ts</span>
+                    <span class="text-[14px] w-full" :style="{ color: palette.muted }">It only listens on this machine. With --lan, your phone and your other computers can join. Without a server, the people are bots and nothing is kept.</span>
+                </section>
+            </section>
+        </ui-scroll-area>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { DEFAULT_SERVER, readLink } from "../net/linking.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    const store = useAppStore();
+    const session = useSession();
+    const palette = computed(() => store.palette);
+    const short = computed((): boolean => store.height < 720);
+    const isReady = computed((): boolean => store.nick.trim().length > 1);
+    const problem = ref<string>("");
+    const isLinking = ref<boolean>(false);
+    const isBusy = ref<boolean>(false);
+    const code = ref<string>("");
+
+    function setNick(e: { value: string }): void {
+        store.nick = e.value;
+        problem.value = "";
+    }
+
+    function setServer(e: { value: string }): void {
+        store.server = e.value;
+    }
+
+    function setCode(e: { value: string }): void {
+        code.value = e.value;
+        problem.value = "";
+    }
+
+    /* The code another device shows, or the whole link of its QR code */
+    async function link(): Promise<void> {
+        const typed = code.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const invitation = readLink(code.value) || { servers: [store.server.trim() || DEFAULT_SERVER], code: typed };
+        if (invitation.code.length != 8) {
+            problem.value = "The code has eight characters: Settings, Devices, on the other device";
+            return;
+        }
+        UI.blur();
+        isBusy.value = true;
+        try {
+            await session.link(invitation);
+        } catch (e) {
+            problem.value = (e as Error).message;
+        }
+        isBusy.value = false;
+    }
+
+    function connect(): void {
+        if (isReady.value) {
+            UI.blur();
+            session.enter("server");
+        } else {
+            problem.value = "A nickname has two letters at least";
+        }
+    }
+
+    function tryDemo(): void {
+        UI.blur();
+        if (!isReady.value) {
+            store.nick = "You";
+        }
+        session.enter("demo");
+    }
+</script>

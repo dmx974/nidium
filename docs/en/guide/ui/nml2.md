@@ -75,7 +75,7 @@ Gives the value of the expression to a prop of the element, and follows it.
 <x-counter label="Tea" :start="10"></x-counter>
 ```
 
-The name goes, in this order, to a prop of a component (`<ui-*>` or `.nc`), a style key (`width`, `backgroundColor`, written `:background-color` or `:backgroundColor`), then a property of the element. `:class="expr"` adds the classes of NSS it gives (it doesn't remove the ones given before), and `:style="{ width: 10, color: c }"` takes an object. `:key` is only for `n-for`.
+The name goes, in this order, to a prop of a component (`<ui-*>` or `.nc`), a style key (`width`, `backgroundColor`, written `:background-color` or `:backgroundColor`), then a property of the element. `:class="expr"` adds the classes of NSS it gives (it doesn't remove the ones given before), and `:style="{ width: 10, color: c }"` takes an object. A property the next object doesn't have goes back to the class of the element, else to its default (`null` is an object without any). `:key` is only for `n-for`.
 
 ### `@event="handler"`
 
@@ -100,6 +100,15 @@ The UI kit components emit `press` for a click; plain elements (`<section>`, `<s
 
 Only the branch whose condition is true is in the tree. A branch that goes is removed with its bindings; one that comes is created again (its state is new).
 
+A `<template>` groups several elements under one condition, without an element around them:
+
+```xml
+<template n-if="user">
+    <span>{{ user.name }}</span>
+    <ui-button label="Sign out" @press="signOut()"></ui-button>
+</template>
+```
+
 ### `n-show`
 
 ```xml
@@ -117,7 +126,7 @@ Hides or shows the element: it stays in the tree, with its state. It sets `style
 <span n-for="n in 5">{{ n }}</span>
 ```
 
-One element per item of an array (or anything iterable), per property of an object (`value, key, index`), or per number from 1 to n. `in` and `of` are the same.
+One element per item (a `<template n-for>` takes the only element it has) of an array (or anything iterable), per property of an object (`value, key, index`), or per number from 1 to n. `in` and `of` are the same.
 
 With `:key`, the rows are keyed: when the list changes, a row whose key is still there is the same element (its state and its children stay, its variables change), the others are created or removed, and only the rows out of place move (a longest increasing subsequence: moving one row moves one element, a reverse moves n - 1). Without `:key`, the rows are matched by their index. 10 000 keyed rows: about 120 ms to create, 90 ms to reverse.
 
@@ -147,6 +156,15 @@ Two-way: the element shows the value, and what the user changes is written back.
 ```
 
 Sets the ref `name` of the scope (or the variable of that name) to the element, while the tree is created. In the template the ref is unwrapped (`box.hide()`), in the setup it's `box.value`.
+
+A ref that has an array collects the elements, which is what the rows of an `n-for` want; one that is removed leaves it. The order is the one they were created in:
+
+```xml
+<script setup>
+    const rows = ref([]);
+</script>
+<section n-for="item in items" :key="item.id" ref="rows"></section>
+```
 
 ## Watching several sources
 

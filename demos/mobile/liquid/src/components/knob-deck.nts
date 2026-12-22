@@ -1,0 +1,33 @@
+<template>
+    <section class="deck" :width="room">
+        <pk-xy theme="glass" :accent="store.accent" :label="pad.label" :w="store.layout.pad" :h="store.layout.pad"
+               :x="values[pad.x.key]" :y="values[pad.y.key]" @input="movePad($event)"></pk-xy>
+        <pk-knob n-for="knob in store.info.knobs" :key="store.info.id + knob.key" theme="glass" unit="%" decimals="0" max="100"
+                 :accent="store.accent" :size="store.layout.knob" :label="knob.label" :default-value="knob.initial * 100"
+                 :value="values[knob.key] * 100" @input="store.setValue(knob.key, $event.value / 100)" @commit="click()"></pk-knob>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useLiquidStore } from "../store.ts";
+    import type { WorldInfo } from "../worlds/world.ts";
+
+    /* The parameters of this world, on the controls of the audio demos: a pad for the two that go together, and knobs */
+    defineProps({ room: { type: Number, default: 320 } });
+    const store = useLiquidStore();
+    const pad = computed((): WorldInfo["pad"] => store.info.pad);
+    const values = computed((): Record<string, number> => store.values[store.world]);
+
+    function movePad(at: { x: number; y: number }): void {
+        store.setValue(pad.value.x.key, at.x);
+        store.setValue(pad.value.y.key, at.y);
+    }
+
+    function click(): void {
+        window.haptic("light", 0.4);
+    }
+</script>
+
+<style>
+    deck: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }
+</style>

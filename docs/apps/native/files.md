@@ -25,7 +25,7 @@ confined to the application's directory: see [system.md](system.md#modules)).
 | `data/a.json` (relative) | relative to the directory of the NML file | relative to the current directory of the process |
 | `/abs/path`, `file:///abs/path` | only inside the directory of the NML file (see below) | any file |
 | `embed://x.js` | the files of nidium (`src/Embed/`: the DOM), read-only | not available |
-| `private://x` | a directory of the application in the user's cache (below), created when first used | not available |
+| `private://x` | a directory of the application in the user's cache (below), created when first used, as are the directories of a file opened to write (`private://a/b.txt`) | not available |
 | `user://x` | the home directory of the user (`~/x`) | not available |
 | `system://etc/hosts` | the root of the disk (`/etc/hosts`) | not available |
 | `http://...`, `https://...` | read only, asynchronously (`File.read()`, `Stream`, images, `import`) | same |

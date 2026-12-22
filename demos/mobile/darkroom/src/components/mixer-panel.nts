@@ -1,0 +1,32 @@
+<!-- The color mixer: pick a hue, then shift it, saturate it, lighten it. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-3">
+        <section class="flex flex-row w-full justify-center h-11">
+            <section n-for="(hue, i) in hues" :key="hue.name" class="w-11 h-11 items-center justify-center" @click="store.hue = i">
+                <section :class="i == store.hue ? 'w-8 h-8 rounded-full border-2 border-white ' + swatches[i] : 'w-6 h-6 rounded-full border-0 ' + swatches[i]"></section>
+            </section>
+        </section>
+        <section class="flex flex-row w-full justify-center gap-4 h-[96px]">
+            <pk-knob n-for="f in faders" :key="f.key" theme="glass" accent="#ffb547" size="56" min="-100" max="100" step="1" decimals="0" defaultValue="0" bipolar="true" :label="f.label" :value="store.settings.mix[store.hue][f.key]" @input="set(f.key, $event.value)" @commit="store.commit(hues[store.hue].name + ' ' + f.label)"></pk-knob>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { HUES } from "../model/catalog.ts";
+    import type { Mixed } from "../model/settings.ts";
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const hues = HUES;
+    const swatches = HUES.map((h) => "bg-[" + h.color + "]");
+    const faders: { key: keyof Mixed; label: string }[] = [{ key: "h", label: "Hue" }, { key: "s", label: "Saturation" }, { key: "l", label: "Luminance" }];
+    function set(key: keyof Mixed, value: number): void {
+        const hue = store.hue;
+        store.edit((s) => { s.mix[hue][key] = value; });
+    }
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

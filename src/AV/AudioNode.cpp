@@ -707,7 +707,12 @@ int AudioSource::open(void *buffer, int size)
         RETURN_WITH_ERROR(ret);
     }
 
-    this->startThread();
+    /* The listeners of "ready" just ran, from initInternal() : one can have closed the source */
+    if (m_Opened) {
+        this->startThread();
+        /* Or have played it : it woke up a thread that wasn't there */
+        this->wakeup();
+    }
 
     return 0;
 
@@ -726,8 +731,11 @@ int AudioSource::initStream()
         return ERR_INTERNAL;
     }
 
-    PthreadAutoLock lock(&AVSource::m_FfmpegLock);
-    // Retrieve stream information
+    /*
+        Retrieve stream information. It reads the stream, which the main
+        thread gives : without the lock, which that thread takes to close
+        any source
+    */
     if (avformat_find_stream_info(m_Container, NULL) < 0) {
         fprintf(stderr, "Couldn't find stream information\n");
         return ERR_NO_INFORMATION;
@@ -750,6 +758,27 @@ int AudioSource::initStream()
 }
 
 int AudioSource::initInternal()
+{
+    int ret = this->initDecoder();
+
+    if (ret != 0) {
+        return ret;
+    }
+
+    m_Opened    = true;
+    m_Processed = false;
+
+    if (m_PlayWhenReady) {
+        this->play();
+    }
+
+    /* On the main thread its listeners run now : nothing is locked, they can close the source */
+    this->sendEvent(SOURCE_EVENT_READY, 0, false);
+
+    return 0;
+}
+
+int AudioSource::initDecoder()
 {
     const AVCodec *codec;
     AVStream *stream = m_Container->streams[m_AudioStream];
@@ -848,15 +877,6 @@ int AudioSource::initInternal()
     }
 
     av_channel_layout_uninit(&out);
-
-    m_Opened    = true;
-    m_Processed = false;
-
-    if (m_PlayWhenReady) {
-        this->play();
-    }
-
-    this->sendEvent(SOURCE_EVENT_READY, 0, false);
 
     return 0;
 }

@@ -1,6 +1,6 @@
 # nidium-mcp: drive nidium applications from agents
 
-An MCP server and a command line tool to use a nidium application without the real mouse and keyboard: a virtual mouse and keyboard, captures of the window, the tree of its elements, and JS. The windows are started with `NIDIUM_BACKGROUND=1`: they open behind the user's windows and never take the focus, so the user can keep working on the machine.
+An MCP server and a command line tool to use a nidium application without the real mouse and keyboard: a virtual mouse and keyboard, captures of the window, the tree of its elements, and JS. The windows are started with `NIDIUM_BACKGROUND=1`: the user doesn't see them and they never take the focus (invisible on Windows, never shown on macOS and Linux), so the user can keep working on the machine.
 
 Node 22 or later (it has `WebSocket`), no npm dependency. The guide page is [docs/en/guide/javascript/automation.md](../../docs/en/guide/javascript/automation.md).
 

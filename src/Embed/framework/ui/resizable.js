@@ -20,6 +20,7 @@
     class Handle extends UI.Component {
         constructor(attributes) {
             super(attributes);
+            this.touchAction = "none";
             this.style.flexShrink = 0;
             this.owner = null;
         }
