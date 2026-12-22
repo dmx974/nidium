@@ -245,8 +245,8 @@ Cocoa handles any argument that doesn't start with `-` as a file to open.
 The frontend reads its JS (`preload.js`, the DOM) from `src/Embed/` at runtime (`embed://`), so changes to these files need no build.
 The default document (`src/Embed/default.nml`, `src/Embed/default/src`, since 2026-12-21) is a diagnostic
 dashboard of the runtime, laid out as `demos/boilerplate` (TypeScript, a store, single file components): a
-WebGL 1 scene, four dials and three tabs of real values. It names its files by their `embed://` URL (a
-relative path isn't found when `src/Embed` is an image in the executable), keeps what a phone covers free
+WebGL 1 scene, four dials and three tabs of real values. It names its files relatively (since 2026-12-22 a
+relative path is found when the application is in `embed://`, inside of its directory: `Path.cpp`), keeps what a phone covers free
 itself (`safearea="manual"`), and is what a build without an application shows, the simulator of iOS included.
 The bare executable has no `--help`: it opens that document in a window.
 
@@ -270,13 +270,13 @@ nidium unittests.nml --frontend
 
 Expected on Windows (release, OpenGL, 2026-12-21): the 243 server tests and the 892 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
-(release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 903 frontend ones
+(release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
 of 35617 with no file that passes less) all pass; its two OpenGL builds (see `NIDIUM_METAL` in the Skia section),
 `tests/webgl` and `-DNIDIUM_STYLO=OFF` weren't run on this fork. The Mac has 2 pixels per point where the Windows
 machine has 1: a test that reads pixels or sizes gives a canvas its bitmap (`setSurfaceSize()`) or counts in
 points times the ratio, and what was only run on one of the two is to run on the other. The simulator of iOS
-has 3 (2026-12-21: 887 frontend tests pass there, see iOS in Architecture): a ratio that isn't a power of two,
+has 3 (2026-12-22: 892 frontend tests pass there, see iOS in Architecture): a ratio that isn't a power of two,
 where a point times the ratio is no exact number of pixels, and where Skia cuts the curves of a path drawn
 with a matrix and of the same path in pixels in different lines, a quarter of a pixel from the curve each
 (`Canvas2D.ellipse()` of `CanvasPixels.js`). A test takes the ratio from `window.devicePixelRatio`, never from
@@ -326,7 +326,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (168 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (169 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -804,11 +804,13 @@ Other tools:
   `applicationFailed(reason, told)`, the audio output and input of this tree), built by the `ios-sim` and `ios`
   presets (see iOS, in Build). In the simulator (an iPhone, iOS 27.3, 3 pixels per point, the interpreter
   alone) the default document runs at 60 frames a second, a finger scrolls, drags and taps, a field of the UI
-  kit takes what the keyboard types, `tests/dom/interact` passes its 103 checks and the frontend suite its 887
-  tests (886 in one run of all of it, and the last one, `Canvas2D.ellipse()`, since its fix; `Tests of the
-  simulator`, below). What a device has and the simulator doesn't was never run: the
-  preset of devices is signed without identity, which no device runs, and haptics, the microphone, the
-  orientation and a network that only has IPv6 are what the roadmap lists (steps H5 and H6).
+  kit takes what the keyboard types, a video plays, the device turns (the size, the four sides of the safe
+  area, `env()`, `<orientation>`, `<minsize>`), and the tests pass (2026-12-22): `tests/dom` `interact` 103,
+  `display` 214 and the four targets (three.js on WebGPU is one), and the 892 of the frontend suite, on an
+  iPhone held upright (402 by 874 points) and on an iPhone Duo half open (951 by 669, its status bar on the
+  right side; `Tests of the simulator`, below). What a device has and the simulator doesn't was never run: the
+  preset of devices is signed without identity, which no device runs, and haptics, the microphone and a
+  network that only has IPv6 are what the roadmap lists (steps H4 and H6).
   - Tests of the simulator: an application there only reads its own files, so the suites are copied in the
     documents of the application and given as its arguments (`xcrun simctl install <device>
     bin-ios-sim/nidium.app`, `tests/jsunittest`, `tests/testrunner.js` and `tests/assert.js` copied to
@@ -817,7 +819,11 @@ Other tools:
     tests/jsunittest/unittests.nml --frontend`). `src/Embed` is an image in the executable there
     (`NIDIUM_EMBED`): a change of the framework needs a build and an install, a change of a test only a copy.
     The picture tests aren't run (the window is the screen). The simulator has the network of the Mac: the
-    tests server of the Mac is its 127.0.0.1.
+    tests server of the Mac is its 127.0.0.1, and two simulators that run the suites at once take the ports of
+    each other (`HTTP`, `Socket`, `Debugger.js`: one after the other). A test that shows something keeps
+    within 400 points of width, and counts from the top of the application (`window.contentTop`).
+    JS that computes the sound isn't fast enough there without a JIT: the piano demo takes 16 to 25 ms for a
+    block of 5.3.
   - What the simulator isn't: its Metal resolves no samples into an IOSurface (a WebGL context has one sample
     per pixel there, `ANGLEContext::Antialiases()`), has no texture over 8192 (`ANGLEContext::MaxSize()`), no
     `OES_texture_float_linear`, and VideoToolbox decodes nothing (the CPU does). The process runs as the user
@@ -2127,7 +2133,8 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `top` of `safeareachange` are then 0, and the window fires `resize` first when its top moved. Only the top: the
   other sides are left to the application, a standard one has `env()` and isn't asked, and nothing paints what is
   above (the color the window is cleared with shows). The roadmap has what is left to decide with a phone.
-  `Mouse.js` has it, with `window._systemEvent("safearea", ...)`.
+  `Mouse.js` has it, with `window._systemEvent("safearea", ...)`. `document.canvas` is in the flow of the root
+  while something is kept free above it (`__nidiumFollowTop()` in `preload.js`), so it fills what is left.
 - `<titlebar>nidium</titlebar>` in `<meta>` (the default of a window on Windows): the title bar of the framework, with an acrylic backdrop and corners of 10 unless the meta gives others; `window.titleBarStyle` tells `"system"`, `"custom"` or `"nidium"`. `preload.js` adds a translucent `<windowbar>` to the root canvas of the window, over the document, unless the `<layout>` has its own, before the scripts of the application run. The application is the window under the bar, as with a title bar of the system: `window.contentTop` is the height of the bar (`Frontend::Context::setContentTop()`, 0 without it, so always on macOS and Linux), the root canvas keeps it free (a padding of Yoga: the document is in its flow then) and the bindings give JS the window without it: `innerHeight`, the `resize` event, the mouse, scroll and touch events, `__top`, `getVisibleRect()`, `getDimensions().atop`, `simulateMouse()`, `setTextInputArea()`; a canvas with `position: "absolute"` starts under the bar. So a canvas a script adds at (0, 0) with the size of the window is under the bar, not behind it. Natively the canvases, the events and the frame stay in the coordinates of the window (`ContentTop()` in `JSWindow.cpp` and `JSCanvas.cpp` converts): a binding that gives JS a place in the window, or takes one, converts too. `document.getScreenData()` is the application too (the rows of the bar are left out). `window.setTitleBarArea()`, `window._systemEvent()` and `window.captureWindow()` are the whole window, and so is what the control channel and DevTools give and take (`lib/RemoteInput.js`, `lib/RemoteDebug.js`: the rectangles of the tree, the clicks and the box models are in the window as it's captured, they convert with `window.contentTop`). The bar is the second canvas of the root, after the document: `CanvasHandler::dispatchMouseEvents()` gives the moves and the releases that are out of every canvas to the first one only (the document: a drag that leaves the window), and the bar leaves the document the move and the release of a press that started in it; its events don't come up to `document.canvas`, so `windowbar.js` listens to both. A press or the wheel over the bar isn't given to the listeners of the window (`JSWindow::mouseClick()`).
 - `<titlebar>custom</titlebar>` in `<meta>` (Windows only for now): the window has no frame nor title bar, the
   application draws its own, usually with the `<windowbar>` element (`framework/elements/windowbar.js`, styled by
