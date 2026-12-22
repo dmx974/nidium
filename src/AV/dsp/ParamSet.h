@@ -129,6 +129,12 @@ public:
         return static_cast<int>(m_Pending[m_Applied].time - now);
     }
     void end();
+    /* Something was pushed that isn't applied yet (the thread that processes, between two blocks) */
+    bool waiting() const
+    {
+        return m_PendingCount > 0
+               || m_RingRead.load(std::memory_order_relaxed) != m_RingWrite.load(std::memory_order_acquire);
+    }
 
     /* Every parameter |n| samples further */
     void skip(int n)

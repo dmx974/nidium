@@ -932,6 +932,11 @@ Other tools:
   `JSAudioNodeDSP` its parameters and its meters in JS. The `"input"` node has its kernel with it
   (`InputKernel`, `AudioNodeInput.cpp`: it follows the clocks of the graph and of its output). A new effect is a
   class in `AV/dsp/Kernels.h` and a line of `kTypes` in `AV/dsp/Kernel.cpp`, with the channels it can have.
+  What the main thread makes for a kernel (samples, tables) is given through a `DSP::Handover`: the audio thread
+  takes it between two blocks and frees nothing. `"clip"` (since 2026-12-22) plays samples that are in memory, shared
+  by any number of them, from an exact sample: a source without a thread, where `"source"` decodes a file. The spectra
+  of many analysers are made by the threads of the graph (`keepSpectrum()`, `DSP::KeptSpectrum`) and copied by JS:
+  256 of them cost 0.5 ms of a frame, 7 when each one is computed by the main thread.
   Their tests: `DSP.*` and `ParamSet.*` of `libnidiumcore-unittests` (what is true of every kernel: bypassed it
   changes nothing, in place or not and whatever the size of the blocks it gives the same samples), and
   `tests/jsunittest/AV/DSP.js` (what each one does to a sound). A change that isn't meant to be heard is compared

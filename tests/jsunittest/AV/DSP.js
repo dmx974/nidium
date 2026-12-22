@@ -668,3 +668,79 @@ Tests.registerAsync("DSP analyser : true peak", function(next) {
         next();
     });
 }, 5000);
+
+Tests.registerAsync("DSP clip : played from its sample, shared by several nodes", function(next) {
+    dspSetup();
+    var sound = new Float32Array(3000);
+    for (var i = 0; i < sound.length; i++) sound[i] = (i + 1) / 4096;
+
+    var first = dspCtx.createNode("clip", 0, 2), second = dspCtx.createNode("clip", 0, 2);
+    var probe = dspProbe(24), target = dspCtx.createNode("target", 2, 0);
+    first.setSamples([sound, sound.map(function(x) { return -x; })]);
+    second.setSamples(first);
+    for (var ch = 0; ch < 2; ch++) {
+        dspCtx.connect(first.output[ch], probe.input[ch]);
+        dspCtx.connect(second.output[ch], probe.input[ch]);
+        dspCtx.connect(probe.output[ch], target.input[ch]);
+    }
+
+    /* Nothing else plays : what waits for its time makes the graph run */
+    var at = dspCtx.currentTime + 2 * dspCtx.bufferSize / dspCtx.sampleRate, gap = 5000;
+    first.setAt("play", 1, at);
+    second.setAt("play", 1, at + gap / dspCtx.sampleRate);
+
+    var l = [], r = [];
+    probe.addEventListener("message", function(ev) {
+        Array.prototype.push.apply(l, ev.data.l);
+        Array.prototype.push.apply(r, ev.data.r);
+        /* The graph stops with the last one that plays */
+        var start = l.findIndex(function(x) { return x != 0; });
+        if (start < 0 || l.length < start + gap + sound.length) return;
+        probe.removeEventListener("message");
+        dspCtx.disconnect(probe.output[0], target.input[0]);
+        dspCtx.disconnect(probe.output[1], target.input[1]);
+
+        for (var i = 0; i < start + gap + sound.length; i++) {
+            var n = i - start, expected = n < 0 ? 0 : sound[n] || (n >= gap ? sound[n - gap] : 0);
+            if (l[i] != expected || r[i] != -expected) {
+                Assert(false, "Sample " + n + " : " + l[i] + ", " + r[i] + " instead of " + expected);
+            }
+        }
+        next();
+    });
+}, 5000);
+
+Tests.register("DSP clip : what it refuses", function() {
+    dspSetup();
+    var clip = dspCtx.createNode("clip", 0, 1), eq = dspCtx.createNode("eq", 2, 2);
+    [undefined, 4, [], [1], new Float32Array(0), new Float64Array(4), eq].forEach(function(samples) {
+        Assert.throws(function() { clip.setSamples(samples); });
+    });
+    Assert.throws(function() { clip.setSamples(new Float32Array(4), 0); });
+    Assert.throws(function() { eq.setSamples(new Float32Array(4)); });
+    Assert.throws(function() { dspCtx.createNode("clip", 1, 1); });
+    clip.setSamples(null);
+});
+
+Tests.registerAsync("DSP analyser : the spectrum the audio thread keeps", function(next) {
+    dspSetup();
+    var a = dspCtx.createNode("analyser", 2, 2), bin = 64, bins = 512;
+    var kept = new Float32Array(bins), asked = new Float32Array(bins);
+    a.keepSpectrum(bins);
+    Assert.equal(a.getSpectrum(kept), false, "Nothing was made yet");
+    dspRun(dspSignal("sine", bin * dspCtx.sampleRate / (2 * bins), 0.5), a, 8, function() {
+        Assert(a.getSpectrum(kept), "It was made");
+        dspClose(kept[bin], -6.02, 0.05, "The sine, by the audio thread");
+        Assert(a.getSpectrum(asked, -1), "Asked");
+        dspClose(asked[bin], -6.02, 0.05, "The sine, by the main thread");
+        Assert(Math.max.apply(null, kept.subarray(bin + 8)) < -90, "Nothing else over it");
+
+        a.keepSpectrum(0);
+        kept.fill(7);
+        Assert(a.getSpectrum(kept) && kept[bin] != 7, "Without one, it's made when it's asked");
+        [3, -1, 1, 16384].forEach(function(n) {
+            Assert.throws(function() { a.keepSpectrum(n); });
+        });
+        next();
+    });
+}, 5000);

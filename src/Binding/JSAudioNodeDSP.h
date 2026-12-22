@@ -15,7 +15,7 @@ namespace Binding {
 /*
     The native DSP nodes (AV::AudioNodeDSP) : "eq", "filter", "ladder",
     "compressor", "limiter", "chorus", "flanger", "ensemble", "phaser",
-    "fdn-reverb", "convolver", "analyser". See docs/en/guide/media/audio.md.
+    "fdn-reverb", "convolver", "analyser", "clip"... See docs/en/guide/media/audio.md.
 */
 class JSAudioNodeDSP : public ClassMapper<JSAudioNodeDSP>, public JSAudioNode
 {
@@ -42,7 +42,9 @@ protected:
     NIDIUM_DECL_JSCALL(params);
     NIDIUM_DECL_JSCALL(meter);
     NIDIUM_DECL_JSCALL(setImpulse);
+    NIDIUM_DECL_JSCALL(setSamples);
     NIDIUM_DECL_JSCALL(getSpectrum);
+    NIDIUM_DECL_JSCALL(keepSpectrum);
     NIDIUM_DECL_JSCALL(getScope);
     NIDIUM_DECL_JSCALL(resetLoudness);
     /* "input" (JSAudioNodeInput.cpp) */

@@ -5,7 +5,9 @@
 */
 #include "Binding/JSAudioNodeDSP.h"
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string.h>
 #include <vector>
 
@@ -311,6 +313,67 @@ bool JSAudioNodeDSP::JSGetter_type(v8::Isolate *cx, JSRval vp)
 }
 
 /*
+    A Float32Array, or an array of them, one per channel : copied, the channels
+    that are shorter than the longest one end with zeros. Throws otherwise.
+*/
+static bool ReadChannels(v8::Isolate *cx,
+                         v8::Local<v8::Value> value,
+                         const char *method,
+                         std::vector<std::vector<float>> *channels)
+{
+    std::vector<v8::Local<v8::Float32Array>> arrays;
+    bool isArray = false;
+
+    if (value->IsFloat32Array()) {
+        arrays.push_back(value.As<v8::Float32Array>());
+    } else if (value->IsObject()) {
+        v8::Local<v8::Object> list = value.As<v8::Object>();
+        uint32_t count             = 0;
+
+        if (!JSUtils::IsArrayObject(cx, list, &isArray)
+            || (isArray && !JSUtils::GetArrayLength(cx, list, &count))) {
+            return false;
+        }
+        for (uint32_t i = 0; i < count; i++) {
+            v8::Local<v8::Value> channel;
+            if (!JSUtils::GetElement(cx, list, i, &channel)) {
+                return false;
+            }
+            if (!channel->IsFloat32Array()) {
+                arrays.clear();
+                break;
+            }
+            arrays.push_back(channel.As<v8::Float32Array>());
+        }
+    }
+
+    if (arrays.empty()) {
+        JSUtils::ReportError(cx, "%s() takes a Float32Array, or an array of them", method);
+        return false;
+    }
+    if (arrays.size() > NIDIUM_DSP_MAX_CHANNELS) {
+        JSUtils::ReportError(cx, "%s() takes %d channels at most", method, NIDIUM_DSP_MAX_CHANNELS);
+        return false;
+    }
+
+    size_t length = 0;
+    for (const auto &array : arrays) {
+        length = std::max(length, array->Length());
+    }
+    if (length == 0) {
+        JSUtils::ReportError(cx, "%s() was given no samples", method);
+        return false;
+    }
+
+    channels->assign(arrays.size(), std::vector<float>(length, 0.f));
+    for (size_t i = 0; i < arrays.size(); i++) {
+        arrays[i]->CopyContents((*channels)[i].data(), length * sizeof(float));
+    }
+
+    return true;
+}
+
+/*
     setImpulse(Float32Array) or setImpulse([Float32Array, Float32Array...]) :
     the impulse of a convolver, one channel or one per output.
 */
@@ -320,72 +383,69 @@ bool JSAudioNodeDSP::JS_setImpulse(v8::Isolate *cx, JSCallArgs &args)
         JSUtils::ReportError(cx, "setImpulse() is a method of the convolver");
         return false;
     }
-    if (args.length() < 1 || !args[0]->IsObject()) {
-        JSUtils::ReportError(cx, "setImpulse(Float32Array or [Float32Array...])");
-        return false;
-    }
 
-    v8::Local<v8::Object> arg = args[0].As<v8::Object>();
-    std::vector<v8::Local<v8::Object>> arrays;
-
-    bool isArray = false;
-    if (!JSUtils::IsArrayObject(cx, arg, &isArray)) {
+    std::vector<std::vector<float>> channels;
+    if (!ReadChannels(cx, args.get(0), "setImpulse", &channels)) {
         return false;
     }
-    if (isArray) {
-        uint32_t len;
-        if (!JSUtils::GetArrayLength(cx, arg, &len)) {
-            return false;
-        }
-        for (uint32_t i = 0; i < len; i++) {
-            v8::Local<v8::Value> v;
-            if (!JSUtils::GetElement(cx, arg, i, &v)) {
-                return false;
-            }
-            if (!v->IsObject() || !v->IsFloat32Array()) {
-                JSUtils::ReportError(cx, "setImpulse() takes Float32Arrays");
-                return false;
-            }
-            arrays.push_back(v.As<v8::Object>());
-        }
-    } else if (arg->IsFloat32Array()) {
-        arrays.push_back(arg);
-    } else {
-        JSUtils::ReportError(cx, "setImpulse() takes Float32Arrays");
-        return false;
-    }
-
-    if (arrays.size() == 0 || arrays.size() > NIDIUM_DSP_MAX_CHANNELS) {
-        JSUtils::ReportError(cx, "setImpulse() takes 1 to 8 channels");
-        return false;
-    }
-
-    /* Copied : the channels may differ in length, the shorter ones get zeros */
-    size_t length = 0;
-    for (size_t i = 0; i < arrays.size(); i++) {
-        length = std::max(length, arrays[i].As<v8::TypedArray>()->Length());
-    }
-    if (length == 0) {
-        JSUtils::ReportError(cx, "The impulse is empty");
-        return false;
-    }
-    std::vector<std::vector<float>> copies(arrays.size(), std::vector<float>(length, 0.f));
     std::vector<const float *> ptrs;
-    for (size_t i = 0; i < arrays.size(); i++) {
-        const float *data = static_cast<float *>(JSUtils::ViewData(arrays[i]));
-        size_t n          = arrays[i].As<v8::TypedArray>()->Length();
-        if (data && n) {
-            memcpy(copies[i].data(), data, n * sizeof(float));
-        }
-        ptrs.push_back(copies[i].data());
+    for (const auto &channel : channels) {
+        ptrs.push_back(channel.data());
     }
 
     DSPConvolver *conv = static_cast<DSPConvolver *>(this->kernel());
-    if (!conv->setImpulse(ptrs.data(), static_cast<int>(ptrs.size()), length)) {
+    if (!conv->setImpulse(ptrs.data(), static_cast<int>(ptrs.size()), channels[0].size())) {
         JSUtils::ReportError(cx, "Failed to set the impulse");
         return false;
     }
     args.rval().setUndefined();
+    return true;
+}
+
+/*
+    setSamples(Float32Array or [Float32Array...][, sampleRate]) : what a clip
+    plays, copied. setSamples(clip) : what another clip has, shared with it.
+    setSamples(null) : nothing.
+*/
+bool JSAudioNodeDSP::JS_setSamples(v8::Isolate *cx, JSCallArgs &args)
+{
+    if (!m_Node || strcmp(this->kernel()->getType(), "clip") != 0) {
+        JSUtils::ReportError(cx, "setSamples() is a method of the clip");
+        return false;
+    }
+
+    DSPClip *clip              = static_cast<DSPClip *>(this->kernel());
+    v8::Local<v8::Value> value = args.get(0);
+    args.rval().setUndefined();
+
+    if (value->IsNull()) {
+        clip->setSamples(nullptr);
+        return true;
+    }
+
+    JSAudioNodeDSP *other = value->IsObject() ? JSAudioNodeDSP::GetInstance(value.As<v8::Object>()) : nullptr;
+    if (other) {
+        if (!other->m_Node || strcmp(other->kernel()->getType(), "clip") != 0) {
+            JSUtils::ReportError(cx, "setSamples() shares the samples of a clip");
+            return false;
+        }
+        clip->setSamples(static_cast<DSPClip *>(other->kernel())->getSamples());
+        return true;
+    }
+
+    auto samples        = std::make_shared<DSPClip::Samples>();
+    samples->sampleRate = clip->sampleRate();
+    if (!ReadChannels(cx, value, "setSamples", &samples->channels)
+        || (!args.get(1)->IsUndefined() && !JSUtils::ToNumber(cx, args.get(1), &samples->sampleRate))) {
+        return false;
+    }
+    if (!(samples->sampleRate >= 1000 && samples->sampleRate <= 768000)) {
+        JSUtils::ReportError(cx, "The sample rate must be 1000 to 768000");
+        return false;
+    }
+    samples->length = static_cast<int64_t>(samples->channels[0].size());
+    clip->setSamples(std::move(samples));
+
     return true;
 }
 
@@ -402,6 +462,8 @@ static DSPAnalyser *Analyser(v8::Isolate *cx, DSP::Kernel *kernel, const char *m
     getSpectrum(Float32Array[, channel = -1[, smoothing = 0]]) : its length
     (a power of 2, up to 8192) magnitudes in dB, from 0 to the Nyquist
     frequency. Returns false if nothing could be read.
+    With the array alone, of the length the audio thread keeps a spectrum of
+    (keepSpectrum()) : a copy of that one.
 */
 bool JSAudioNodeDSP::JS_getSpectrum(v8::Isolate *cx, JSCallArgs &args)
 {
@@ -412,6 +474,12 @@ bool JSAudioNodeDSP::JS_getSpectrum(v8::Isolate *cx, JSCallArgs &args)
     if (args.length() < 1 || !args[0]->IsObject() || !args[0]->IsFloat32Array()) {
         JSUtils::ReportError(cx, "getSpectrum(Float32Array[, channel[, smoothing]])");
         return false;
+    }
+    if (args.length() == 1 && an->keptBins()
+        && args[0].As<v8::TypedArray>()->Length() == static_cast<size_t>(an->keptBins())) {
+        args.rval().setBoolean(
+            an->readSpectrum(static_cast<float *>(JSUtils::ViewData(args[0].As<v8::Object>()))));
+        return true;
     }
     int channel      = -1;
     double smoothing = 0;
@@ -434,6 +502,29 @@ bool JSAudioNodeDSP::JS_getSpectrum(v8::Isolate *cx, JSCallArgs &args)
         ok = an->getSpectrum(data, static_cast<int>(len), channel, static_cast<float>(smoothing));
     }
     args.rval().setBoolean(ok);
+    return true;
+}
+
+/*
+    keepSpectrum(bins[, channel = -1[, smoothing = 0]]) : the audio thread
+    makes this spectrum after each block, and getSpectrum(array) copies it.
+    keepSpectrum(0) : not anymore.
+*/
+bool JSAudioNodeDSP::JS_keepSpectrum(v8::Isolate *cx, JSCallArgs &args)
+{
+    DSPAnalyser *an = Analyser(cx, this->kernel(), "keepSpectrum");
+    int bins, channel = -1;
+    double smoothing = 0;
+
+    if (!an || !ConvertArgs(cx, args, 1, &bins, &channel, &smoothing)) {
+        return false;
+    }
+    if (!an->keepSpectrum(bins, channel, static_cast<float>(smoothing))) {
+        JSUtils::ReportError(cx, "keepSpectrum() takes a power of 2, up to %d", DSP::Spectrum::kMaxBins);
+        return false;
+    }
+    args.rval().setUndefined();
+
     return true;
 }
 
@@ -494,7 +585,9 @@ JSFunctionSpec *JSAudioNodeDSP::ListMethods()
         CLASSMAPPER_FN(JSAudioNodeDSP, params, 0),
         CLASSMAPPER_FN(JSAudioNodeDSP, meter, 1),
         CLASSMAPPER_FN(JSAudioNodeDSP, setImpulse, 1),
+        CLASSMAPPER_FN(JSAudioNodeDSP, setSamples, 1),
         CLASSMAPPER_FN(JSAudioNodeDSP, getSpectrum, 1),
+        CLASSMAPPER_FN(JSAudioNodeDSP, keepSpectrum, 1),
         CLASSMAPPER_FN(JSAudioNodeDSP, getScope, 1),
         CLASSMAPPER_FN(JSAudioNodeDSP, resetLoudness, 0),
         /* The input node : JSAudioNodeInput.cpp */

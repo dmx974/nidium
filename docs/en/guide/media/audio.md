@@ -95,6 +95,7 @@ console.log(comp.meter("reduction"));                  // dB, measured by the au
 | `tape-delay` | n, n | `time` (ms, up to 2000), `feedback` (up to 1.2), `wow`, `flutter`, `drive`, `tone`, `lowcut` (Hz), `spread`, `mix` | |
 | `saturator` | n, n | `drive` (dB), `shape`, `bias`, `output` (dB), `mix`, `oversample` (1, 2, 4, 8) | `latency` |
 | `bitcrusher` | n, n | `bits` (1 to 24, fractions too), `rate` (Hz), `dither` (0 to 1), `mix` | |
+| `clip` | 0, n | `play` (0 or 1), `loop`, `position` (s), `speed` (0 to 16), `gain` (dB); the samples: `setSamples()` | `playing`, `position` (s) |
 
 Filter types (`type`, `bN.type`): `"lowpass"`, `"highpass"`, `"bandpass"`, `"notch"`, `"peak"`, `"allpass"`, `"bell"`,
 `"lowshelf"`, `"highshelf"` (or their number, 0 to 8). The filters are the state variable filter of Andrew Simper
@@ -147,6 +148,28 @@ filter.get("freq");                                     // the last value given
 An event falls on its sample: the block is cut there. The coefficients of the filters follow every 16 samples
 (0.33 ms at 48 kHz), the gains and mixes every sample.
 
+### Clips
+
+A `clip` plays samples that are in memory: the tracks of an arrangement, the notes of a sampler. A `source` node has a
+thread that decodes its file; a clip has nothing to wait for, so it starts exactly at the sample it's asked, and
+hundreds of them cost what copying their samples costs.
+
+```javascript
+const kick = dsp.createNode("clip", 0, 2);              // no input, stereo out
+kick.setSamples([left, right], 44100);                  // Float32Arrays, copied, and their rate (the one of the graph by default)
+const again = dsp.createNode("clip", 0, 2);
+again.setSamples(kick);                                 // the same samples, shared
+
+const t = dsp.currentTime + 0.05;
+kick.setAt("play", 1, t);                               // exactly at t
+again.setAt("play", 1, t + 0.5);
+kick.set("play", 0);                                    // stops in 3 ms, without a click
+```
+
+A clip that was stopped goes on from where it was, and one that ended starts again. `position` moves it, `loop` makes
+its end its start, `speed` changes its speed and its pitch together (cubic interpolation, no filter: a clip played
+much faster folds back what goes over the Nyquist frequency).
+
 ### Convolution
 
 ```javascript
@@ -177,6 +200,15 @@ const { peak, rms, lufsM, lufsS, lufsI } = an.meters;
 an.resetLoudness();                                      // the integrated loudness starts again
 ```
 
+An application that shows the spectra of many tracks has them made by the threads of the graph, 200 times a second at
+most, and only copies them at each frame (under a microsecond each, instead of 15 to 30):
+
+```javascript
+an.keepSpectrum(1024, -1, 0.8);                          // bins, channel, smoothing ; keepSpectrum(0) ends it
+const bins = new Float32Array(1024);
+an.getSpectrum(bins);                                    // the array alone, of that length: a copy of the last one
+```
+
 The spectrum uses a Blackman-Harris window and is scaled so that a sine of amplitude 1 reads 0 dB. The loudness
 follows ITU-R BS.1770 (K weighting, momentary 400 ms, short term 3 s, integrated with its two gates).
 
@@ -204,6 +236,32 @@ At 48 kHz and 512 samples (10.7 ms): `bitcrusher` 5 µs, `stereo-delay` 11, `tap
 
 `dsp.cpuLoad` is the time the whole graph takes per block over the duration of a block (averaged), `dsp.cpuPeak`
 its peak.
+
+### Several cores
+
+A graph that has a lot to do is computed by several threads: once its nodes take a quarter of a block, a node runs
+as soon as the ones it's wired to have, on whichever thread is free. There is nothing to ask for and nothing to
+change, and the samples are the same, to the last bit. The functions of custom nodes always run on the audio thread,
+one after the other.
+
+| property | | meaning |
+|---|---|---|
+| `dsp.threads` | read only | the threads that computed the last block: 1 for a graph that is light |
+| `dsp.maxThreads` | read/write | the most it can take. By default half of the threads of the processor, 8 at most; 1 is the audio thread alone, 0 gives the default back |
+| `dsp.cpuWork` | read only | what the nodes took, all threads added, over the duration of a block: `cpuLoad` is what is left of it once it's shared |
+
+What gains is what is side by side: tracks with their own effects, voices, buses. A chain of effects has its nodes one
+after the other, and stays on one thread. 256 stereo tracks, each with a file, an `eq`, a `flanger` and an
+`analyser`, in 16 groups with a `compressor` and an `fdn-reverb`, at 48 kHz and 512 samples (i7-13700KF):
+
+| threads | time per block | of the 10.7 ms of a block |
+|---|---|---|
+| 1 | 13.1 ms | 122 %: the sound has gaps |
+| 2 | 6.7 ms | 63 % |
+| 4 | 3.5 ms | 33 % |
+| 8 | 2.2 ms | 21 % |
+
+`NIDIUM_AUDIO_THREADS=<n>` gives every block this many threads, whatever there is to do, to test and to compare.
 
 ## Custom nodes
 
@@ -237,32 +295,6 @@ function on the audio thread. `performance.now()` there is the clock of the main
 a time measured by a node compares with the ones of the application; it allocates nothing.
 
 Each call copies the block into the arrays of the node: they are the same objects from one call to the next, so a
-### Several cores
-
-A graph that has a lot to do is computed by several threads: once its nodes take a quarter of a block, a node runs
-as soon as the ones it's wired to have, on whichever thread is free. There is nothing to ask for and nothing to
-change, and the samples are the same, to the last bit. The functions of custom nodes always run on the audio thread,
-one after the other.
-
-| property | | meaning |
-|---|---|---|
-| `dsp.threads` | read only | the threads that computed the last block: 1 for a graph that is light |
-| `dsp.maxThreads` | read/write | the most it can take. By default half of the threads of the processor, 8 at most; 1 is the audio thread alone, 0 gives the default back |
-| `dsp.cpuWork` | read only | what the nodes took, all threads added, over the duration of a block: `cpuLoad` is what is left of it once it's shared |
-
-What gains is what is side by side: tracks with their own effects, voices, buses. A chain of effects has its nodes one
-after the other, and stays on one thread. 256 stereo tracks, each with a file, an `eq`, a `flanger` and an
-`analyser`, in 16 groups with a `compressor` and an `fdn-reverb`, at 48 kHz and 512 samples (i7-13700KF):
-
-| threads | time per block | of the 10.7 ms of a block |
-|---|---|---|
-| 1 | 13.1 ms | 122 %: the sound has gaps |
-| 2 | 6.7 ms | 63 % |
-| 4 | 3.5 ms | 33 % |
-| 8 | 2.2 ms | 21 % |
-
-`NIDIUM_AUDIO_THREADS=<n>` gives every block this many threads, whatever there is to do, to test and to compare.
-
 processor that keeps `frames.data[0]` to read it later reads the current block. Copy what you keep
 (`this.last = frames.data[0].slice()`). An element of `frames.data` the processor replaces is replaced for that block
 only: the next one has the arrays of the node again. A few custom nodes that do a lot cost less than many small ones.

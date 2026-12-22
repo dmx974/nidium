@@ -8,6 +8,7 @@
 
 #include "AV/AudioNode.h"
 #include "AV/dsp/Kernel.h"
+#include "AV/dsp/Kernels.h"
 
 namespace Nidium {
 namespace AV {
@@ -44,6 +45,21 @@ protected:
 
 private:
     DSP::Kernel *m_Kernel;
+};
+
+/* "clip" : a source, the graph runs while one plays */
+class AudioNodeClip : public AudioNodeDSP
+{
+public:
+    AudioNodeClip(DSPClip *clip, int out, Audio *audio);
+    ~AudioNodeClip();
+
+    bool isPlaying() override;
+    /* What it plays is in memory */
+    bool isReady() override
+    {
+        return true;
+    }
 };
 
 } // namespace AV

@@ -26,6 +26,22 @@ bool AudioNodeDSP::process()
     return m_Kernel->process(m_Frames, m_Frames, m_Kernel->blockSize(), m_Audio->getSampleTime());
 }
 
+AudioNodeClip::AudioNodeClip(DSPClip *clip, int out, Audio *audio) : AudioNodeDSP(clip, 0, out, audio)
+{
+    m_Audio->addSource(this, true);
+}
+
+AudioNodeClip::~AudioNodeClip()
+{
+    /* The caller locked the queue (see ~AudioNode()) */
+    m_Audio->removeSource(this);
+}
+
+bool AudioNodeClip::isPlaying()
+{
+    return static_cast<DSPClip *>(this->kernel())->isPlaying();
+}
+
 bool AudioNodeDSP::HasType(const char *type)
 {
     return strcmp(type, "input") == 0 || DSP::HasType(type);
@@ -49,6 +65,9 @@ AudioNodeDSP *AudioNodeDSP::Create(const char *type, int in, int out, Audio *aud
     DSP::Kernel *kernel = DSP::Create(type, format, &error);
     if (kernel == nullptr) {
         throw new AudioNodeException(error);
+    }
+    if (strcmp(type, "clip") == 0) {
+        return new AudioNodeClip(static_cast<DSPClip *>(kernel), out, audio);
     }
     return new AudioNodeDSP(kernel, in, out, audio);
 }

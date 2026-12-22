@@ -7,11 +7,14 @@
 #define av_dsp_kernels_h__
 
 #include <atomic>
+#include <memory>
 #include <vector>
 
 #include "AV/dsp/Kernel.h"
 #include "AV/dsp/Filters.h"
 #include "AV/dsp/FFT.h"
+#include "AV/dsp/Handover.h"
+#include "AV/dsp/Spectrum.h"
 
 namespace Nidium {
 namespace AV {
@@ -315,18 +318,31 @@ private:
     "peakR", "lufsM", "lufsS", "lufsI" (momentary 400 ms, short term 3 s,
     integrated, gated as ITU-R BS.1770), "correlation". The main thread
     computes the spectrum (getSpectrum()) and copies the scope (getScope()).
+    Who draws the spectra of many tracks at each frame has them made by the
+    threads of the graph (keepSpectrum()), and only reads them.
 */
 class DSPAnalyser : public DSP::Kernel
 {
 public:
     static const int kHistory = 32768;
-    static const int kMaxFFT  = 16384;
+    static const int kMaxFFT  = 2 * DSP::Spectrum::kMaxBins;
 
     explicit DSPAnalyser(const DSP::Format &format);
     ~DSPAnalyser();
 
     /* Main thread : |size| magnitudes in dB of the last 2 * |size| samples (Blackman-Harris) */
     bool getSpectrum(float *out, int size, int channel, float smoothing);
+    /* Main thread : from the next block the audio thread keeps the spectrum of |bins| up to date (0 : it stops) */
+    bool keepSpectrum(int bins, int channel, float smoothing);
+    /* Main thread : the bins of the one it keeps (0 : none), and the last one it made */
+    int keptBins() const
+    {
+        return m_Kept ? m_Kept->bins() : 0;
+    }
+    bool readSpectrum(float *out)
+    {
+        return m_Kept && m_Kept->read(out);
+    }
     /* Main thread : the last |size| samples, from a rising zero crossing with |trigger| */
     bool getScope(float *out, int size, int channel, bool trigger);
     void resetLoudness()
@@ -362,10 +378,14 @@ private:
     uint32_t m_Hist[kHistBins];
     std::atomic<bool> m_ResetLoudness{ false };
 
+    /* The one the audio thread keeps, and the samples that came since it made it */
+    DSP::Handover<DSP::KeptSpectrum> m_Spectra;
+    int m_Since = 0;
+
     /* Main thread */
-    DSP::RealFFT m_FFT;
-    int m_FFTSize = 0;
-    float *m_FFTIn, *m_FFTRe, *m_FFTIm, *m_Window, *m_Smoothed;
+    std::shared_ptr<DSP::KeptSpectrum> m_Kept;
+    DSP::Spectrum m_Spectrum;
+    std::vector<float> m_Scope;
 };
 // }}}
 
@@ -497,6 +517,68 @@ private:
     double m_Phase = 1;
     float m_Held[NIDIUM_DSP_MAX_CHANNELS];
     uint32_t m_Seed = 0x9E3779B9;
+};
+// }}}
+
+// {{{ Clip
+/*
+    "clip" : plays samples that are in memory, given by setSamples(). As many
+    clips as wanted share them, and nothing is decoded nor waited for : it's
+    what plays the tracks of an arrangement or the notes of a sampler, each
+    one from its sample.
+
+    "play" starts (1) and stops (0) it : at its sample with an event that has
+    a time, with a glide of 3 ms, so without a click, otherwise. A clip that
+    stopped goes on from where it was, one that ended starts again.
+    "position" (seconds) moves it, "loop" makes its end its start, "speed"
+    changes the speed and the pitch together (cubic interpolation).
+*/
+class DSPClip : public DSP::Kernel
+{
+public:
+    /* Never changed once a clip has them */
+    struct Samples
+    {
+        std::vector<std::vector<float>> channels;
+        int64_t length = 0;
+        double sampleRate = 0;
+    };
+
+    explicit DSPClip(const DSP::Format &format);
+
+    /* Main thread : played from the start at the next block. An output takes the channel of its number (the last, over them) */
+    void setSamples(std::shared_ptr<const Samples> samples);
+    const std::shared_ptr<const Samples> &getSamples() const
+    {
+        return m_Given;
+    }
+
+    /* Audio thread, between two blocks : it's heard, or will be when its events come */
+    bool isPlaying() const;
+
+protected:
+    void beginBlock(int frames) override;
+    void render(int offset, int count) override;
+    void paramChanged(int idx) override;
+
+private:
+    float sampleAt(const std::vector<float> &channel, int64_t at, bool loops) const;
+    /* The end : the start again, or nothing more */
+    bool wrap(bool loops);
+
+    int m_PPlay, m_PLoop, m_PPosition, m_PSpeed, m_PGain;
+    int m_MPosition, m_MPlaying;
+
+    /* Main thread */
+    std::shared_ptr<const Samples> m_Given;
+    DSP::Handover<const Samples> m_Samples;
+
+    /* Audio thread : the next sample to play (and what is after it, 0 to 1) */
+    int64_t m_At  = 0;
+    double m_Part = 0;
+    bool m_Ended  = false;
+    /* The gain of each sample of the block, when it moves */
+    std::vector<float> m_Level;
 };
 // }}}
 

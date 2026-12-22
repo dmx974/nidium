@@ -12,6 +12,7 @@
 #include <memory>
 #include <stdio.h>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "unittest.h"
@@ -110,7 +111,7 @@ TEST(DSP, Types)
     EXPECT_FALSE(DSP::HasType("input"));
     EXPECT_FALSE(DSP::HasType(""));
 
-    const Channels refused[] = { { "eq", 1, 2 },         { "eq", 0, 0 },        { "eq", 9, 9 },
+    const Channels refused[] = { { "clip", 1, 2 },       { "clip", 0, 9 },       { "eq", 1, 2 },         { "eq", 0, 0 },        { "eq", 9, 9 },
                                  { "compressor", 3, 2 }, { "fdn-reverb", 2, 1 }, { "convolver", 2, 1 },
                                  { "stereo-delay", 3, 3 }, { "analyser", 1, 2 }, { "nothing", 2, 2 } };
     for (const Channels &c : refused) {
@@ -230,6 +231,192 @@ std::vector<float> Follow(ParamSet &params, int idx, int64_t time, int blocks, i
 }
 
 } // namespace
+
+namespace {
+
+/* What a clip gives, block after block */
+struct ClipRun
+{
+    std::unique_ptr<DSP::Kernel> kernel = Make("clip", 0, 2);
+    DSPClip *clip                       = static_cast<DSPClip *>(kernel.get());
+    int64_t time                        = 0;
+
+    void push(const char *name, ParamSet::EventType type, float value, int64_t at = 0)
+    {
+        ASSERT_TRUE(kernel->params().push(kernel->params().find(name), type, value, at, at));
+    }
+    Signal play(int blocks)
+    {
+        Signal out(2);
+        for (int i = 0; i < blocks; i++, time += kBlock) {
+            float l[kBlock], r[kBlock];
+            float *to[] = { l, r };
+            std::fill_n(l, kBlock, 7.f);
+            std::fill_n(r, kBlock, 7.f);
+            EXPECT_TRUE(kernel->process(nullptr, to, kBlock, time));
+            out[0].insert(out[0].end(), l, l + kBlock);
+            out[1].insert(out[1].end(), r, r + kBlock);
+        }
+        return out;
+    }
+};
+
+std::shared_ptr<DSPClip::Samples> MakeSamples(const Signal &signal, double rate = 48000)
+{
+    auto samples        = std::make_shared<DSPClip::Samples>();
+    samples->channels   = signal;
+    samples->length     = static_cast<int64_t>(signal[0].size());
+    samples->sampleRate = rate;
+    return samples;
+}
+
+} // namespace
+
+/* From its sample to its last one, as they are, and nothing around */
+TEST(Clip, PlaysFromItsSample)
+{
+    const Signal sound = Noise(2, 700);
+    ClipRun run;
+
+    EXPECT_FALSE(run.clip->isPlaying());
+    run.clip->setSamples(MakeSamples(sound));
+    run.push("play", ParamSet::kEvent_SetAt, 1, 300);
+    EXPECT_TRUE(run.clip->isPlaying()) << "What waits has to be run";
+
+    const Signal out = run.play(8);
+    for (int ch = 0; ch < 2; ch++) {
+        for (int i = 0; i < static_cast<int>(out[ch].size()); i++) {
+            const float expected = i >= 300 && i < 1000 ? sound[ch][i - 300] : 0.f;
+            ASSERT_EQ(expected, out[ch][i]) << "channel " << ch << ", sample " << i;
+        }
+    }
+    EXPECT_FALSE(run.clip->isPlaying()) << "It ended";
+
+    /* Again, from its start */
+    run.push("play", ParamSet::kEvent_SetAt, 1, run.time);
+    EXPECT_EQ(sound[0][0], run.play(1)[0][0]);
+}
+
+/* A loop has no seam, also when a block has it several times ; a clip stops without a click, and goes on from there */
+TEST(Clip, LoopsAndStops)
+{
+    const Signal sound(1, std::vector<float>(100, 1.f));
+    Signal steps(1, std::vector<float>(100));
+    for (int i = 0; i < 100; i++) {
+        steps[0][i] = static_cast<float>(i);
+    }
+    ClipRun run;
+    run.clip->setSamples(MakeSamples(steps));
+    run.push("loop", ParamSet::kEvent_Set, 1);
+    run.push("play", ParamSet::kEvent_Set, 1);
+    const Signal out = run.play(3);
+    for (int i = 0; i < 3 * kBlock; i++) {
+        ASSERT_EQ(static_cast<float>(i % 100), out[0][i]);
+        /* One channel is given to every output */
+        ASSERT_EQ(out[0][i], out[1][i]);
+    }
+
+    run.clip->setSamples(MakeSamples(sound));
+    run.play(1);
+    run.push("play", ParamSet::kEvent_Set, 0);
+    const Signal end = run.play(2);
+    for (int i = 1; i < 2 * kBlock; i++) {
+        ASSERT_LE(end[0][i], end[0][i - 1]);
+        ASSERT_LE(end[0][i - 1] - end[0][i], 0.01f) << "A click";
+    }
+    EXPECT_EQ(0.f, end[0].back());
+    EXPECT_FALSE(run.clip->isPlaying());
+}
+
+/* Another rate, another speed : the same sine, at the pitch it has to have */
+TEST(Clip, SpeedAndRate)
+{
+    const double pi = 3.14159265358979323846;
+    Signal sine(1, std::vector<float>(44100));
+    for (size_t i = 0; i < sine[0].size(); i++) {
+        sine[0][i] = static_cast<float>(sin(2 * pi * 441 * i / 44100));
+    }
+    ClipRun run;
+    run.clip->setSamples(MakeSamples(sine, 44100));
+    run.push("speed", ParamSet::kEvent_Set, 2);
+    run.push("position", ParamSet::kEvent_Set, 0.25f);
+    run.push("play", ParamSet::kEvent_Set, 1);
+    const Signal out = run.play(16);
+    const double phase = 2 * pi * 441 * 0.25;
+    for (size_t i = 0; i < out[0].size(); i++) {
+        ASSERT_NEAR(sin(phase + 2 * pi * 882 * i / 48000), out[0][i], 2e-3) << i;
+    }
+    EXPECT_NEAR(0.25 + 2 * 16 * kBlock / 48000., run.kernel->getMeter(run.kernel->findMeter("position")), 1e-3);
+}
+
+/* Bypassed, a source gives nothing, and one without samples too */
+TEST(Clip, Silence)
+{
+    ClipRun run;
+    run.push("play", ParamSet::kEvent_Set, 1);
+    EXPECT_EQ(0.f, run.play(1)[0][10]);
+    run.clip->setSamples(MakeSamples(Noise(2, 5000)));
+    EXPECT_NE(0.f, run.play(1)[0][10]);
+    run.push("bypass", ParamSet::kEvent_Set, 1);
+    run.play(8);
+    EXPECT_EQ(0.f, run.play(1)[0][10]);
+    run.clip->setSamples(nullptr);
+    run.play(1);
+    EXPECT_FALSE(run.clip->isPlaying());
+}
+
+TEST(Spectrum, Decibels)
+{
+    std::vector<float> x;
+    for (float g = 2e-10f; g < 1e3f; g *= 1.0037f) {
+        x.push_back(g);
+    }
+    std::vector<float> db = x;
+    DSP::GainsToDb(db.data(), static_cast<int>(db.size()));
+    for (size_t i = 0; i < x.size(); i++) {
+        ASSERT_NEAR(20 * log10(static_cast<double>(x[i])), db[i], 1e-4) << x[i];
+    }
+    float none[] = { 0, 1e-12f, -1, 1 };
+    DSP::GainsToDb(none, 4);
+    EXPECT_EQ(-200.f, none[0]);
+    EXPECT_EQ(-200.f, none[1]);
+    EXPECT_EQ(-200.f, none[2]);
+    EXPECT_NEAR(0, none[3], 1e-6);
+}
+
+/* One thread makes them, the other one always reads one that is whole, and the last one in the end */
+TEST(Spectrum, KeptForAnotherThread)
+{
+    const int kBins = 64;
+    DSP::KeptSpectrum kept(kBins, -1, 0);
+    std::atomic<bool> ended{ false };
+    float out[kBins];
+    EXPECT_FALSE(kept.read(out));
+
+    std::thread writer([&]() {
+        for (int i = 1; i <= 20000; i++) {
+            std::fill_n(kept.input(), kBins * 2, 0.f);
+            /* An impulse in the middle, where the window is 1 : the same magnitude everywhere */
+            kept.input()[kBins] = static_cast<float>(i);
+            kept.update();
+        }
+        ended = true;
+    });
+    float last = -300;
+    int torn = 0, back = 0;
+    for (bool more = true; more;) {
+        more = !ended;
+        if (kept.read(out)) {
+            torn += *std::max_element(out, out + kBins) - *std::min_element(out, out + kBins) > 1e-3f;
+            back += out[5] < last - 1e-3f;
+            last = out[5];
+        }
+    }
+    writer.join();
+    EXPECT_EQ(0, torn);
+    EXPECT_EQ(0, back);
+    EXPECT_NEAR(DSP::GainToDb(20000 * 2.f / (0.35875f * kBins * 2)), last, 1e-2);
+}
 
 TEST(ParamSet, Events)
 {

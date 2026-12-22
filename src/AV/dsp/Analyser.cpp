@@ -5,13 +5,13 @@
 */
 #include "AV/dsp/Kernels.h"
 
+#include <algorithm>
 #include <stdlib.h>
 #include <string.h>
 
 namespace Nidium {
 namespace AV {
 
-static const double kTwoPi = 6.28318530717958647692;
 static const float kLufsFloor = -70.f;
 
 DSPAnalyser::DSPAnalyser(const DSP::Format &format)
@@ -45,12 +45,6 @@ DSPAnalyser::DSPAnalyser(const DSP::Format &format)
     m_StepLen = static_cast<int>(sr * 0.1);
     memset(m_Steps, 0, sizeof(m_Steps));
     memset(m_Hist, 0, sizeof(m_Hist));
-
-    m_FFTIn    = static_cast<float *>(calloc(kMaxFFT, sizeof(float)));
-    m_FFTRe    = static_cast<float *>(calloc(kMaxFFT / 2 + 1, sizeof(float)));
-    m_FFTIm    = static_cast<float *>(calloc(kMaxFFT / 2 + 1, sizeof(float)));
-    m_Window   = static_cast<float *>(calloc(kMaxFFT, sizeof(float)));
-    m_Smoothed = static_cast<float *>(calloc(kMaxFFT / 2 + 1, sizeof(float)));
 }
 
 DSPAnalyser::~DSPAnalyser()
@@ -58,11 +52,6 @@ DSPAnalyser::~DSPAnalyser()
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
         free(m_History[ch]);
     }
-    free(m_FFTIn);
-    free(m_FFTRe);
-    free(m_FFTIm);
-    free(m_Window);
-    free(m_Smoothed);
 }
 
 static inline float Loudness(double meanSquare)
@@ -197,6 +186,18 @@ void DSPAnalyser::beginBlock(int n)
         m_KState[ch][0].flush();
         m_KState[ch][1].flush();
     }
+
+    /* The spectrum it keeps : 200 times a second at most, whatever the size of a block */
+    if (m_Spectra.take()) {
+        m_Since = m_StepLen;
+    }
+    DSP::KeptSpectrum *kept = m_Spectra.get();
+    m_Since += n;
+    if (kept && m_Since * 200 >= this->sampleRate()) {
+        m_Since = 0;
+        this->copyLast(kept->input(), kept->bins() * 2, kept->channel());
+        kept->update();
+    }
 }
 
 void DSPAnalyser::render(int offset, int count)
@@ -212,26 +213,29 @@ bool DSPAnalyser::copyLast(float *out, int size, int channel)
     }
     for (int attempt = 0; attempt < 4; attempt++) {
         const uint64_t w = m_Written.load(std::memory_order_acquire);
-        if (w < static_cast<uint64_t>(size)) {
-            memset(out, 0, size * sizeof(float));
-        }
-        for (int i = 0; i < size; i++) {
-            const int64_t t = static_cast<int64_t>(w) - size + i;
-            if (t < 0) {
-                out[i] = 0;
-                continue;
-            }
-            const int idx = static_cast<int>(t % kHistory);
-            if (channel >= 0) {
-                out[i] = m_History[std::min(channel, m_Channels - 1)][idx];
+        /* Before the first sample : zeros */
+        int done = static_cast<int>(size - std::min<uint64_t>(w, size));
+
+        std::fill_n(out, done, 0.f);
+        while (done < size) {
+            const int at = static_cast<int>((w - size + done) % kHistory);
+            const int n  = std::min(size - done, kHistory - at);
+
+            if (channel >= 0 || m_Channels == 1) {
+                memcpy(out + done, m_History[std::clamp(channel, 0, m_Channels - 1)] + at, n * sizeof(float));
             } else {
-                float s = 0;
+                const float scale = 1.f / m_Channels;
                 for (int ch = 0; ch < m_Channels; ch++) {
-                    s += m_History[ch][idx];
+                    const float *from = m_History[ch] + at;
+                    float *to         = out + done;
+                    for (int i = 0; i < n; i++) {
+                        to[i] = (ch ? to[i] : 0.f) + from[i] * scale;
+                    }
                 }
-                out[i] = s / m_Channels;
             }
+            done += n;
         }
+
         const uint64_t w2 = m_Written.load(std::memory_order_acquire);
         /* Overwritten while copied ? */
         if (w2 + size - w <= static_cast<uint64_t>(kHistory)) {
@@ -243,43 +247,27 @@ bool DSPAnalyser::copyLast(float *out, int size, int channel)
 
 bool DSPAnalyser::getSpectrum(float *out, int bins, int channel, float smoothing)
 {
-    const int size = bins * 2;
-    if (bins < 2 || (bins & (bins - 1)) != 0 || size > kMaxFFT) {
+    if ((bins != m_Spectrum.bins() && !m_Spectrum.init(bins))
+        || !this->copyLast(m_Spectrum.input(), bins * 2, channel)) {
         return false;
     }
+    m_Spectrum.compute(smoothing, out);
 
-    if (size != m_FFTSize) {
-        m_FFT.init(size);
-        m_FFTSize = size;
-        /* Blackman-Harris, 4 terms */
-        for (int i = 0; i < size; i++) {
-            const double x = kTwoPi * i / size;
-            m_Window[i]    = static_cast<float>(0.35875 - 0.48829 * cos(x) + 0.14128 * cos(2 * x)
-                                             - 0.01168 * cos(3 * x));
+    return true;
+}
+
+bool DSPAnalyser::keepSpectrum(int bins, int channel, float smoothing)
+{
+    std::shared_ptr<DSP::KeptSpectrum> kept;
+
+    if (bins != 0) {
+        kept = std::make_shared<DSP::KeptSpectrum>(bins, channel, smoothing);
+        if (kept->bins() != bins) {
+            return false;
         }
-        for (int k = 0; k <= bins; k++) {
-            m_Smoothed[k] = 0;
-        }
     }
-
-    if (!this->copyLast(m_FFTIn, size, channel)) {
-        return false;
-    }
-    double wsum = 0;
-    for (int i = 0; i < size; i++) {
-        m_FFTIn[i] *= m_Window[i];
-        wsum += m_Window[i];
-    }
-    m_FFT.forward(m_FFTIn, m_FFTRe, m_FFTIm);
-
-    /* A sine of amplitude 1 reads 0 dB */
-    const float norm = static_cast<float>(2.0 / wsum);
-    smoothing        = std::min(std::max(smoothing, 0.f), 0.999f);
-    for (int k = 0; k < bins; k++) {
-        const float mag = sqrtf(m_FFTRe[k] * m_FFTRe[k] + m_FFTIm[k] * m_FFTIm[k]) * norm;
-        m_Smoothed[k]   = m_Smoothed[k] * smoothing + mag * (1 - smoothing);
-        out[k]          = DSP::GainToDb(m_Smoothed[k]);
-    }
+    m_Kept = kept;
+    m_Spectra.give(std::move(kept));
 
     return true;
 }
@@ -293,17 +281,18 @@ bool DSPAnalyser::getScope(float *out, int size, int channel, bool trigger)
         return false;
     }
     /* From the first rising zero crossing of the older half */
-    if (!this->copyLast(m_FFTIn, size * 2, channel)) {
+    m_Scope.resize(std::max<size_t>(m_Scope.size(), size * 2));
+    if (!this->copyLast(m_Scope.data(), size * 2, channel)) {
         return false;
     }
     int start = 0;
     for (int i = 1; i <= size; i++) {
-        if (m_FFTIn[i - 1] < 0 && m_FFTIn[i] >= 0) {
+        if (m_Scope[i - 1] < 0 && m_Scope[i] >= 0) {
             start = i;
             break;
         }
     }
-    memcpy(out, m_FFTIn + start, size * sizeof(float));
+    memcpy(out, m_Scope.data() + start, size * sizeof(float));
 
     return true;
 }

@@ -40,7 +40,8 @@ page of this guide that explains it.
 See [Audio](../media/audio.md) and [Procedural Sound](../media/sound.md).
 
 - **Native WASAPI low-latency output (Windows)**: event-driven `IAudioClient3` + MMCSS "Pro Audio" (16 ms at 128 samples, PortAudio fallback) with hardware output device clock.
-- **17 native C++ DSP nodes**: `eq`, `filter`/`svf`/`biquad`, `ladder`, `compressor`, `limiter` (true peak), `chorus`, `flanger`, `ensemble`, `phaser`, `fdn-reverb`, two-level non-uniform partitioned `convolver` (click-free swaps), `analyser` (LUFS, true peak, spectrum, scope), `stereo-delay`, `tape-delay`, 8× oversampled `saturator`, and `bitcrusher`, all with sample-accurate automation.
+- **18 native C++ DSP nodes**: `eq`, `filter`/`svf`/`biquad`, `ladder`, `compressor`, `limiter` (true peak), `chorus`, `flanger`, `ensemble`, `phaser`, `fdn-reverb`, two-level non-uniform partitioned `convolver` (click-free swaps), `analyser` (LUFS, true peak, spectrum, scope), `stereo-delay`, `tape-delay`, 8× oversampled `saturator`, `bitcrusher`, and `clip` (samples in memory, played from an exact sample and shared by any number of nodes), all with sample-accurate automation.
+- **The graph on several cores**: a block is shared between threads once its nodes take a quarter of its duration, with the same samples. `analyser.keepSpectrum()` has the spectra made there too.
 - **Native `"input"` capture node**: `Audio.inputs()` + `dsp.createNode("input", 0, 2)` with WASAPI shared, `"loopback"`, and `"virtual"` devices, 48-tap windowed-sinc resampler, and hardware output-clock drift loop.
 - **MIDI input & feedback loops**: timestamped MIDI input (`winmm` + `"virtual"`), feedback loops supported in the audio graph (one-block delay), `require("DSP")` audio-thread helpers, and `require("Sound")` procedural sound/music engine.
 

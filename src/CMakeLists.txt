@@ -61,6 +61,7 @@ add_subdirectory(Loop)
 # Built when something links it : the frontend with its audio, the C++ tests
 add_library(nidiumdsp STATIC EXCLUDE_FROM_ALL
     AV/dsp/Analyser.cpp
+    AV/dsp/Clip.cpp
     AV/dsp/Convolver.cpp
     AV/dsp/Dynamics.cpp
     AV/dsp/Effects.cpp
@@ -71,6 +72,7 @@ add_library(nidiumdsp STATIC EXCLUDE_FROM_ALL
     AV/dsp/ParamSet.cpp
     AV/dsp/Peaks.cpp
     AV/dsp/Reverb.cpp
+    AV/dsp/Spectrum.cpp
     AV/dsp/WorkGraph.cpp)
 target_include_directories(nidiumdsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(nidiumdsp PRIVATE nidium-options)

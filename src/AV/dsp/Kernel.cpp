@@ -89,8 +89,13 @@ bool Kernel::process(const float *const *in, float *const *out, int frames, int6
 
         if (m_Params[m_Bypass].cur >= 0.5f) {
             m_Params.skip(count);
-            for (int ch = m_InCount; ch < m_OutCount && m_InCount > 0; ch++) {
-                memcpy(out[ch] + pos, out[0] + pos, count * sizeof(float));
+            for (int ch = m_InCount; ch < m_OutCount; ch++) {
+                if (m_InCount > 0) {
+                    memcpy(out[ch] + pos, out[0] + pos, count * sizeof(float));
+                } else {
+                    /* A source : its last block would be heard again and again */
+                    memset(out[ch] + pos, 0, count * sizeof(float));
+                }
             }
         } else {
             this->render(pos, count);
@@ -117,6 +122,11 @@ static const char *AsManyChannels(int in, int out)
 {
     return in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS ? "this node needs as many inputs as outputs (1 to 8)"
                                                                : nullptr;
+}
+
+static const char *ClipChannels(int in, int out)
+{
+    return in != 0 || out < 1 || out > NIDIUM_DSP_MAX_CHANNELS ? "a clip has no inputs and 1 to 8 outputs" : nullptr;
 }
 
 static const char *AnalyserChannels(int in, int out)
@@ -190,6 +200,7 @@ static const struct Type
     { "tape-delay", AsManyChannels, Make<DSPTapeDelay> },
     { "saturator", AsManyChannels, Make<DSPSaturator> },
     { "bitcrusher", AsManyChannels, Make<DSPBitcrusher> },
+    { "clip", ClipChannels, Make<DSPClip> },
 };
 
 static const Type *FindType(const char *name)
