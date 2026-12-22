@@ -43,10 +43,10 @@ export class Probes {
         ]);
     }
 
-    /* slow: a round takes twice as long */
-    update(encoder: GPUCommandEncoder, scene: Scene, cloudTime: number, timings: Timings, slow: boolean): void {
+    /* share: how much of what a round has in each of its frames */
+    update(encoder: GPUCommandEncoder, scene: Scene, cloudTime: number, timings: Timings, share: number): void {
         const { sky } = scene, n = this.numbers, whole = sky.jump;
-        const first = whole ? 0 : this.next, count = whole ? GROUPS : Math.min(GROUPS - first, Math.ceil(GROUPS / (slow ? 2 * ROUND : ROUND)));
+        const first = whole ? 0 : this.next, count = whole ? GROUPS : Math.min(GROUPS - first, Math.ceil(GROUPS * share / ROUND));
         this.next = (first + count) % GROUPS;
         n[0] = sky.sun.x; n[1] = sky.sun.y; n[2] = sky.sun.z;
         n[4] = sky.key.x; n[5] = sky.key.y; n[6] = sky.key.z;

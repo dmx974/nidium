@@ -47,6 +47,10 @@ export class Views {
     face = 0;
     /* A small GPU draws a face of what is mirrored every other frame */
     faceDue = true;
+    probesDue = true;
+    /* 120 pictures a second: what isn't made for each one is spread over them, one thing in each, for none to be late */
+    brisk = false;
+    private faces = 0;
     private readonly records = new Float32Array(RECORDS * RECORD);
     private readonly planes = new Float32Array(RECORDS * CULL);
     private readonly projection = new Float32Array(16);
@@ -89,7 +93,8 @@ export class Views {
 
         for (let i = 0; i < CASCADES; i++) {
             /* The far ones change little: they take turns */
-            this.due[i] = fresh || scene.sky.jump || i == 0 || i == 3 || (i == 1 ? frame % 2 == 0 : frame % 6 == 1);
+            const turn = this.brisk ? (i == 1 ? frame % 4 == 0 : frame % 16 == 2) : i == 1 ? frame % 2 == 0 : frame % 6 == 1;
+            this.due[i] = fresh || scene.sky.jump || i == 0 || i == 3 || turn;
             if (this.due[i]) this.placeCascade(i, scene);
         }
         this.shared(scene, width, height, frame, cloudTime, jx * 0.5, -jy * 0.5, fresh);
@@ -99,9 +104,9 @@ export class Views {
             this.copyRecord(view, this.cascades[i]);
             this.cullFrom(view, this.cascades[i], false, scene, i == 0 || i == 3 ? 0.0015 : 0.004);
         }
-        const slow = this.detail == 0 && !fresh && !scene.sky.jump;
-        this.faceDue = !slow || frame % 2 == 0;
-        this.placeFace(slow ? (frame >> 1) % 6 : frame % 6, scene);
+        this.faceDue = !(this.detail == 0 || this.brisk) || fresh || scene.sky.jump || frame % 2 == 1;
+        this.probesDue = !this.brisk || fresh || scene.sky.jump || (frame % 4 == 2 && frame % 16 != 2);
+        if (this.faceDue) this.placeFace(this.faces++ % 6, scene);
         this.gpu.device.queue.writeBuffer(this.uniforms, 0, r);
     }
 

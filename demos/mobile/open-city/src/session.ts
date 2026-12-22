@@ -278,6 +278,8 @@ export class Session {
     private readonly frame = (now: number): void => {
         const { game, renderer, store } = this;
         if (!game || !renderer) return;
+        /* A refresh that would only make the pictures uneven is left out */
+        if (!renderer.quality.due(now)) { requestAnimationFrame(this.frame); return; }
         const passed = Math.max(0, now - this.last), dt = Math.min(LONGEST_STEP, passed / 1000), aspect = store.width / store.height;
         this.last = now;
         if (store.page == Page.None) {
@@ -290,8 +292,7 @@ export class Session {
         } else {
             if (store.page == Page.Camera) readLook(this.controls, this.pad);
             game.look(dt, aspect);
-            /* Of the clock: a step stops at LONGEST_STEP, a slow picture would put the rest off */
-            this.untilRest -= passed / 1000;
+            this.untilRest -= dt;
         }
         game.scene.minimap.width = store.page == Page.None && !game.story.inScene ? 2 * store.hud.minimap.r : 0;
         renderer.render(game.scene, passed);

@@ -113,14 +113,23 @@ fn mirrored(r: vec3f, rough: f32, far: f32) -> vec3f {
     let up = normalize(vec3f(r.x, abs(r.y) + 0.02 + rough * 0.3, r.z));
     return mix(e, mix(sky(up), light.horizon.rgb, rough), far);
 }
-// The haze between the eye and a point: what it hides and what it adds, brighter toward the sun
+// The haze between the eye and a point: what it hides and what it adds, brighter toward the sun. It leaves the street clear
+// and closes behind it (the square of the distance): a third of a kilometer away half of the contrast is gone, and what
+// is far takes the color of the sky over it
+const HAZE = 0.0028; const HAZE_TOP = 75.0;
+fn veil(dist: f32, up: f32) -> f32 {
+    let a = max(fr.cam.y, 0.0) / HAZE_TOP; let k = up / HAZE_TOP;
+    let path = exp(-a) * select((1.0 - exp(-dist * k)) / k, dist, abs(k) < 1e-5); let thick = path * (HAZE + max(fr.more.w - 0.00022, 0.0) * 2.6);
+    // On a clear day the other shore is still a shape
+    return min(1.0 - exp(-thick * thick - path * fr.more.w), 0.92 + 0.08 * fr.env.w);
+}
+fn hazeColor(dir: vec3f) -> vec3f {
+    let up = normalize(vec3f(dir.x, max(dir.y, 0.0) + 0.035, dir.z)); let toKey = max(dot(dir, fr.key.xyz), 0.0);
+    return skyClear(up) * mix(1.0, 0.75, fr.env.w) + light.horizon.rgb * 0.12 + light.key.rgb * (0.03 * (1.0 - fr.env.w) * toKey * toKey * toKey * toKey);
+}
 fn haze(c: vec3f, p: vec3f) -> vec3f {
-    let d = p - fr.cam.xyz; let dist = length(d); let dir = d / max(dist, 1e-3);
-    let hh = 90.0; let a = fr.cam.y / hh; let k = dir.y / hh;
-    let col = exp(-max(a, 0.0)) * select((1.0 - exp(-dist * k)) / k, dist, abs(k) < 1e-5);
-    let t = 1.0 - exp(-col * fr.more.w);
-    let up = normalize(vec3f(dir.x, max(dir.y, 0.0) + 0.035, dir.z));
-    return mix(c, skyClear(up) * mix(1.0, 0.75, fr.env.w) + light.horizon.rgb * 0.12, t);
+    let d = p - fr.cam.xyz; let dist = length(d); let dir = d / max(dist, 1e-3); let t = veil(dist, dir.y);
+    return select(mix(c, hazeColor(dir), t), c, t < 0.002);
 }
 // color + what the occlusion takes away of it; normal, roughness, ssr; movement; albedo + what the sun gives of the color
 struct GOut { @location(0) color: vec4f, @location(1) normal: vec4f, @location(2) vel: vec2f, @location(3) base: vec4f };

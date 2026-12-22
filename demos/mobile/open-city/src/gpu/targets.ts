@@ -2,7 +2,7 @@
  * The textures that follow the size of the picture: the ones the scene is drawn in, which change with the quality,
  * and the ones of the size of the output.
  */
-import { DEPTH } from "./gpu.ts";
+import { DEPTH, HDR } from "./gpu.ts";
 import type { Gpu } from "./gpu.ts";
 import { BASE, NORMALS, VELOCITY } from "./pipelines.ts";
 
@@ -39,10 +39,11 @@ export function sceneTargets(gpu: Gpu, width: number, height: number): SceneTarg
 
 export function outputTargets(gpu: Gpu, width: number, height: number): OutputTargets {
     const down: GPUTexture[] = [], up: GPUTexture[] = [];
+    const level = (label: string, w: number, h: number): GPUTexture => gpu.texture(label, w, h, HDR, { usage: GPUTextureUsage.STORAGE_BINDING });
     for (let k = 1; k <= BLOOM_LEVELS; k++) {
         const w = Math.max(1, width >> k), h = Math.max(1, height >> k);
-        down.push(gpu.target("bloom, down", w, h));
-        if (k < BLOOM_LEVELS) up.push(gpu.target("bloom, up", w, h));
+        down.push(level("bloom, down", w, h));
+        if (k < BLOOM_LEVELS) up.push(level("bloom, up", w, h));
     }
     return { width, height, history: [gpu.target("history", width, height), gpu.target("history", width, height)], blurred: gpu.target("blurred", Math.max(1, width >> 1), Math.max(1, height >> 1)), down, up };
 }

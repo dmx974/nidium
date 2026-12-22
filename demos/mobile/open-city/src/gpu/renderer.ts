@@ -4,7 +4,7 @@
  */
 import type { City } from "../world/city.ts";
 import { CarPass } from "./car-pass.ts";
-import { CityPass } from "./city-pass.ts";
+import { CityPass, Part } from "./city-pass.ts";
 import { EffectsPass } from "./effects-pass.ts";
 import { ENVIRONMENT_SIZE, Environment } from "./environment.ts";
 import { DEPTH, Gpu } from "./gpu.ts";
@@ -45,6 +45,9 @@ export interface Inside {
     drawAgain(targets: SceneTargets, scene: Scene, x: number, y: number, turn: number): GPUCommandEncoder;
 }
 
+/* The pixels of a point: 2 at most, a phone with 3 would have to fill more than twice as many for what nobody sees */
+const pixelRatio = (): number => Math.min(2, window.devicePixelRatio || 1);
+
 export class Renderer {
     readonly quality = new QualityControl();
     /* Left of it (0 to 1 of the width) the picture shows what was drawn, right of it what is made of it; -1 without */
@@ -58,7 +61,7 @@ export class Renderer {
     private readonly shown: Shown = { pixelRatio: 1, minimap: true, sharpen: 0, split: -1 };
 
     static async create(canvas: Canvas, catalog: Catalog, city: City, progress: (done: number) => void): Promise<Renderer> {
-        const gpu = await Gpu.open(), context = canvas.getContext("webgpu"), format = gpu.canvasFormat;
+        const gpu = await Gpu.open(), context = canvas.getContext("webgpu", { pixelRatio: pixelRatio() }), format = gpu.canvasFormat;
         context.configure({ device: gpu.device, format });
         gpu.onMade = (made, asked) => progress(made / Math.max(asked, PIPELINES));
         const made = Mipmaps.create(gpu), views = new Views(gpu, SHADOW_SIZE, ENVIRONMENT_SIZE), group = new SceneGroup(gpu, views), timings = new Timings(gpu);
@@ -98,6 +101,7 @@ export class Renderer {
     setReconstruction(reconstruction: Reconstruction): void {
         this.reconstruction = reconstruction;
         this.chooseNetwork();
+        this.quality.settle();
     }
 
     /* Measures how long the GPU spends in each pass, told by timings */
@@ -130,10 +134,11 @@ export class Renderer {
         passes.cars.setDetail(this.quality.detail);
         passes.terrain.look(scene, targets.width / targets.height, this.quality.detail);
         views.alone = this.reconstruction == Reconstruction.Off;
+        views.brisk = this.quality.pace.period < 10;
 
         sky.update(encoder, scene, clock);
         views.update(scene, targets.width, targets.height, sky.cloudTime);
-        this.probes.update(encoder, scene, sky.cloudTime, clock, this.quality.detail == 0);
+        if (views.probesDue) this.probes.update(encoder, scene, sky.cloudTime, clock, this.quality.detail == 0 && !views.brisk ? 0.5 : 1);
         this.sendSpots(scene);
         passes.cars.send(scene);
         passes.people.send(scene, targets.width / targets.height);
@@ -149,11 +154,10 @@ export class Renderer {
             passes.terrain.draw(pass, Target.Environment);
         });
         this.drawScene(encoder, targets);
-        post.combine(encoder, this.quality.reflections);
-        this.drawEffects(encoder, targets, scene);
+        post.combine(encoder, this.quality.reflections, (pass) => this.drawEffects(pass, scene));
         post.reconstruct(encoder, scene);
         const { shown } = this, taken = this.wantedPicture != null;
-        shown.pixelRatio = window.devicePixelRatio || 1; shown.minimap = !taken; shown.split = taken ? -1 : this.split;
+        shown.pixelRatio = pixelRatio(); shown.minimap = !taken; shown.split = taken ? -1 : this.split;
         shown.sharpen = this.reconstruction == Reconstruction.Off ? 0 : post.hasNetwork ? 0.15 : 0.45;
         post.prepareShow(scene, shown);
         const given = taken ? this.takePicture(encoder, picture.width, picture.height) : null;
@@ -172,8 +176,7 @@ export class Renderer {
             const encoder = gpu.device.createCommandEncoder({ label: "once more" });
             this.views.again(targets.width, targets.height, x, y, turn);
             this.drawScene(encoder, targets);
-            post.combine(encoder, true);
-            this.drawEffects(encoder, targets, scene);
+            post.combine(encoder, true, (pass) => this.drawEffects(pass, scene));
             return encoder;
         } };
     }
@@ -203,22 +206,20 @@ export class Renderer {
             depthStencilAttachment: { view: targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "store" }
         });
         pass.setBindGroup(0, this.group.main, [0]);
+        /* What can leave pixels out is shaded before it's known to be hidden: after what hides it */
+        passes.city.draw(pass, EYE, Target.Eye, Part.Solid);
+        passes.terrain.draw(pass, Target.Eye, Part.Solid);
         passes.cars.draw(pass, EYE);
         passes.people.draw(pass, false);
-        passes.city.draw(pass, EYE, Target.Eye);
-        passes.terrain.draw(pass, Target.Eye);
+        passes.city.draw(pass, EYE, Target.Eye, Part.Cut);
+        passes.terrain.draw(pass, Target.Eye, Part.Cut);
         pass.end();
     }
 
-    private drawEffects(encoder: GPUCommandEncoder, targets: SceneTargets, scene: Scene): void {
-        const pass = encoder.beginRenderPass({
-            ...this.clock.of("effects"), colorAttachments: [{ view: targets.combined.createView(), loadOp: "load", storeOp: "store" }],
-            depthStencilAttachment: { view: targets.depth.createView(), depthReadOnly: true }
-        });
+    private drawEffects(pass: GPURenderPassEncoder, scene: Scene): void {
         pass.setBindGroup(0, this.group.main, [0]);
         this.passes.cars.drawGlass(pass);
         this.passes.effects.draw(pass, scene);
-        pass.end();
     }
 
     /* Draws the picture once more in a texture that can be read: what it gives reads it once the frame was submitted */
