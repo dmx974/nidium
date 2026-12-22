@@ -9,10 +9,8 @@
     the pixels of a texture, 48 by the number of tracks: their level, and the peak that falls slowly.
 */
 
-import { BINS, RATE, TRACKS } from "./session.js";
-
-const BANDS = 48;
-const LOWEST = -80, HIGHEST = -32;
+import { BANDS, levelsOf } from "./bands.js";
+import { TRACKS } from "./session.js";
 
 const VERTEX = `#version 300 es
 in vec2 corner;
@@ -61,14 +59,10 @@ void main() {
     color = vec4(mix(ground, lit, glass), 1.0);
 }`;
 
-/* The bins of each band, from 40 Hz to 18 kHz, and at least one */
-const EDGES = Array.from({ length: BANDS + 1 }, (_, band) => 40 * (18000 / 40) ** (band / BANDS) / (RATE / 2) * BINS);
-const FROM = Int32Array.from({ length: BANDS }, (_, band) => Math.floor(EDGES[band]));
-const TO = Int32Array.from({ length: BANDS }, (_, band) => Math.min(BINS, Math.max(FROM[band] + 1, Math.floor(EDGES[band + 1]))));
-
 export function createView(gl, width, height) {
     const columns = Math.ceil(Math.sqrt(TRACKS)), rows = Math.ceil(TRACKS / columns);
     const pixels = new Uint8Array(BANDS * TRACKS * 2);
+    const levels = new Float32Array(BANDS);
     const program = gl.createProgram();
 
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -102,10 +96,9 @@ export function createView(gl, width, height) {
         /* |spectrum|: the bins of |track|, in dB */
         set(track, spectrum) {
             let at = track * BANDS * 2;
+            levelsOf(spectrum, levels, 0);
             for (let band = 0; band < BANDS; band++, at += 2) {
-                let most = LOWEST;
-                for (let bin = FROM[band]; bin < TO[band]; bin++) if (spectrum[bin] > most) most = spectrum[bin];
-                const level = Math.min(255, (most - LOWEST) / (HIGHEST - LOWEST) * 255);
+                const level = levels[band] * 255;
                 pixels[at] = level;
                 pixels[at + 1] = Math.max(level, pixels[at + 1] - 1);
             }

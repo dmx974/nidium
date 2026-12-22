@@ -24,7 +24,7 @@ nidium alone: double-click `audio/nidium/index.nml`, or run `nidium index.nml` f
 
 ## What its table has more
 
-- **Sound, part of the time it lasts**: how long a second of the session takes to compute. nidium says it while it plays (`cpuLoad`). A browser doesn't, so the same graph is first computed as fast as it can by an `OfflineAudioContext`, with nothing else running. Over 100 % the sound can't be made in time.
+- **Sound, part of the time it lasts**: how long a second of the session takes to compute. nidium says it while it plays (`cpuLoad`). A browser doesn't, so the same graph is first computed as fast as it can by an `OfflineAudioContext`, with nothing else running. That computation is left out of the time Chrome takes to start. Over 100 % the sound can't be made in time.
 - **Sound made in time**: how much of the sound was there when it had to be played.
 - **Gaps**: how many times the device had nothing to play (`underruns`, and `playbackStats.underrunEvents` in Chrome).
 

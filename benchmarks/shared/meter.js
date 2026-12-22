@@ -8,12 +8,13 @@
     The loop of every version, and what it measures.
 
         begin()                         first thing: what "mount" is counted from
-        run(update, show, { count, more })    once the elements are made
+        run(update, show, { count, more, forever })    once the elements are made
 
     update(frame)   gives the elements what they are at this frame. It returns a promise when the
                     framework only touches the elements later in the same frame (a microtask)
     show(stats)     the numbers of the header, twice a second
     more()          what else the result says, asked at the end
+    forever         the application goes on once it was measured
 
     The interval between two frames is the one between two requestAnimationFrame() callbacks, the time
     of the script the one from the callback to the end of the update.
@@ -33,9 +34,16 @@ const SHOW_EVERY = 500;
 const MAX_FRAMES = 20000;
 
 let begunAt = performance.now();
+let apart = 0, apartBefore = 0;
 
 export function begin() {
     begunAt = performance.now();
+    apartBefore = apart;
+}
+
+/* |ms| went in a measure before the first picture: they aren't a part of how long the application takes to start */
+export function leaveOut(ms) {
+    apart += ms;
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -93,7 +101,7 @@ function profileOf({ frames, nodeFrames, samples }) {
         .map(([name, count]) => `${(100 * count / samples.length).toFixed(1).padStart(5)} %  ${name}`).join("\n");
 }
 
-export async function run(update, show, { count = 0, more = () => ({}) } = {}) {
+export async function run(update, show, { count = 0, more = () => ({}), forever = false } = {}) {
     if (FREEZE >= 0) {
         await update(FREEZE);
         await nextFrame();
@@ -105,22 +113,25 @@ export async function run(update, show, { count = 0, more = () => ({}) } = {}) {
     /* The first frame shows the elements, the second one starts once it's made */
     await nextFrame();
     await nextFrame();
-    tell("ready", { mount: round(performance.now() - begunAt) });
+    tell("ready", { mount: round(performance.now() - begunAt - (apart - apartBefore)), apart: round(apart) });
 
     const intervals = new Float64Array(MAX_FRAMES);
     const scripts = new Float64Array(MAX_FRAMES);
     const loopStart = performance.now();
-    let frame = 0, measured = 0, measureStart = 0, previous = 0, shownAt = loopStart, shownFrame = 0;
+    let done = false, frame = 0, measured = 0, measureStart = 0, previous = 0, shownAt = loopStart, shownFrame = 0;
 
     function tick() {
         const start = performance.now();
 
-        if (measureStart) {
+        if (done) {
+            /* Nothing is measured anymore */
+        } else if (measureStart) {
             intervals[measured] = start - previous;
             measured++;
             if (start - measureStart >= MEASURE || measured === MAX_FRAMES) {
                 finish(start);
-                return;
+                done = true;
+                if (!forever) return;
             }
         } else if (start - loopStart >= WARM_UP) {
             measureStart = start;

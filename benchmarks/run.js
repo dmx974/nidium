@@ -114,7 +114,7 @@ async function measure(bench, version, processes) {
                     [first, last] = await Promise.all([first, processes.sample(child.pid)]);
                     done({
                         ...message,
-                        startup: ready.at - startedAt,
+                        startup: ready.at - startedAt - ready.apart,
                         mount: ready.mount,
                         cores: (last.seconds - first.seconds) * 1000 / (last.at - first.at),
                         megabytes: last.bytes / 1048576,

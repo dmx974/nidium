@@ -36,6 +36,7 @@ export function createEngine() {
         return clip;
     });
     const impulse = makeImpulse();
+    const groups = [];
     let group;
 
     const tracks = Array.from({ length: TRACKS }, (_, index) => {
@@ -44,6 +45,7 @@ export function createEngine() {
             const reverb = node("convolver", 2, REVERB);
             reverb.setImpulse(impulse);
             wire(wire(group, reverb), master);
+            groups.push({ compressor: group, reverb });
         }
 
         const track = trackOf(index);
@@ -58,7 +60,7 @@ export function createEngine() {
         analyser.keepSpectrum(BINS, -1, SMOOTHING);
         wire(wire(wire(wire(clip, eq), flanger), analyser), group);
 
-        return { clip, eq, analyser };
+        return { clip, eq, flanger, analyser };
     });
 
     /* All of them from the same sample */
@@ -66,12 +68,16 @@ export function createEngine() {
     for (const { clip } of tracks) clip.setAt("play", 1, at);
 
     return {
+        nodes: { tracks, groups, master },
         move(track, gains) {
             const { eq } = tracks[track];
             eq.set("b0.gain", gains[0]);
             eq.set("b1.gain", gains[1]);
             eq.set("b2.gain", gains[2]);
             eq.set("b3.gain", gains[3]);
+        },
+        gain(track, decibels) {
+            tracks[track].clip.set("gain", decibels);
         },
         spectrum(track, bins) {
             tracks[track].analyser.getSpectrum(bins);
