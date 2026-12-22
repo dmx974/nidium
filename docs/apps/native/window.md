@@ -328,6 +328,7 @@ its value (`NIDIUM_NO_FRAME_SKIP=0` turns it on).
 | `NIDIUM_HIDDEN_WINDOW=1` | The window is never shown; on macOS the application has no icon and doesn't come to the front. Frames are still drawn and the window can be read back: for tests on a desktop somebody uses. `0` or empty: off. |
 | `NIDIUM_MUTE=1` | The audio output is silent (the audio graph runs as usual). `0` or empty: off. |
 | `NIDIUM_COLOR_SCHEME=dark` | The system is taken as dark (`light`: as light), whatever it is: to see an application in the appearance the system isn't in. |
+| `NIDIUM_DEVICE_PIXEL_RATIO=2` | `window.devicePixelRatio` answers this number (0.125 to 8) instead of the one of the display: the canvases that ask for it get as many pixels, stretched to the window, whose own pixels don't change. To see on any machine what a WebGL canvas draws for a Retina display ([webgl.md](webgl.md)). |
 | `NIDIUM_VERIFY_REDRAW` | Each partially drawn frame is compared with a full redraw; a difference prints `[redraw] MISMATCH` and counts in `getFrameStats().mismatches`. Slow; for checking. |
 | `NIDIUM_NO_PARTIAL_REDRAW` | Draws the whole window at each frame drawn (macOS). |
 | `NIDIUM_NO_FRAME_SKIP` | Draws every frame that runs, even when the picture is the same. |

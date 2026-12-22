@@ -317,6 +317,10 @@ tests or applications nobody listens to sets it, as `tests/dom/run.sh` does.
 front (`SDLUIInterface::createWindowNow()`): everything else runs as usual, frames are drawn at each refresh and the
 window can be read back (`getScreenData()`), so the tests that read pixels pass with it. For test runs on a
 desktop somebody uses: `tests/webgl/run.sh` starts hundreds of them.
+`NIDIUM_DEVICE_PIXEL_RATIO=2` makes `window.devicePixelRatio` answer 2 (`JSWindow::JSGetter_devicePixelRatio()`,
+0.125 to 8), whatever the display has: a canvas that asks for that ratio gets as many pixels and is stretched
+to the window, which keeps its own. It's how what an application draws for a Retina display is looked at, and
+compared with ratio 1, on a machine that has none; the window, the 2D canvases and the text stay at 1.
 
 `tests/webgl` runs the WebGL conformance tests of Khronos against the WebGL of nidium (see its README):
 `setup.sh` fetches them, `run.sh` runs the 940 pages of WebGL 1, each in its own hidden nidium, and compares

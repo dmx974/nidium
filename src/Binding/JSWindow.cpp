@@ -1349,12 +1349,27 @@ void JSWindow::mouseMove(int x, int y, int xrel, int yrel, bool byFinger)
 }
 
 
-/* The pixels of a point : what a <canvas> of a standard application sizes its bitmap with */
+/*
+    The pixels of a point : what a <canvas> of a standard application sizes its
+    bitmap with, and what a WebGL context asks for ({ pixelRatio }).
+    NIDIUM_DEVICE_PIXEL_RATIO=2 answers another number than the one of the
+    display, to see on any machine what an application draws for a display that
+    has it : such a canvas has these pixels and is stretched to the window, whose
+    own pixels don't change.
+*/
 bool JSWindow::JSGetter_devicePixelRatio(v8::Isolate *cx,
     JSRval vp)
 {
-    vp.setNumber(static_cast<double>(
-        Interface::SystemInterface::GetInstance()->backingStorePixelRatio()));
+    static const double forced = []() {
+        const char *value  = getenv("NIDIUM_DEVICE_PIXEL_RATIO");
+        const double ratio = value ? strtod(value, nullptr) : 0;
+
+        return ratio >= 0.125 && ratio <= 8 ? ratio : 0;
+    }();
+
+    vp.setNumber(forced > 0 ? forced
+                            : static_cast<double>(
+                                  Interface::SystemInterface::GetInstance()->backingStorePixelRatio()));
 
     return true;
 }
