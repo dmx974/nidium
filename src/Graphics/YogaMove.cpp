@@ -93,6 +93,14 @@ bool MoveNode(YGNodeRef ref, YGEdge edge, float value)
     return true;
 }
 
+LaidOut LaidOutNode(YGNodeRef ref)
+{
+    const yoga::LayoutResults &layout = yoga::resolveRef(ref)->getLayout();
+
+    return { layout.position(yoga::PhysicalEdge::Left), layout.position(yoga::PhysicalEdge::Top),
+             layout.dimension(yoga::Dimension::Width), layout.dimension(yoga::Dimension::Height) };
+}
+
 bool VerifiesLayout()
 {
     static const bool verifies = getenv("NIDIUM_VERIFY_LAYOUT") != nullptr;

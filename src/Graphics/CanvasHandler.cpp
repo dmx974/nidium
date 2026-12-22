@@ -926,6 +926,9 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
     /* Dragging the window from here : said by this canvas, or by the closest parent that says */
     bool drag = m_WindowDrag == kWindowDrag_Inherit ? layerContext.m_Drag : m_WindowDrag == kWindowDrag_Yes;
 
+    /* The parent asks for it, whether this canvas shows or not */
+    m_LaidOut = LaidOutNode(m_YogaRef);
+
     if (m_Visibility == CANVAS_VISIBILITY_HIDDEN || p_Opacity == 0.0) {
         return;
     }
@@ -933,15 +936,17 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
     // double pzoom = this->zoom * azoom;
     double popacity = p_Opacity * layerContext.m_aOpacity;
 
-    float tmpLeft, tmpTop;
-    float nwidth, nheight;
-
-    /* Read the values from Yoga */
-    if (!getDimensions(&nwidth, &nheight, &tmpLeft, &tmpTop)) {
+    if (isnan(m_LaidOut.width) || isnan(m_LaidOut.height) || isnan(m_LaidOut.left) || isnan(m_LaidOut.top)) {
         nlog("Could get dimensions");
         /* Couldn't read one of the value */
         return;
     }
+
+    /* As getDimensions() */
+    const float nwidth  = ceilf(m_LaidOut.width);
+    const float nheight = ceilf(m_LaidOut.height);
+    const float tmpLeft = floorf(m_LaidOut.left);
+    const float tmpTop  = floorf(m_LaidOut.top);
 
     /*
         Check if we need to resize the element.
@@ -1000,8 +1005,10 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         p_Top.setCachedValue(ctop + tmpTop);
 
         /* The transformation of the parents, then the one of this canvas around its origin */
-        m_Matrix      = layerContext.m_Matrix;
-        m_Transformed = layerContext.m_Transformed;
+        if (m_Transformed || layerContext.m_Transformed) {
+            m_Matrix      = layerContext.m_Matrix;
+            m_Transformed = layerContext.m_Transformed;
+        }
 
         if (!m_Transform.isIdentity()) {
             const Transform &t = m_Transform;
@@ -1044,8 +1051,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         willDraw = (!layerContext.m_Clip || m_CoordPosition == COORD_ABSOLUTE
                     || (layerContext.m_Clip->checkIntersect(
                       p_Left.getCachedValue() - reach, p_Top.getCachedValue() - reach,
-                      p_Left.getCachedValue() + reach + YGNodeLayoutGetWidth(m_YogaRef),
-                      p_Top.getCachedValue() + reach + YGNodeLayoutGetHeight(m_YogaRef))));
+                      p_Left.getCachedValue() + reach + m_LaidOut.width,
+                      p_Top.getCachedValue() + reach + m_LaidOut.height)));
 
         if (layerContext.m_Clip && (m_Transformed || !layerContext.m_ClipMatrix.isIdentity())) {
             /* Where it is on the window, and where the clip is */
@@ -1077,9 +1084,13 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 .clip     = layerContext.m_Clip ? *layerContext.m_Clip : Rect(),
                 .transformed = m_Transformed || (layerContext.m_Clip
                                                  && !layerContext.m_ClipMatrix.isIdentity()),
-                .matrix      = m_Matrix,
-                .clipMatrix  = layerContext.m_ClipMatrix
+                .matrices = 0
             };
+
+            if (compctx.transformed) {
+                compctx.matrices = static_cast<uint32_t>(layerContext.m_Matrices->size());
+                layerContext.m_Matrices->push_back({ m_Matrix, layerContext.m_ClipMatrix });
+            }
 
             if (m_Context) {
                 m_Context->markFrame(frame);
@@ -1177,8 +1188,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
             layerContext.m_Clip            = &nclip;
             layerContext.m_Clip->m_fLeft   = p_Left.getCachedValue();
             layerContext.m_Clip->m_fTop    = p_Top.getCachedValue();
-            layerContext.m_Clip->m_fRight  = getComputedWidth() + p_Left.getCachedValue();
-            layerContext.m_Clip->m_fBottom = getComputedHeight() + p_Top.getCachedValue();
+            layerContext.m_Clip->m_fRight  = m_LaidOut.width + p_Left.getCachedValue();
+            layerContext.m_Clip->m_fBottom = m_LaidOut.height + p_Top.getCachedValue();
             /*
                 if clip is not null, reduce it to intersect the current rect.
                 /!\ clip->intersect changes "clip"
@@ -1202,6 +1213,19 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 /* Occlusion culling */
         for (cur = m_Children; cur != NULL; cur = cur->m_Next) {
             int offsetLeft = 0, offsetTop = 0;
+
+            if (CanvasHandler *next = cur->m_Next) {
+                /*
+                    Thousands of canvases are read at each frame, each one is where its memory was given :
+                    the next one is asked for while this one is looked at
+                */
+                for (const void *read : { static_cast<const void *>(&next->p_Top), static_cast<const void *>(&next->m_LaidOut),
+                                          static_cast<const void *>(&next->m_Content), static_cast<const void *>(&next->m_YogaRef),
+                                          static_cast<const void *>(&next->m_FrameBox) }) {
+                    __builtin_prefetch(read);
+                }
+            }
+
             if (cur->m_CoordPosition != COORD_FIXED) {
                 offsetLeft = -m_Content.scrollLeft;
                 offsetTop  = -m_Content.scrollTop;
@@ -1219,7 +1243,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                    .m_Transformed = m_Transformed,
                    .m_tLeft      = layerContext.m_tLeft + shiftLeft,
                    .m_tTop       = layerContext.m_tTop + shiftTop,
-                   .m_Drag       = drag};
+                   .m_Drag       = drag,
+                   .m_Matrices   = layerContext.m_Matrices};
 
             cur->layerize(ctx, compList, draw, frame);
 
@@ -1232,13 +1257,13 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 && cur->m_Visibility == CANVAS_VISIBILITY_VISIBLE) {
 
                 int actualChildrenHeightPlusTop
-                    = cur->getComputedTop() + (cur->m_Overflow
-                                                       ? cur->m_Content._height
-                                                       : cur->getComputedHeight());
+                    = cur->m_LaidOut.top + (cur->m_Overflow
+                                                    ? cur->m_Content._height
+                                                    : cur->m_LaidOut.height);
                 int actualChildrenWidthPlusLeft
-                    = cur->getComputedLeft() + (cur->m_Overflow
-                                                        ? cur->m_Content._width
-                                                        : cur->getComputedWidth());
+                    = cur->m_LaidOut.left + (cur->m_Overflow
+                                                     ? cur->m_Content._width
+                                                     : cur->m_LaidOut.width);
 
                 if (actualChildrenHeightPlusTop + edgeBottom > maxChildrenHeight) {
                     maxChildrenHeight = actualChildrenHeightPlusTop + edgeBottom;
@@ -1828,18 +1853,24 @@ static bool DrawAnalyticalShadow(SkCanvas *canvas,
 
 void CanvasHandler::boxArea(float ratio, float *width, float *height, uint64_t *content) const
 {
-    float w = this->getComputedWidth(), h = this->getComputedHeight(), c = p_Coating;
+    float w = m_LaidOut.width, h = m_LaidOut.height, c = p_Coating;
 
     /* As SkiaContext::CreateRecording() */
     *width  = ceilf(nidium_max(w + c * 2, 1) * ratio);
     *height = ceilf(nidium_max(h + c * 2, 1) * ratio);
 
     /* Combine pre-computed box hash with current size & ratio */
-    float size[4]  = { w, h, c, ratio };
-    uint64_t hash  = m_BoxHash;
-    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(size);
-    for (size_t i = 0; i < sizeof(size); i++) {
-        hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+    const float size[4] = { w, h, c, ratio };
+    uint64_t hash       = m_BoxHash;
+    uint64_t words[2];
+
+    memcpy(words, size, sizeof(size));
+    for (uint64_t word : words) {
+        /* The finalizer of splitmix64 */
+        hash += word + 0x9e3779b97f4a7c15ULL;
+        hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebULL;
+        hash ^= hash >> 31;
     }
 
     /* 0 means "unknown" for the composition */
@@ -1859,8 +1890,7 @@ bool CanvasHandler::boxAround(float ratio, SkRect *area) const
 
     float origin = p_Coating * ratio;
     SkRect rect
-        = SkRect::MakeXYWH(origin, origin, this->getComputedWidth() * ratio,
-                           this->getComputedHeight() * ratio);
+        = SkRect::MakeXYWH(origin, origin, m_LaidOut.width * ratio, m_LaidOut.height * ratio);
 
     *area = rect;
 
@@ -2031,8 +2061,8 @@ bool CanvasHandler::boxQuads(float ratio, float opacity, std::vector<BoxQuad> *q
 {
     const Box &box     = m_FrameBox;
     const bool shadow  = box.fills() && box.shadowBlur > 0 && SkColorGetA(box.shadowColor) != 0;
-    const float width  = this->getComputedWidth() * ratio;
-    const float height = this->getComputedHeight() * ratio;
+    const float width  = m_LaidOut.width * ratio;
+    const float height = m_LaidOut.height * ratio;
     const SkRect rect  = SkRect::MakeXYWH(p_Coating * ratio, p_Coating * ratio, width, height);
 
     if (opacity < 1.0f && shadow) {

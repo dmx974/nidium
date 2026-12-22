@@ -72,9 +72,15 @@ struct ComposeContext
     /*
         The transformation of the canvas and of its parents (see
         CanvasHandler::m_Matrix), in pixels of the window (not of the
-        device), and the one the clip is in
+        device), and the one the clip is in : a place in the list of the
+        frame, few canvases have any
     */
     bool     transformed;
+    uint32_t matrices;
+};
+
+struct ComposeMatrices
+{
     SkMatrix matrix;
     SkMatrix clipMatrix;
 };
@@ -100,6 +106,8 @@ struct LayerizeContext
     float m_tTop  = 0.;
     /* A press here drags the window : what the closest parent that says so says */
     bool m_Drag;
+    /* ComposeContext::matrices */
+    std::vector<ComposeMatrices> *m_Matrices = nullptr;
 
     void reset()
     {
@@ -1069,7 +1077,10 @@ private:
 
     /* The transformation of the canvas and of its parents, set by layerize() */
     SkMatrix m_Matrix = SkMatrix::I();
+    /* m_Matrix is the identity otherwise */
     bool m_Transformed = false;
+    /* What the layout gave it, as the last frame read it (layerize()) */
+    LaidOut m_LaidOut;
 
     /* Where |x, y| (pixels of the window) is on the canvas, transformed or not */
     void layerPoint(double x, double y, double *lx, double *ly) const;

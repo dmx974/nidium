@@ -26,6 +26,14 @@ namespace Graphics {
 */
 bool MoveNode(YGNodeRef node, YGEdge edge, float value);
 
+/* What the layout gave a node, in points : read at once, for each canvas at each frame */
+struct LaidOut
+{
+    float left = 0, top = 0, width = 0, height = 0;
+};
+
+LaidOut LaidOutNode(YGNodeRef node);
+
 bool VerifiesLayout();
 void VerifyLayout(YGNodeRef root, float width, float height);
 

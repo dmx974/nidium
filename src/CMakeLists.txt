@@ -117,6 +117,7 @@ set(core_sources
     Core/CacheFiles.cpp
     Core/DB.cpp
     Core/Messages.cpp
+    Core/Parallel.cpp
     Core/Path.cpp
     Core/SharedMessages.cpp
     Core/TaskManager.cpp

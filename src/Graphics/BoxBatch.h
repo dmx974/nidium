@@ -7,9 +7,14 @@
 #define graphics_boxbatch_h__
 
 #include <cstdint>
+#include <algorithm>
+#include <memory>
 #include <vector>
 
+#include "Core/Parallel.h"
+
 #include "include/core/SkCanvas.h"
+#include "include/core/SkMesh.h"
 #include "include/core/SkRect.h"
 
 namespace Nidium {
@@ -71,16 +76,54 @@ public:
     */
     static bool Quads(const BoxStyle &style, SkPoint origin, float width, float height, float ratio, std::vector<BoxQuad> *out);
 
-    /* Nothing is waiting, on a window of |size| pixels */
-    void begin(SkISize size);
+    /* What an item of the list draws : |quads| moved by |offset|, in |clip| */
+    struct Source
+    {
+        const std::vector<BoxQuad> *quads = nullptr;
+        SkPoint offset                    = { 0, 0 };
+        SkRect clip                       = SkRect::MakeEmpty();
+        float opacity                     = 1;
+    };
+
+    /*
+        A list of |items| to draw on a window of |size| pixels, nothing of it waits yet. |give(item, scratch, source)|
+        tells what an item draws, false when it isn't boxes : it's called for all of them now, by several threads when
+        there are thousands. It can make its quads in |scratch|, which is empty.
+    */
+    template <typename Give>
+    void begin(SkISize size, size_t items, const Give &give)
+    {
+        const int parts = this->reset(size, items);
+
+        Core::Parallel::Run(parts, [&](int part) {
+            std::vector<BoxQuad> scratch;
+
+            for (size_t i = items * part / parts, end = items * (part + 1) / parts; i < end; i++) {
+                Source source;
+
+                scratch.clear();
+                m_Made[i].given = give(i, &scratch, &source);
+                if (m_Made[i].given) {
+                    Make(source, &m_Made[i], &m_Parts[part]);
+                }
+            }
+        });
+        this->number(items, parts);
+    }
+
+    /* Whether an item is boxes */
+    bool has(size_t item) const
+    {
+        return m_Made[item].given;
+    }
 
     bool empty() const
     {
         return m_Used == 0;
     }
 
-    /* The boxes of a canvas, moved by |offset|, in |clip|. What they are over is drawn before */
-    void add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRect &clip, float opacity);
+    /* It's the turn of the boxes of an item. What they are over is drawn before */
+    void add(size_t item);
     /* Something else, that |bounds| holds : it's given back by its number once it's its turn */
     void wait(size_t item, const SkIRect &bounds);
 
@@ -89,7 +132,7 @@ public:
     void flush(SkCanvas *canvas, Draw draw, Ended ended)
     {
         for (size_t i = 0; i < m_Used; i++) {
-            this->drawQuads(canvas, m_Levels[i].vertices);
+            this->drawQuads(canvas, m_Levels[i]);
             for (size_t item : m_Levels[i].items) {
                 draw(item);
             }
@@ -110,10 +153,78 @@ private:
         uint32_t color;
     };
 
+    /* A vector would write zeros first : megabytes, at each frame */
+    template <typename T>
+    class Grown
+    {
+    public:
+        /* Room for |count| more, which the caller writes */
+        T *grow(size_t count)
+        {
+            if (m_Size + count > m_Capacity) {
+                const size_t capacity = std::max(m_Size + count, m_Capacity * 2);
+                /* Not make_unique(), which clears */
+                std::unique_ptr<T[]> data(new T[capacity]);
+
+                std::copy_n(m_Data.get(), m_Size, data.get());
+                m_Data     = std::move(data);
+                m_Capacity = capacity;
+            }
+
+            T *added = m_Data.get() + m_Size;
+
+            m_Size += count;
+
+            return added;
+        }
+
+        void clear() { m_Size = 0; }
+        size_t size() const { return m_Size; }
+        const T *data() const { return m_Data.get(); }
+
+    private:
+        std::unique_ptr<T[]> m_Data;
+        size_t m_Size = 0, m_Capacity = 0;
+    };
+
+    /* What a thread made : the quads of a part of the list, one after the other */
+    struct Part
+    {
+        Grown<Vertex> vertices;
+        /* Of its first unit */
+        uint32_t unit = 0;
+    };
+
+    /* The quads of an item in its part, and the pixels they are in */
+    struct Made
+    {
+        bool given;
+        uint32_t part, first, count;
+        SkIRect bounds;
+    };
+
+    /* As many vertices as a mesh can have (its indices have 16 bits), and where the GPU has them once asked */
+    struct Unit
+    {
+        const Vertex *vertices;
+        size_t count;
+        sk_sp<SkMesh::VertexBuffer> buffer;
+    };
+
     struct Level
     {
-        std::vector<Vertex> vertices;
+        /* The corners of its quads, in runs : the ones of a unit, from |first| to the next run */
+        struct Run
+        {
+            uint32_t unit;
+            size_t first;
+        };
+
+        Grown<uint16_t> indices;
+        std::vector<Run> runs;
         std::vector<size_t> items;
+        /* What its quads are in */
+        SkRect bounds = SkRect::MakeEmpty();
     };
 
     /* The highest level drawn in a square of the window, of a box and of something else (-1 : none) */
@@ -125,11 +236,18 @@ private:
     static constexpr int kCell = 8;
 
     void reset();
+    /* For another list : in how many parts it's cut */
+    int reset(SkISize size, size_t items);
+    static void Make(const Source &source, Made *made, Part *part);
+    void number(size_t items, int parts);
     Level &level(int number);
     template <typename Visit>
     void visit(const SkIRect &bounds, Visit visit);
-    void drawQuads(SkCanvas *canvas, const std::vector<Vertex> &vertices);
+    void drawQuads(SkCanvas *canvas, const Level &level);
 
+    std::vector<Part> m_Parts;
+    std::vector<Made> m_Made;
+    std::vector<Unit> m_Units;
     std::vector<Level> m_Levels;
     size_t m_Used = 0;
     std::vector<Cell> m_Cells;

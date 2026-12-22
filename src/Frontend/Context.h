@@ -55,6 +55,7 @@ class CanvasContext;
 class DisplayTree;
 class GLState;
 struct ComposeContext;
+struct ComposeMatrices;
 }
 namespace Binding {
 class NidiumJS;
@@ -500,13 +501,14 @@ private:
         uint64_t content;
         float left, top, opacity;
         float clip[4];
-        int32_t x, y, width, height;
         /* The pixels of the window it can change : left, top, right, bottom */
         int32_t bounds[4];
-        /* Its transformation (CanvasHandler::m_Transform), identity when none */
-        float matrix[9];
-        /* The size an image is stretched to, when it's not its own */
-        float stretchWidth = 0, stretchHeight = 0;
+        /*
+            Numbers made of its transformation (CanvasHandler::m_Transform), and of the size of an image, where
+            it starts and what it's stretched to. 0 for the ones that have none : nearly all of them, and there is
+            a list of these per frame
+        */
+        uint64_t shape = 0, size = 0;
         /*
             What is drawn behind it : its effect, and what that one reads of the window (0 without effect), in pixels
             of its own (|bounds| are the ones of the canvas alone : what changes there doesn't change these)
@@ -539,12 +541,14 @@ private:
         not a copy), or nothing for the ones with their own OpenGL program
         (a shader, WebGL), which are drawn directly.
     */
+    struct ComposedMore;
+
     struct Composed
     {
         sk_sp<SkPicture> picture;
         sk_sp<SkImage> image;
-        /* An image : the part of it that is drawn, and where (pixels of the window) */
-        SkRect src = SkRect::MakeEmpty(), dst = SkRect::MakeEmpty();
+        /* An image, what is transformed, what has an effect : null for the others */
+        ComposedMore *more = nullptr;
         /* Its clip, if it has one */
         SkRect clip = SkRect::MakeEmpty();
         /* The pixels of the window it can change */
@@ -561,20 +565,29 @@ private:
         const std::vector<Graphics::BoxQuad> *quads = nullptr;
         /* A record that draws nothing over itself */
         bool flat = false;
-        /*
-            Transformed (it or a parent, CanvasHandler::m_Transform) : its
-            matrix and the one of its clip, in pixels of the device. Its clip
-            isn't folded in |src|, |dst| and |area| then.
-        */
+        /* Transformed (it or a parent, CanvasHandler::m_Transform). Its clip isn't folded in |src|, |dst| and |area| */
         bool transformed = false;
-        SkMatrix matrix, clipMatrix;
         /* A context that has nothing to show yet */
         bool empty = false;
+        /*
+            An image that is made when it's drawn, from the window under it
+            (CanvasContext::composeLate()), and whether it has to read it again
+        */
+        bool late = false;
+        bool readsAgain = false;
         /*
             What is drawn behind it and around its box (pixels of the window, before its
             transformation), which can be out of its clip
         */
         const Graphics::BackgroundEffect *effect = nullptr;
+    };
+
+    struct ComposedMore
+    {
+        /* An image : the part of it that is drawn, and where (pixels of the window) */
+        SkRect src = SkRect::MakeEmpty(), dst = SkRect::MakeEmpty();
+        /* The matrix of what is transformed and the one of its clip, in pixels of the device */
+        SkMatrix matrix, clipMatrix;
         SkRect effectBox = SkRect::MakeEmpty();
         /*
             The pixels under it that the effect reads, empty when it reads none, and what they
@@ -582,22 +595,15 @@ private:
         */
         SkIRect backdrop = SkIRect::MakeEmpty();
         uint64_t under = 0;
-        /*
-            An image that is made when it's drawn, from the window under it
-            (CanvasContext::composeLate()) : what it reads, and whether it has
-            to read it again
-        */
-        bool late = false;
-        bool readsAgain = false;
+        /* What a late image reads */
         SkIRect reads = SkIRect::MakeEmpty();
         SkRect readsAt = SkRect::MakeEmpty();
         uint64_t readsUnder = 0;
     };
 
     std::vector<Composition> m_Drawn;
-    /* The boxes of the frame that is drawn, and where the ones of a canvas are made */
+    /* The boxes of the frame that is drawn */
     Graphics::BoxBatch m_Boxes;
-    std::vector<Graphics::BoxQuad> m_BoxQuads;
     /*
         The lists of a frame are the same size as the one before : a frame
         takes these (its own locals), and gives them back when it ends. A
@@ -605,7 +611,9 @@ private:
         the window) finds them empty and allocates its own.
     */
     std::vector<Graphics::ComposeContext> m_CompListScratch;
+    std::vector<Graphics::ComposeMatrices> m_MatricesScratch;
     std::vector<Composed> m_ComposedScratch;
+    std::vector<ComposedMore> m_ComposedMoreScratch;
     std::vector<Composition> m_CompositionSpare;
     /* Frames drawn with m_Drawn */
     int m_DrawnTimes             = 0;

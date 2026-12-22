@@ -13,6 +13,9 @@
 #include "include/core/SkBlender.h"
 #include "include/core/SkMesh.h"
 #include "include/core/SkString.h"
+#include "include/gpu/ganesh/GrDirectContext.h"
+#include "include/gpu/ganesh/GrRecordingContext.h"
+#include "include/gpu/ganesh/SkMeshGanesh.h"
 
 #include "Core/Utils.h"
 #include "Graphics/BoxContext.h"
@@ -90,23 +93,21 @@ float2 main(const Varyings v, out half4 color) {
 
 static constexpr size_t kMaxQuads = 65536 / 4;
 
-/* The indices of the triangles, the same for every mesh */
-static sk_sp<SkMesh::IndexBuffer> QuadIndices()
+/*
+    A lot of vertices are given to the GPU as they are. Skia copies the others twice before it does, but they
+    share one buffer with everything it draws
+*/
+static sk_sp<SkMesh::VertexBuffer> MakeVertices(GrDirectContext *context, const void *data, size_t size)
 {
-    static sk_sp<SkMesh::IndexBuffer> s_Indices = []() {
-        std::vector<uint16_t> indices;
+    static const bool s_Direct = getenv("NIDIUM_NO_DIRECT_VERTICES") == nullptr;
 
-        indices.reserve(kMaxQuads * 6);
-        for (size_t quad = 0; quad < kMaxQuads; quad++) {
-            for (int corner : { 0, 1, 2, 2, 1, 3 }) {
-                indices.push_back(static_cast<uint16_t>(quad * 4 + corner));
-            }
+    if (context && s_Direct && size > 16 * 1024) {
+        if (sk_sp<SkMesh::VertexBuffer> buffer = SkMeshes::MakeVertexBuffer(context, data, size)) {
+            return buffer;
         }
+    }
 
-        return SkMeshes::MakeIndexBuffer(indices.data(), indices.size() * sizeof(uint16_t));
-    }();
-
-    return s_Indices;
+    return SkMeshes::MakeVertexBuffer(data, size);
 }
 // }}}
 
@@ -219,19 +220,54 @@ bool BoxBatch::IsEnabled()
     return s_Enabled;
 }
 
-void BoxBatch::begin(SkISize size)
+int BoxBatch::reset(SkISize size, size_t items)
 {
+    /* What a thread is woken up for */
+    static constexpr size_t kPart = 1024;
+
     m_Columns = (std::max(size.width(), 1) + kCell - 1) / kCell;
     m_Rows    = (std::max(size.height(), 1) + kCell - 1) / kCell;
     m_Cells.assign(static_cast<size_t>(m_Columns) * m_Rows, { -1, -1 });
     m_Used = 0;
+
+    const int parts = static_cast<int>(std::clamp<size_t>(items / kPart, 1, Core::Parallel::Threads()));
+
+    if (m_Parts.size() < static_cast<size_t>(parts)) {
+        m_Parts.resize(parts);
+    }
+
+    for (Part &part : m_Parts) {
+        part.vertices.clear();
+    }
+
+    m_Made.resize(items);
+    m_Units.clear();
+
+    return parts;
+}
+
+void BoxBatch::number(size_t items, int parts)
+{
+    for (int part = 0; part < parts; part++) {
+        const Grown<Vertex> &vertices = m_Parts[part].vertices;
+
+        m_Parts[part].unit = static_cast<uint32_t>(m_Units.size());
+        for (size_t first = 0; first < vertices.size(); first += kMaxQuads * 4) {
+            m_Units.push_back({ vertices.data() + first, std::min(vertices.size() - first, kMaxQuads * 4), nullptr });
+        }
+        for (size_t i = items * part / parts, end = items * (part + 1) / parts; i < end; i++) {
+            m_Made[i].part = part;
+        }
+    }
 }
 
 void BoxBatch::reset()
 {
     for (size_t i = 0; i < m_Used; i++) {
-        m_Levels[i].vertices.clear();
+        m_Levels[i].indices.clear();
+        m_Levels[i].runs.clear();
         m_Levels[i].items.clear();
+        m_Levels[i].bounds.setEmpty();
     }
 
     if (m_Used > 0) {
@@ -269,11 +305,16 @@ void BoxBatch::visit(const SkIRect &bounds, Visit visit)
     }
 }
 
-void BoxBatch::add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRect &clip, float opacity)
+void BoxBatch::Make(const Source &source, Made *made, Part *part)
 {
-    SkRect all = SkRect::MakeEmpty();
+    const SkPoint offset = source.offset;
+    const SkRect &clip   = source.clip;
+    SkRect all           = SkRect::MakeEmpty();
 
-    for (const BoxQuad &quad : quads) {
+    made->first = static_cast<uint32_t>(part->vertices.size() / 4);
+    made->count = 0;
+
+    for (const BoxQuad &quad : *source.quads) {
         all.join(quad.bounds);
     }
 
@@ -283,27 +324,24 @@ void BoxBatch::add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRe
         return;
     }
 
-    const SkIRect bounds = all.roundOut();
-    int number           = 0;
+    made->bounds = all.roundOut();
 
-    this->visit(bounds, [&](const Cell &cell) { number = std::max(number, std::max(cell.box, cell.other + 1)); });
-    this->visit(bounds, [&](Cell &cell) { cell.box = number; });
-
-    std::vector<Vertex> &vertices = this->level(number).vertices;
-
-    for (const BoxQuad &quad : quads) {
+    for (const BoxQuad &quad : *source.quads) {
         SkRect at = quad.bounds.makeOffset(offset);
 
         if (!at.intersect(clip)) {
             continue;
         }
 
-        const float alpha = static_cast<float>(SkColorGetA(quad.color)) * opacity / 255;
+        const float alpha = static_cast<float>(SkColorGetA(quad.color)) * source.opacity / 255;
         /* Premultiplied, in the order of the bytes of a color */
         auto channel = [&](uint32_t value) { return static_cast<uint32_t>(static_cast<float>(value) * alpha + 0.5f); };
 
-        Vertex corners[4];
-        Vertex &vertex = corners[0];
+        Vertex *corners = part->vertices.grow(4);
+
+        made->count++;
+
+        Vertex vertex;
 
         vertex.shape[0]  = quad.shape.centerX() + offset.x();
         vertex.shape[1]  = quad.shape.centerY() + offset.y();
@@ -320,13 +358,45 @@ void BoxBatch::add(const std::vector<BoxQuad> &quads, SkPoint offset, const SkRe
         vertex.color     = channel(SkColorGetR(quad.color)) | channel(SkColorGetG(quad.color)) << 8
                        | channel(SkColorGetB(quad.color)) << 16 | channel(255) << 24;
 
-        for (int corner = 3; corner >= 0; corner--) {
+        for (int corner = 0; corner < 4; corner++) {
             corners[corner]             = vertex;
             corners[corner].position[0] = corner & 1 ? at.right() : at.left();
             corners[corner].position[1] = corner & 2 ? at.bottom() : at.top();
         }
+    }
+}
 
-        vertices.insert(vertices.end(), corners, corners + 4);
+void BoxBatch::add(size_t item)
+{
+    const Made &made = m_Made[item];
+    int number       = 0;
+
+    if (made.count == 0) {
+        return;
+    }
+
+    this->visit(made.bounds, [&](const Cell &cell) { number = std::max(number, std::max(cell.box, cell.other + 1)); });
+    this->visit(made.bounds, [&](Cell &cell) { cell.box = number; });
+
+    Level &level           = this->level(number);
+    const uint32_t unit    = m_Parts[made.part].unit;
+    const uint32_t last    = made.first + made.count;
+
+    level.bounds.join(SkRect::Make(made.bounds));
+
+    for (uint32_t quad = made.first; quad < last; quad++) {
+        const uint32_t in    = unit + quad / kMaxQuads;
+        const uint32_t first = quad % kMaxQuads * 4;
+
+        if (level.runs.empty() || level.runs.back().unit != in) {
+            level.runs.push_back({ in, level.indices.size() });
+        }
+
+        uint16_t *corners = level.indices.grow(6);
+
+        for (uint32_t corner : { 0, 1, 2, 2, 1, 3 }) {
+            *corners++ = static_cast<uint16_t>(first + corner);
+        }
     }
 }
 
@@ -340,7 +410,7 @@ void BoxBatch::wait(size_t item, const SkIRect &bounds)
     this->level(number).items.push_back(item);
 }
 
-void BoxBatch::drawQuads(SkCanvas *canvas, const std::vector<Vertex> &vertices)
+void BoxBatch::drawQuads(SkCanvas *canvas, const Level &level)
 {
     using Attribute = SkMeshSpecification::Attribute;
     using Varying   = SkMeshSpecification::Varying;
@@ -370,18 +440,21 @@ void BoxBatch::drawQuads(SkCanvas *canvas, const std::vector<Vertex> &vertices)
         return made.specification;
     }();
 
-    for (size_t first = 0; first < vertices.size(); first += kMaxQuads * 4) {
-        const size_t count = std::min(vertices.size() - first, kMaxQuads * 4);
-        SkRect bounds      = SkRect::MakeEmpty();
+    GrRecordingContext *recorder = canvas->recordingContext();
+    GrDirectContext *context     = recorder ? recorder->asDirectContext() : nullptr;
 
-        for (size_t i = first; i < first + count; i += 4) {
-            bounds.join(SkRect::MakeLTRB(vertices[i].position[0], vertices[i].position[1], vertices[i + 3].position[0],
-                                         vertices[i + 3].position[1]));
+    for (size_t i = 0; i < level.runs.size(); i++) {
+        const size_t first = level.runs[i].first;
+        const size_t count = (i + 1 < level.runs.size() ? level.runs[i + 1].first : level.indices.size()) - first;
+        Unit &unit         = m_Units[level.runs[i].unit];
+
+        if (!unit.buffer) {
+            unit.buffer = MakeVertices(context, unit.vertices, unit.count * sizeof(Vertex));
         }
 
-        auto mesh = SkMesh::MakeIndexed(s_Specification, SkMesh::Mode::kTriangles,
-                                        SkMeshes::MakeVertexBuffer(vertices.data() + first, count * sizeof(Vertex)), count, 0,
-                                        QuadIndices(), count / 4 * 6, 0, nullptr, {}, bounds);
+        auto mesh = SkMesh::MakeIndexed(s_Specification, SkMesh::Mode::kTriangles, unit.buffer, unit.count, 0,
+                                        SkMeshes::MakeIndexBuffer(level.indices.data() + first, count * sizeof(uint16_t)),
+                                        count, 0, nullptr, {}, level.bounds);
 
         /* The color is the one of the shader, not the one of the paint */
         canvas->drawMesh(mesh.mesh, SkBlender::Mode(SkBlendMode::kDst), SkPaint());
