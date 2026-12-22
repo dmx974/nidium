@@ -3149,11 +3149,11 @@ Tests.registerAsync("Canvas without surface on the window", function(next) {
     var shader = add(document.canvas, "red", 370, 10, 40, false);
     shader.getContext("2d").attachFragmentShader(
         "void main(void) { gl_FragColor = texture2D(n_texture, n_TexCoord).grba; }");
-    // Cleared and drawn again at each frame : still no surface
-    var repainted = add(document.canvas, "red", 430, 10, 40, false), frames = 0;
+    // In another row, for the window of a phone. Cleared and drawn again at each frame : still no surface
+    var repainted = add(document.canvas, "red", 10, 110, 40, false), frames = 0;
     // Drawn bit by bit without being cleared : it gets one
-    var appended = add(document.canvas, "red", 490, 10, 40, false);
-    var resized = add(document.canvas, "red", 550, 10, 40, false);
+    var appended = add(document.canvas, "red", 70, 110, 40, false);
+    var resized = add(document.canvas, "red", 130, 110, 40, false);
     // Each frame draws what the previous one drew, plus this
     (function frame() {
         var ctx = repainted.getContext("2d");
@@ -3202,12 +3202,12 @@ Tests.registerAsync("Canvas without surface on the window", function(next) {
         assertColor(screen(360, 25), WHITE, "child out of its parent");
 
         assertColor(screen(390, 20), GREEN, "fragment shader");
-        assertColor(screen(440, 20), BLUE, "drawn again at each frame");
-        assertColor(screen(460, 20), WHITE, "cleared at each frame");
-        assertColor(screen(500, 20), RED, "drawn bit by bit");
-        assertColor(screen(492, 45), RED, "drawn bit by bit, first frames");
-        assertColor(screen(570, 20), RED, "content kept after a resize");
-        assertColor(screen(620, 20), RED, "content drawn after a resize");
+        assertColor(screen(20, 120), BLUE, "drawn again at each frame");
+        assertColor(screen(40, 120), WHITE, "cleared at each frame");
+        assertColor(screen(80, 120), RED, "drawn bit by bit");
+        assertColor(screen(72, 145), RED, "drawn bit by bit, first frames");
+        assertColor(screen(150, 120), RED, "content kept after a resize");
+        assertColor(screen(200, 120), RED, "content drawn after a resize");
 
         Assert.strictEqual(ownSurface[1], false, "No surface needed to be displayed");
         Assert.strictEqual(ownSurface[6], false, "No surface needed for the opacity");
@@ -3700,14 +3700,14 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
         return c;
     }
 
-    // An image (own surface), twice as big around its center : 280..360, 0..80
-    var scaled = at(300, 20, "red");
+    // An image (own surface), twice as big around its center : 0..80, 0..80 (all of it within the 400 points of a phone)
+    var scaled = at(20, 20, "red");
     scaled.scale = 2;
-    // A record, turned by 45 degrees around its center (440, 40)
-    var turned = at(420, 20, "blue", true);
+    // A record, turned by 45 degrees around its center (160, 40)
+    var turned = at(140, 20, "blue", true);
     turned.rotate = 45;
     // A parent moved by 50 : its child with it
-    var parent = at(500, 20, null);
+    var parent = at(220, 20, null);
     parent.translateX = 50;
     var child = new Canvas(20, 20);
     child.position = "relative";
@@ -3716,8 +3716,8 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
     cctx.fillStyle = "#00ff00";
     cctx.fillRect(0, 0, 20, 20);
 
-    // A canvas with a shader (drawn by OpenGL on its own, or as an image), twice as big : 600..680, 0..80
-    var shaded = at(620, 20, "red");
+    // A canvas with a shader (drawn by OpenGL on its own, or as an image), twice as big : 310..390, 0..80
+    var shaded = at(330, 20, "red");
     shaded.getContext("2d").attachFragmentShader(
         "void main(void) { gl_FragColor = texture2D(n_texture, n_TexCoord).grba; }");
     shaded.scale = 2;
@@ -3727,14 +3727,14 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
 
     readScreen(function(screen) {
         try {
-            assertColor(screen(284, 4), RED, "scaled : a corner out of the canvas");
-            Assert.notEqual(JSON.stringify(screen(366, 40)), JSON.stringify(RED), "scaled : not further");
-            assertColor(screen(440, 15), BLUE, "turned : a tip out of the canvas");
-            Assert.notEqual(JSON.stringify(screen(423, 23)), JSON.stringify(BLUE), "turned : not its corner");
-            assertColor(screen(560, 30), GREEN, "translated with its parent");
-            assertColor(screen(604, 4), GREEN, "shader : a corner out of the canvas");
-            Assert.notEqual(JSON.stringify(screen(686, 40)), JSON.stringify(GREEN), "shader : not further");
-            Assert.notEqual(JSON.stringify(screen(510, 30)), JSON.stringify(GREEN), "moved away");
+            assertColor(screen(4, 4), RED, "scaled : a corner out of the canvas");
+            Assert.notEqual(JSON.stringify(screen(86, 40)), JSON.stringify(RED), "scaled : not further");
+            assertColor(screen(160, 15), BLUE, "turned : a tip out of the canvas");
+            Assert.notEqual(JSON.stringify(screen(143, 23)), JSON.stringify(BLUE), "turned : not its corner");
+            assertColor(screen(280, 30), GREEN, "translated with its parent");
+            assertColor(screen(314, 4), GREEN, "shader : a corner out of the canvas");
+            Assert.notEqual(JSON.stringify(screen(396, 40)), JSON.stringify(GREEN), "shader : not further");
+            Assert.notEqual(JSON.stringify(screen(230, 30)), JSON.stringify(GREEN), "moved away");
         } finally {
             [scaled, turned, parent, shaded].forEach(function(c) { c.removeFromParent(); });
         }

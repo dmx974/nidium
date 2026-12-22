@@ -2244,7 +2244,9 @@ function sortedBy(view, key, dir, count) {
 Tests.registerAsync("UIKit data-table : header clicks sort, Shift adds a key", function(next) {
     mountTable(function(container, table, b) {
         const hy = b.top + 20;
-        const amountX = b.left + 40 + 150 + 120 + 55, scoreX = b.left + 40 + 150 + 120 + 110 + 45;
+        /* Without the region, the headers that are clicked are in the window of a phone too */
+        table.columns = table.columns.filter((column) => column.key != "region");
+        const amountX = b.left + 40 + 150 + 55, scoreX = b.left + 40 + 150 + 110 + 45;
         const seen = {};
         /* Reports once, even when the watchdog already gave up on this test; Shift never stays down for the next test */
         let finished = false;

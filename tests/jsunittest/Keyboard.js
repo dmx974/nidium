@@ -139,7 +139,9 @@ Tests.register("Keyboard captureWindow gives a PNG of the window", function() {
     Assert.equal(Array.prototype.slice.call(bytes, 0, 8).join(), "137,80,78,71,13,10,26,10", "PNG signature");
     var width = view.getUint32(16), height = view.getUint32(20);
     Assert.ok(width >= window.innerWidth && height >= window.innerHeight, "size " + width + "x" + height);
-    Assert.equal(Math.round(width / window.innerWidth * 100), Math.round(height / window.innerHeight * 100),
+    // The whole window : what is kept free above the application too (a title bar, the status bar of a phone)
+    Assert.equal(Math.round(width / window.innerWidth * 100),
+                 Math.round(height / (window.innerHeight + window.contentTop) * 100),
                  "same ratio in both directions");
 
     var file = "keyboard-capture.png";
