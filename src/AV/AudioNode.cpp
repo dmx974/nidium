@@ -726,8 +726,11 @@ int AudioSource::initStream()
         return ERR_INTERNAL;
     }
 
-    PthreadAutoLock lock(&AVSource::m_FfmpegLock);
-    // Retrieve stream information
+    /*
+        Retrieve stream information. It reads the stream, which the main
+        thread gives : without the lock, which that thread takes to close
+        any source
+    */
     if (avformat_find_stream_info(m_Container, NULL) < 0) {
         fprintf(stderr, "Couldn't find stream information\n");
         return ERR_NO_INFORMATION;

@@ -466,3 +466,42 @@ Tests.registerAsync("Video : plays from a place where the file has no sound", fu
         video.player.position = 3;
     });
 }, 5000);
+
+/*
+    A server that gives the start of a file, then nothing : what reads it waits for this thread, which
+    closes the video. Until December 2026 both waited without end.
+*/
+Tests.registerAsync("Video.close() while its file comes from this process", function(next) {
+    const file = File.readSync("AV/colors-709.mp4", { encoding: null });
+    const bytes = new Uint8Array(file), size = bytes.length;
+    const port = 9106, sockets = [];
+    const server = new Socket("127.0.0.1", port).listen();
+
+    server.onread = function(client) {
+        sockets.push(client);
+        client.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: " + size + "\r\n\r\n");
+        client.write(bytes.slice(0, 64).buffer);
+    };
+
+    const videos = [0, 1].map(() => {
+        const canvas = new Canvas(10, 10);
+
+        canvas.getContext("2d");
+        return new Video(canvas);
+    });
+    videos.forEach((video) => video.open("http://127.0.0.1:" + port + "/video.mp4"));
+
+    setTimeout(() => {
+        const start = performance.now();
+
+        try {
+            Assert(sockets.length > 0, "The file was asked");
+            videos.forEach((video) => video.close());
+            Assert(performance.now() - start < 1000, "Closed in " + (performance.now() - start) + " ms");
+        } finally {
+            sockets.forEach((client) => client.disconnect());
+            server.disconnect();
+            next();
+        }
+    }, 400);
+}, 5000);
