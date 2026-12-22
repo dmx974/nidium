@@ -46,7 +46,7 @@ export const ACTOR: GPUVertexBufferLayout = {
     ]
 };
 
-interface Drawn { readonly eye: GPURenderPipeline; readonly shadow: GPURenderPipeline; readonly nearShadow: GPURenderPipeline; readonly glass: GPURenderPipeline; readonly cull: GPUComputePipeline }
+interface Drawn { readonly eye: GPURenderPipeline; readonly far: GPURenderPipeline; readonly shadow: GPURenderPipeline; readonly nearShadow: GPURenderPipeline; readonly glass: GPURenderPipeline; readonly cull: GPUComputePipeline }
 
 export class CarPass {
     readonly cars: GPUBuffer;
@@ -84,9 +84,11 @@ export class CarPass {
 
     async prepare(scene: SceneGroup): Promise<void> {
         const { gpu, layout } = this, buffers = [SOLID_VERTEX, INSTANCE];
-        const [library, eye, shadow, nearShadow, glass, cull] = await Promise.all([
+        const [library, eye, far, shadow, nearShadow, glass, cull] = await Promise.all([
             CarLibrary.open(gpu),
             scenePipeline(gpu, { label: "cars", code: WGSL_CARS, target: Target.Eye, layouts: [scene.layout, layout], buffers }),
+            /* From further they are closed (tools/cars/arches.ts): what looks away, half of them, would be worked out for nothing */
+            scenePipeline(gpu, { label: "far cars", code: WGSL_CARS, target: Target.Eye, layouts: [scene.layout, layout], buffers, cull: "back" }),
             scenePipeline(gpu, { label: "shadows of the cars", code: WGSL_CARS_DEPTH, target: Target.Shadow, layouts: [scene.depthLayout, layout], buffers }),
             scenePipeline(gpu, { label: "shadows of the near cars", code: WGSL_CARS_DEPTH, target: Target.Shadow, layouts: [scene.depthLayout, layout], buffers, fragment: "fsNear" }),
             scenePipeline(gpu, { label: "glass of the cars", code: WGSL_CARS, target: Target.Blend, layouts: [scene.layout, layout], buffers, fragment: "fsGlass" }),
@@ -94,7 +96,7 @@ export class CarPass {
         ]);
         this.library = library;
         this.group = gpu.group("cars", layout, [{ buffer: this.cars }, { buffer: library.shapes }]);
-        this.pipelines = { eye, shadow, nearShadow, glass, cull };
+        this.pipelines = { eye, far, shadow, nearShadow, glass, cull };
         this.sendDraws();
         this.setDetail(this.detail);
     }
@@ -158,7 +160,7 @@ export class CarPass {
         for (let level = this.library.made ? 0 : MADE; level < LEVELS; level++) {
             /* A list that is always empty is no draw */
             if (!eye && !(limits[level] > (level ? limits[level - 1] : 0))) continue;
-            pass.setPipeline(eye ? pipelines.eye : level < WHOLE ? pipelines.nearShadow : pipelines.shadow);
+            pass.setPipeline(eye ? level < WHOLE ? pipelines.eye : pipelines.far : level < WHOLE ? pipelines.nearShadow : pipelines.shadow);
             for (let type = 0; type < TYPES; type++) {
                 this.bind(pass, type, level);
                 this.drawList(pass, view, type * LEVELS + level, view * LISTS + type * LEVELS + level);
