@@ -348,6 +348,32 @@ Tests.registerAsync("Template ref= sets a ref to the element", function(next) {
     next();
 }, 2000);
 
+Tests.registerAsync("Template :style forgets what its object hasn't anymore", async function(next) {
+    var look = TR.ref({ width: 50, height: 20, opacity: 0.5, backgroundColor: "#ff0000", left: 30, position: "relative", flexGrow: 1 });
+    var box = TplMount('<section style="width: 300; height: 300; alignItems: \'flex-start\'"><section :style="look" class="h-8"><section style="width: 80; height: 10"></section></section></section>', { look: look });
+    var el = TplKids(TplKids(box)[0])[0];
+    var size = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        var d = el.getDimensions();
+        done([d.width, d.height, Math.round(el.opacity * 10) / 10, el.style.backgroundColor, el.position].join(" "));
+    })));
+    var first = await size();
+    look.value = { opacity: 0.8 };
+    await TR.nextTick();
+    var second = await size();
+    look.value = null;
+    await TR.nextTick();
+    var third = await size();
+    look.value = { width: 60 };
+    await TR.nextTick();
+    var last = await size();
+    box.removeFromParent();
+    Assert.strictEqual(first, "50 20 0.5 #ff0000 relative");
+    Assert.strictEqual(second, "80 32 0.8  default", "its content, its class, and nothing painted");
+    Assert.strictEqual(third, "80 32 1  default");
+    Assert.strictEqual(last, "60 32 1  default");
+    next();
+}, 4000);
+
 Tests.registerAsync("Template ref= of a ref that has an array collects the rows of a n-for", async function(next) {
     var rows = TR.ref([]), list = TR.ref(["a", "b", "c"]);
     var box = TplMount('<section n-for="id in list" :key="id" ref="rows" :id="id"></section>', { rows: rows, list: list });
@@ -359,10 +385,10 @@ Tests.registerAsync("Template ref= of a ref that has an array collects the rows 
     var changed = ids();
     box.removeFromParent();
     var after = rows.value.length;
-    next();
     Assert.strictEqual(all, "a b c");
     Assert.strictEqual(changed, "a c d", "the one that went left it, the new one came");
     Assert.strictEqual(after, 0, "nothing once they are removed");
+    next();
 }, 2000);
 
 Tests.register("Template an import only the template uses is kept in a TypeScript setup", function() {

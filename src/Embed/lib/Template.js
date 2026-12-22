@@ -790,6 +790,31 @@ function camel(name) {
     return name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 }
 
+/*
+    :style : the properties of an object. One the object before had and this one hasn't goes back
+    to what it is without it : the class, the style attribute, else the default of the element.
+    Nothing is read nor kept but the names until one goes.
+*/
+const s_Styled = Symbol("TemplateStyle");
+const UNSET = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "flexBasis",
+    "left", "top", "right", "bottom"]);
+let s_Plain = null;            /* An element nothing was given to */
+
+function setStyle(el, value) {
+    const names = Object.keys(value);
+    const gone = (el[s_Styled] || []).filter((name) => !(name in value));
+
+    el[s_Styled] = names;
+    if (gone.length) {
+        s_Plain = s_Plain || Elements.Create("section");
+        for (const name of gone) {
+            el.style[name] = UNSET.has(name) ? undefined : s_Plain.style[name];
+        }
+        restyle(el);
+    }
+    Object.assign(el.style, value);
+}
+
 function setProp(el, name, value) {
     const inst = el[s_Instance];
     if (inst && Object.prototype.hasOwnProperty.call(inst.def.props, name)) {
@@ -801,8 +826,8 @@ function setProp(el, name, value) {
         value && el.processClasses && el.processClasses(String(value));
         return;
     }
-    if (name == "style" && value && typeof value == "object") {
-        Object.assign(el.style, value);
+    if (name == "style" && el.style && (value === null || value === undefined || typeof value == "object")) {
+        setStyle(el, value || {});
         return;
     }
     if (el._uiValues && name in el._uiValues) {
