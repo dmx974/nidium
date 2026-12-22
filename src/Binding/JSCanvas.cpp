@@ -2026,8 +2026,7 @@ bool JSCanvas::JSSetter_scrollable(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
-    m_CanvasHandler->m_ScrollableX = vp->IsTrue();
-    m_CanvasHandler->m_ScrollableY = vp->IsTrue();
+    m_CanvasHandler->setScrollable(vp->IsTrue(), vp->IsTrue());
 
     return true;
 }
@@ -2045,7 +2044,7 @@ bool JSCanvas::JSSetter_scrollableX(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
-    m_CanvasHandler->m_ScrollableX = vp->IsTrue();
+    m_CanvasHandler->setScrollable(vp->IsTrue(), m_CanvasHandler->m_ScrollableY);
 
     return true;
 }
@@ -2063,7 +2062,7 @@ bool JSCanvas::JSSetter_scrollableY(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
-    m_CanvasHandler->m_ScrollableY = vp->IsTrue();
+    m_CanvasHandler->setScrollable(m_CanvasHandler->m_ScrollableX, vp->IsTrue());
 
     return true;
 }

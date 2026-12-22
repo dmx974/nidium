@@ -514,8 +514,13 @@ public:
 
     void setOverflow(bool state) {
         m_Overflow = state;
-        /* TODO: We should set YGOverflowScroll only if the view is scrollable */
-        YGNodeStyleSetOverflow(m_YogaRef, state ? YGOverflowScroll : YGOverflowHidden);
+        /*
+            What scrolls clips what it has, but isn't a closed box : with YGOverflowHidden, Yoga
+            measures a child with the height that is seen as the most it can have, and the height of
+            a row (columns next to each other) stopped there, its padding with it
+        */
+        YGNodeStyleSetOverflow(m_YogaRef,
+                               state || m_ScrollableX || m_ScrollableY ? YGOverflowScroll : YGOverflowHidden);
     }
 
     /* What is out of the canvas isn't drawn : unlike setOverflow(), the style given to Yoga is left as it is */
@@ -758,6 +763,11 @@ public:
     {
         m_ScrollableX = x;
         m_ScrollableY = y;
+
+        /* Not for what setLayout() gave its style to, which says it itself */
+        if (!m_Overflow && !m_ContentHasEdges) {
+            this->setOverflow(false);
+        }
     }
 
     /*

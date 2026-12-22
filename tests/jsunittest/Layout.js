@@ -420,6 +420,45 @@ Tests.registerAsync("Layout insertBefore puts the child at its place in the flow
     }, 50);
 }, 2000);
 
+/* What scrolls clips what it has and isn't a closed box: columns had the height that is seen, and their padding was lost */
+Tests.registerAsync("Columns in what scrolls have their own height", function(next) {
+    const heights = [];
+
+    for (const order of ["overflow first", "scrollable first"]) {
+        const view = new Canvas(200, 100), row = new Canvas(), column = new Canvas(), box = new Canvas(50, 300);
+        view.flexDirection = "column";
+        if (order == "overflow first") {
+            view.overflow = false;
+            view.scrollableY = true;
+        } else {
+            view.scrollableY = true;
+            view.overflow = false;
+        }
+        row.flexDirection = "row";
+        row.flexShrink = 0;
+        row.paddingBottom = 28;
+        column.flexDirection = "column";
+        box.flexShrink = 0;
+        column.add(box);
+        row.add(column);
+        view.add(row);
+        document.canvas.add(view);
+        heights.push([order, view, row]);
+    }
+
+    requestAnimationFrame(() => setTimeout(() => {
+        try {
+            for (const [order, view, row] of heights) {
+                Assert.equal(row.getDimensions().height, 328, "the row, " + order);
+                Assert.equal(view.getDimensions().height, 100, "what scrolls keeps its height, " + order);
+            }
+        } finally {
+            heights.forEach(([, view]) => view.removeFromParent());
+            next();
+        }
+    }, 60));
+}, 3000);
+
 Tests.registerAsync("document.getFrameRecords() gives the steps and the damage of each frame", function(next) {
     Assert.equal(typeof document.getFrameRecords, "function", "document.getFrameRecords exists");
     var all = document.getFrameRecords();
