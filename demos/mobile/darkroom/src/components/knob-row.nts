@@ -1,0 +1,26 @@
+<!-- The knobs of a tool: the ones of the audio demos, bound to the edit. Double tap resets. -->
+<template>
+    <section class="flex flex-row flex-wrap w-full justify-center gap-y-2">
+        <section n-for="k in knobs" :key="k.id" :class="cellClass">
+            <pk-knob theme="glass" accent="#ffb547" :size="compact ? 50 : 60" :label="k.label" :min="k.min" :max="k.max" :step="k.step" :unit="k.unit ?? ''" :decimals="k.step < 1 ? 2 : 0" :defaultValue="k.def" :bipolar="k.min < 0" :value="store.settings[k.id]" @input="store.adjust(k.id, $event.value)" @commit="store.commit(k.label)"></pk-knob>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { TOOLS } from "../model/catalog.ts";
+    import type { Slider } from "../model/catalog.ts";
+    import { useStore } from "../store.ts";
+
+    const props = defineProps({ tool: { type: String, default: "light" } });
+    const store = useStore();
+    const knobs = computed((): readonly Slider[] => TOOLS.find((t) => t.id == props.tool)?.sliders ?? []);
+    const compact = computed((): boolean => knobs.value.length > 3);
+    /* Four knobs stand in one row, five and six in two */
+    const cellClass = computed((): string => "flex flex-col items-center justify-center " +
+        (knobs.value.length == 4 ? "w-[90px] h-[92px]" : compact.value ? "w-[108px] h-[92px]" : "w-[128px] h-[104px]"));
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

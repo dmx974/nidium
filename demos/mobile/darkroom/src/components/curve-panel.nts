@@ -1,0 +1,119 @@
+<!-- Tone curves: drag a point, tap to add one, double tap to remove it. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-2">
+        <ui-tabs variant="pills" :value="store.curveChannel + ''" @input="store.curveChannel = +$event.value">
+            <ui-tab value="0" label="All"></ui-tab>
+            <ui-tab value="1" label="Red"></ui-tab>
+            <ui-tab value="2" label="Green"></ui-tab>
+            <ui-tab value="3" label="Blue"></ui-tab>
+        </ui-tabs>
+        <section ref="host" class="w-[260px] h-[170px] rounded-lg bg-white/5" style="touchAction: 'none'" @mousedown="press($event)" @mouseup="release()"></section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { sampleCurve } from "../model/curve.ts";
+    import type { Curve } from "../model/settings.ts";
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const host = ref<NidiumElement | null>(null);
+    const W = 260, H = 170, PAD = 12;
+    const COLORS = ["#f4f4f5", "#ff6b60", "#5fd68a", "#6aa2ff"];
+    const samples = new Float32Array(64);
+    let canvas: Canvas | null = null;
+    let dragged = -1;
+    let tapAt = 0;
+
+    const toX = (v: number) => PAD + v * (W - 2 * PAD);
+    const toY = (v: number) => H - PAD - v * (H - 2 * PAD);
+    const points = (): Curve => store.settings.curves[store.curveChannel];
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+
+    function draw(): void {
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = "rgba(255,255,255,0.1)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 0; i <= 4; i++) {
+            ctx.moveTo(toX(i / 4), toY(0));
+            ctx.lineTo(toX(i / 4), toY(1));
+            ctx.moveTo(toX(0), toY(i / 4));
+            ctx.lineTo(toX(1), toY(i / 4));
+        }
+        ctx.stroke();
+        sampleCurve(points(), samples, 0, 1, samples.length);
+        ctx.strokeStyle = COLORS[store.curveChannel];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        samples.forEach((v, i) => i ? ctx.lineTo(toX(i / 63), toY(v)) : ctx.moveTo(toX(0), toY(v)));
+        ctx.stroke();
+        ctx.fillStyle = COLORS[store.curveChannel];
+        for (const [x, y] of points()) {
+            ctx.beginPath();
+            ctx.arc(toX(x), toY(y), 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    function at(event: { x: number; y: number }): [number, number] {
+        const d = host.value!.getDimensions();
+        return [clamp((event.x - d.aleft - PAD) / (W - 2 * PAD)), clamp((H - PAD - (event.y - d.atop)) / (H - 2 * PAD))];
+    }
+
+    function press(event: { x: number; y: number }): void {
+        const [x, y] = at(event), list = points(), channel = store.curveChannel;
+        let index = list.findIndex((p) => Math.hypot(toX(p[0]) - toX(x), toY(p[1]) - toY(y)) < 22);
+        const now = performance.now();
+        if (index > 0 && index < list.length - 1 && now - tapAt < 320) {
+            store.edit((s) => { s.curves[channel].splice(index, 1); });
+            store.commit("Curve");
+            tapAt = 0;
+            return;
+        }
+        tapAt = now;
+        if (index < 0 && list.length < 8 && list.every((p) => Math.abs(p[0] - x) > 0.03)) {
+            const added = list.findIndex((p) => p[0] > x);
+            if (added < 0) return;
+            store.edit((s) => { s.curves[channel].splice(added, 0, [x, y]); });
+            index = added;
+        }
+        dragged = index;
+    }
+
+    function move(event: { x: number; y: number }): void {
+        if (dragged < 0) return;
+        const [x, y] = at(event), list = points(), channel = store.curveChannel, i = dragged;
+        /* The ends only go up and down; the others stay between their neighbours */
+        const px = i == 0 ? 0 : i == list.length - 1 ? 1 : Math.min(list[i + 1][0] - 0.02, Math.max(list[i - 1][0] + 0.02, x));
+        store.edit((s) => { s.curves[channel][i] = [px, y]; });
+    }
+
+    function release(): void {
+        if (dragged < 0) return;
+        dragged = -1;
+        store.commit("Curve");
+    }
+
+    onMounted(() => {
+        canvas = new Canvas(W, H);
+        canvas.position = "relative";
+        canvas.left = 0;
+        canvas.top = 0;
+        (host.value as NidiumElement).add(canvas);
+        draw();
+    });
+    watch(() => store.revision + ":" + store.curveChannel, draw);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", release);
+    onUnmounted(() => {
+        window.removeEventListener?.("mousemove", move);
+        window.removeEventListener?.("mouseup", release);
+    });
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

@@ -1,0 +1,38 @@
+<!-- Every step, then copy, paste and presets. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-2">
+        <section ref="row" class="w-full h-[88px]">
+            <section class="flex flex-row w-[2920px] h-[88px] px-2 gap-2">
+                <section n-for="(step, i) in store.steps" :key="step.id" class="flex flex-col w-16 h-[88px] items-center gap-1" @click="store.jump(i)">
+                    <section :class="i == store.step ? 'w-16 h-16 p-0.5 rounded-xl bg-[#ffb547]' : 'w-16 h-16 p-0.5 rounded-xl bg-transparent'">
+                        <picture-thumb :name="'step:' + step.id" size="60"></picture-thumb>
+                    </section>
+                    <span :class="i == store.step ? 'w-16 text-center text-[10px] text-zinc-100 h-4' : 'w-16 text-center text-[10px] text-zinc-500 h-4'">{{ step.label }}</span>
+                </section>
+            </section>
+        </section>
+        <section class="flex flex-row w-full justify-center gap-2 h-11">
+            <ui-button size="sm" variant="outline" @press="store.copySettings()">Copy</ui-button>
+            <ui-button size="sm" variant="outline" @press="store.pasteSettings()">Paste</ui-button>
+            <ui-button size="sm" variant="outline" @press="store.savePreset()">Save preset</ui-button>
+            <ui-button size="sm" variant="ghost" @press="store.resetAll()">Reset</ui-button>
+        </section>
+        <section class="flex flex-row flex-wrap w-full justify-center gap-2 px-3">
+            <ui-button n-for="(p, i) in store.presets" :key="p.name" size="sm" variant="secondary" @press="store.applyPreset(i)">{{ p.name }}</ui-button>
+            <ui-button n-if="store.presets.length" size="sm" variant="ghost" @press="store.deletePreset(store.presets.length - 1)">Delete last</ui-button>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { scrollSideways } from "../editor/scroll.ts";
+    import { useStore } from "../store.ts";
+    const store = useStore();
+
+    const row = ref<NidiumElement | null>(null);
+    onMounted(() => scrollSideways(row.value));
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

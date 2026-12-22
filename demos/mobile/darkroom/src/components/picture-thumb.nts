@@ -1,0 +1,37 @@
+<!-- A small picture developed by the GPU: a gallery cover, a look, a step of the history. -->
+<template>
+    <section ref="host" class="w-full h-full rounded-lg bg-zinc-900"></section>
+</template>
+
+<script setup lang="ts">
+    import { thumbnails } from "../editor/thumbnails.ts";
+    import { useStore } from "../store.ts";
+
+    const props = defineProps({
+        name: { type: String, default: "" },
+        size: { type: Number, default: 72 }
+    });
+    const store = useStore();
+    const host = ref<NidiumElement | null>(null);
+    let canvas: Canvas | null = null;
+
+    function draw(): void {
+        if (!host.value) return;
+        const picture = thumbnails.get(props.name), size = props.size;
+        if (!canvas) {
+            canvas = new Canvas(size, size);
+            canvas.position = "relative";
+            canvas.left = 0;
+            canvas.top = 0;
+            (host.value as NidiumElement).add(canvas);
+        }
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, size, size);
+        if (picture) ctx.drawImage(picture, 0, 0, size, size);
+    }
+
+    onMounted(draw);
+    watch(() => [store.thumbs, props.name, props.size].join(), draw);
+</script>

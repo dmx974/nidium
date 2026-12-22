@@ -1,0 +1,45 @@
+<!-- The histogram counted on the GPU: red, green, blue and luminance. -->
+<template>
+    <section ref="host" class="w-24 h-10 rounded-md bg-black/55"></section>
+</template>
+
+<script setup lang="ts">
+    import { engine } from "../editor/controller.ts";
+
+    const host = ref<NidiumElement | null>(null);
+    const W = 96, H = 40;
+    const colors = ["rgba(255,80,70,0.55)", "rgba(70,220,110,0.5)", "rgba(80,140,255,0.55)", "rgba(255,255,255,0.35)"];
+    let canvas: Canvas | null = null;
+
+    function draw(bins: Uint32Array): void {
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, W, H);
+        /* The tallest bin but the two ends, which clipping would make huge */
+        let peak = 1;
+        for (let i = 0; i < bins.length; i++) if (i % 256 > 1 && i % 256 < 254) peak = Math.max(peak, bins[i]);
+        ctx.globalCompositeOperation = "lighter";
+        for (let c = 0; c < 4; c++) {
+            ctx.beginPath();
+            ctx.moveTo(4, H - 4);
+            for (let x = 0; x < 128; x++) {
+                const v = Math.max(bins[c * 256 + x * 2], bins[c * 256 + x * 2 + 1]);
+                ctx.lineTo(4 + x * (W - 8) / 127, H - 4 - Math.min(1, Math.sqrt(v / peak)) * (H - 10));
+            }
+            ctx.lineTo(W - 4, H - 4);
+            ctx.fillStyle = colors[c];
+            ctx.fill();
+        }
+        ctx.globalCompositeOperation = "source-over";
+    }
+
+    onMounted(async () => {
+        canvas = new Canvas(W, H);
+        canvas.position = "relative";
+        canvas.left = 0;
+        canvas.top = 0;
+        (host.value as NidiumElement).add(canvas);
+        (await engine()).session.onHistogram = draw;
+    });
+    onUnmounted(async () => { (await engine()).session.onHistogram = () => {}; });
+</script>

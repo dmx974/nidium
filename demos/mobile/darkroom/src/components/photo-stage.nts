@@ -1,0 +1,101 @@
+<!-- The picture: the GPU canvas, the handles over it, and the fingers. -->
+<template>
+    <section ref="host" class="w-full flex-1 bg-[#0b0b0c]" @mousedown="press($event)" @mouseup="mouseUp()"></section>
+</template>
+
+<script setup lang="ts">
+    import { engine } from "../editor/controller.ts";
+    import { Gestures } from "../editor/gestures.ts";
+    import { drawOverlay } from "../editor/overlay.ts";
+    import type { Marks } from "../editor/overlay.ts";
+    import type { Session } from "../editor/session.ts";
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const host = ref<NidiumElement | null>(null);
+    let session: Session | null = null;
+    let gestures: Gestures | null = null;
+    let overlay: Canvas | null = null;
+    let mouseDown = false;
+
+    const size = (): { w: number; h: number } => {
+        const d = host.value!.getDimensions();
+        return { w: Math.round(d.width || 0), h: Math.round(d.height || 0) };
+    };
+    const origin = () => host.value!.getDimensions();
+    const marks = (): Marks => ({
+        cropping: store.tool == "crop",
+        split: store.split && store.tool != "crop",
+        focus: store.tool == "blur" && store.settings.blur > 0,
+        mask: store.tool == "masks" ? store.mask : -1
+    });
+
+    function layer(): Canvas {
+        const canvas = new Canvas(16, 16);
+        canvas.position = "relative";
+        canvas.left = 0;
+        canvas.top = 0;
+        (host.value as NidiumElement).add(canvas);
+        return canvas;
+    }
+
+    function repaint(): void {
+        const frame = session?.frame;
+        if (!overlay || !frame) return;
+        const { w, h } = size();
+        if (overlay.width != w || overlay.height != h) {
+            overlay.width = w;
+            overlay.height = h;
+        }
+        drawOverlay(overlay.getContext("2d"), w, h, store.settings, frame, marks());
+    }
+
+    onMounted(async () => {
+        const e = await engine();
+        session = e.session;
+        const gpu = layer();
+        overlay = layer();
+        session.onFrame = repaint;
+        session.attach(gpu, size);
+        gestures = new Gestures(session, marks, size);
+    });
+
+    /* The mouse, and the first finger, which is also the mouse. A release is heard on the element too: a tap
+       can put both in one frame, where the window hears it first */
+    function press(event: { x: number; y: number }): void {
+        mouseDown = true;
+        gestures?.down(1, event.x - origin().aleft, event.y - origin().atop);
+    }
+    function mouseMove(event: { x: number; y: number }): void {
+        if (mouseDown) gestures?.move(1, event.x - origin().aleft, event.y - origin().atop);
+    }
+    function mouseUp(): void {
+        if (mouseDown) gestures?.up(1);
+        mouseDown = false;
+    }
+    /* The other fingers, only once the first one is on the picture */
+    function finger(e: NidiumFingerEvent): void {
+        if (!gestures || !gestures.busy || e.id == 1) return;
+        const x = e.x - origin().aleft, y = e.y - origin().atop;
+        if (e.phase == "start") gestures.down(e.id, x, y);
+        else if (e.phase == "move") gestures.move(e.id, x, y);
+        else gestures.up(e.id);
+    }
+
+    window.addEventListener("mousemove", mouseMove);
+    window.addEventListener("mouseup", mouseUp);
+    window.addEventListener("finger", finger);
+    onUnmounted(() => {
+        window.removeEventListener?.("mousemove", mouseMove);
+        window.removeEventListener?.("mouseup", mouseUp);
+        window.removeEventListener?.("finger", finger);
+        session?.detach();
+    });
+
+    /* The stage gets its new size at the next layout */
+    watch(() => [store.width, store.height, store.tool].join(), () => nextRender(() => session?.invalidate()));
+</script>
+
+<style>
+    ":host": { width: "100%", flexGrow: 1, flexShrink: 1 }
+</style>

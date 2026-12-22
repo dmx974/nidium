@@ -1,0 +1,26 @@
+<!-- Under the picture: histogram and clipping, the split, before and after. -->
+<template>
+    <section class="flex flex-row h-11 gap-1 items-center shrink-0">
+        <ui-button size="icon" :variant="store.scopes == 2 ? 'secondary' : 'ghost'" icon="ion-stats-bars" @press="scopes()"></ui-button>
+        <ui-button size="icon" :variant="store.split ? 'secondary' : 'ghost'" icon="ion-ios-pause-outline" @press="store.split = !store.split"></ui-button>
+        <ui-button size="icon" :variant="store.holding ? 'secondary' : 'ghost'" icon="ion-eye" @mousedown="hold(true)" @mouseup="hold(false)"></ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    function scopes(): void {
+        store.scopes = (store.scopes + 1) % 3;
+        store.say(["Histogram off", "Histogram", "Clipping: red burnt, blue crushed"][store.scopes]);
+    }
+    function hold(on: boolean): void { store.holding = on; }
+    const release = () => { if (store.holding) store.holding = false; };
+    window.addEventListener("mouseup", release);
+    onUnmounted(() => window.removeEventListener?.("mouseup", release));
+</script>
+
+<style>
+    ":host": { flexShrink: 0 }
+</style>

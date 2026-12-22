@@ -1,0 +1,60 @@
+<!-- Local adjustments: a brush or gradients, each with its own exposure, contrast, color. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-2">
+        <section n-if="store.settings.masks.length" class="flex flex-row w-full justify-center gap-1.5 h-11 items-center">
+            <ui-button n-for="(m, i) in store.settings.masks" :key="i" size="sm" :variant="i == store.mask ? 'secondary' : 'ghost'" @press="store.mask = i">{{ names[m.type] + ' ' + (i + 1) }}</ui-button>
+        </section>
+        <section class="flex flex-row w-full justify-center gap-2 h-11">
+            <ui-button size="sm" variant="outline" icon="ion-paintbrush" @press="store.addMask('brush')">Brush</ui-button>
+            <ui-button size="sm" variant="outline" icon="ion-plus" @press="store.addMask('linear')">Linear</ui-button>
+            <ui-button size="sm" variant="outline" icon="ion-plus" @press="store.addMask('radial')">Radial</ui-button>
+        </section>
+        <section n-if="current" class="flex flex-col w-full items-center gap-2">
+            <section class="flex flex-row w-full justify-center gap-1 h-[88px]">
+                <pk-knob n-for="k in knobs" :key="k.key" theme="glass" accent="#ffb547" size="46" :label="k.label" :min="-k.range" :max="k.range" :step="k.step" :decimals="k.step < 1 ? 2 : 0" defaultValue="0" bipolar="true" :value="current[k.key]" @input="set(k.key, $event.value)" @commit="store.commit('Mask ' + k.label)"></pk-knob>
+            </section>
+            <section class="flex flex-row w-full justify-center gap-2 h-11 items-center">
+                <ui-button n-if="current.type == 'brush'" size="sm" :variant="current.erase ? 'secondary' : 'ghost'" @press="erase()">Eraser</ui-button>
+                <ui-button size="sm" :variant="current.invert ? 'secondary' : 'ghost'" @press="invert()">Invert</ui-button>
+                <ui-button size="sm" :variant="store.showMask ? 'secondary' : 'ghost'" @press="store.showMask = !store.showMask">Show</ui-button>
+                <ui-button size="sm" variant="ghost" icon="ion-trash-b" @press="store.removeMask()">Delete</ui-button>
+            </section>
+            <pk-knob n-if="current.type == 'brush'" theme="glass" accent="#ffb547" size="46" label="Brush size" min="2" max="25" step="1" decimals="0" defaultValue="7" :value="Math.round(current.size * 100)" @input="set('size', $event.value / 100)"></pk-knob>
+        </section>
+        <span n-else class="w-full text-center text-xs text-zinc-500 h-10 pt-3">Add a mask to change only a part of the picture.</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import type { Mask } from "../model/settings.ts";
+    import { useStore } from "../store.ts";
+
+    type Amount = "exposure" | "contrast" | "saturation" | "temp";
+    const store = useStore();
+    const names = { brush: "Brush", linear: "Linear", radial: "Radial" };
+    const knobs: { key: Amount; label: string; range: number; step: number }[] = [
+        { key: "exposure", label: "Exposure", range: 3, step: 0.05 },
+        { key: "contrast", label: "Contrast", range: 100, step: 1 },
+        { key: "saturation", label: "Color", range: 100, step: 1 },
+        { key: "temp", label: "Warmth", range: 100, step: 1 }
+    ];
+    const current = computed((): Mask | null => store.settings.masks[store.mask] ?? null);
+
+    function set(key: Amount | "size", value: number): void {
+        const index = store.mask;
+        store.edit((s) => { s.masks[index][key] = value; });
+    }
+    function erase(): void {
+        const index = store.mask;
+        store.edit((s) => { s.masks[index].erase = !s.masks[index].erase; });
+    }
+    function invert(): void {
+        const index = store.mask;
+        store.edit((s) => { s.masks[index].invert = !s.masks[index].invert; });
+        store.commit("Mask inverted");
+    }
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

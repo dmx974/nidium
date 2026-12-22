@@ -1,0 +1,30 @@
+<!-- Tilt shift and lens blur. Drag the ring on the picture to say what stays sharp. -->
+<template>
+    <section class="flex flex-col w-full items-center gap-3">
+        <ui-tabs variant="pills" :value="store.settings.blur + ''" @input="store.set('blur', +$event.value, 'Focus')">
+            <ui-tab value="0" label="Off"></ui-tab>
+            <ui-tab value="1" label="Tilt shift"></ui-tab>
+            <ui-tab value="2" label="Lens"></ui-tab>
+        </ui-tabs>
+        <section n-if="store.settings.blur > 0" class="flex flex-row w-full justify-center gap-3 h-[96px]">
+            <pk-knob theme="glass" accent="#ffb547" size="52" label="Blur" min="0" max="100" step="1" decimals="0" defaultValue="50" :value="store.settings.blurAmount" @input="set('blurAmount', $event.value)" @commit="store.commit('Blur')"></pk-knob>
+            <pk-knob theme="glass" accent="#ffb547" size="52" label="Sharp area" min="0" max="100" step="1" decimals="0" defaultValue="30" :value="store.settings.blurSize" @input="set('blurSize', $event.value)" @commit="store.commit('Focus area')"></pk-knob>
+            <pk-knob n-if="store.settings.blur == 1" theme="glass" accent="#ffb547" size="52" label="Angle" min="-90" max="90" step="1" decimals="0" defaultValue="0" bipolar="true" :value="angle" @input="set('blurAngle', $event.value * Math.PI / 180)" @commit="store.commit('Focus angle')"></pk-knob>
+        </section>
+        <span n-else class="w-full text-center text-xs text-zinc-500 h-[96px] pt-6">The whole picture stays sharp.</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useStore } from "../store.ts";
+
+    const store = useStore();
+    const angle = computed((): number => Math.round(store.settings.blurAngle * 180 / Math.PI));
+    function set(key: "blurAmount" | "blurSize" | "blurAngle", value: number): void {
+        store.edit((s) => { s[key] = value; });
+    }
+</script>
+
+<style>
+    ":host": { width: "100%" }
+</style>

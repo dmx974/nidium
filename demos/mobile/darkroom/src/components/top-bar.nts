@@ -1,0 +1,31 @@
+<!-- Back, the title, undo, redo and export. The first 48 points stay free for the way home. -->
+<template>
+    <section class="flex flex-row items-center w-full h-12 pr-2 shrink-0">
+        <section class="w-12 h-11 shrink-0"></section>
+        <ui-button variant="ghost" size="icon" icon="ion-ios-arrow-back" @press="close()"></ui-button>
+        <section class="flex flex-col flex-1 h-10 justify-center">
+            <span class="text-[13px] font-semibold text-zinc-100 h-5">{{ title }}</span>
+            <span class="text-[10px] text-zinc-500 h-4">{{ subtitle }}</span>
+        </section>
+        <ui-button variant="ghost" size="icon" icon="ion-ios-undo" @press="store.undo()"></ui-button>
+        <ui-button variant="ghost" size="icon" icon="ion-ios-redo" @press="store.redo()"></ui-button>
+        <ui-button variant="secondary" size="sm" @press="emit('export')">Export</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { close } from "../editor/controller.ts";
+    import { useStore } from "../store.ts";
+
+    const emit = defineEmits(["export"]);
+    const store = useStore();
+    const title = computed((): string => store.photo?.title ?? "");
+    const subtitle = computed((): string => {
+        const p = store.photo;
+        return p ? (p.generated ? "generated" : "your file") + " - " + p.width + " x " + p.height : "";
+    });
+</script>
+
+<style>
+    ":host": { width: "100%", flexShrink: 0 }
+</style>
