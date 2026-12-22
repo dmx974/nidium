@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +32,7 @@ namespace AV {
     For a 3 s impulse at 48 kHz, the head and the tail cost 5 (blocks of 512)
     to 11 times (blocks of 128) less than the uniform partitions.
 */
-struct DSPConvolver::Kernel
+struct DSPConvolver::Impulse
 {
     /* The head */
     int parts    = 0;
@@ -68,9 +68,9 @@ struct DSPConvolver::Kernel
     /* 2P */
     float *tWork = nullptr;
 
-    Kernel *next = nullptr;
+    Impulse *next = nullptr;
 
-    ~Kernel()
+    ~Impulse()
     {
         free(re);
         free(im);
@@ -87,20 +87,18 @@ struct DSPConvolver::Kernel
         free(tWork);
     }
 
-    bool sameTail(const Kernel *o) const
+    bool sameTail(const Impulse *o) const
     {
         return tailParts > 0 && o->tailParts == tailParts && o->P == P && o->inputs == inputs
                && o->irCount == irCount;
     }
 };
 
-DSPConvolver::DSPConvolver(int in, int out, Audio *audio)
-    : AudioNodeDSP("convolver", in, out, audio)
+DSPConvolver::DSPConvolver(const DSP::Format &format)
+    : Kernel("convolver", format)
 {
-    if (in < 1 || in > NIDIUM_DSP_MAX_CHANNELS || (out != in && !(in == 1 && out == 2))) {
-        throw new AudioNodeException(
-            "the convolver needs as many inputs as outputs (1 to 8), or 1 input and 2 outputs");
-    }
+    const int in = format.in, out = format.out;
+
     m_PMix  = this->addParam("mix", 1, 0, 1);
     m_PGain = this->addParam("gain", 0, -60, 24);
 
@@ -112,7 +110,7 @@ DSPConvolver::DSPConvolver(int in, int out, Audio *audio)
     m_MainFFT.init(m_Block * 2);
 
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
-        m_In[ch]  = ch < in ? static_cast<float *>(calloc(m_Block * 2, sizeof(float))) : nullptr;
+        m_Heard[ch]   = ch < in ? static_cast<float *>(calloc(m_Block * 2, sizeof(float))) : nullptr;
         m_Wet[ch] = ch < out ? static_cast<float *>(calloc(m_Block, sizeof(float))) : nullptr;
         m_WetOld[ch] = ch < out ? static_cast<float *>(calloc(m_Block, sizeof(float))) : nullptr;
     }
@@ -124,10 +122,10 @@ DSPConvolver::DSPConvolver(int in, int out, Audio *audio)
 DSPConvolver::~DSPConvolver()
 {
     delete m_Next.exchange(nullptr);
-    delete m_Kernel;
+    delete m_Impulse;
     this->freeRetired();
     for (int ch = 0; ch < NIDIUM_DSP_MAX_CHANNELS; ch++) {
-        free(m_In[ch]);
+        free(m_Heard[ch]);
         free(m_Wet[ch]);
         free(m_WetOld[ch]);
     }
@@ -138,9 +136,9 @@ DSPConvolver::~DSPConvolver()
 
 void DSPConvolver::freeRetired()
 {
-    Kernel *k = m_Retired.exchange(nullptr);
+    Impulse *k = m_Retired.exchange(nullptr);
     while (k) {
-        Kernel *next = k->next;
+        Impulse *next = k->next;
         delete k;
         k = next;
     }
@@ -175,7 +173,7 @@ bool DSPConvolver::setImpulse(const float *const *channels, int count, size_t le
     this->freeRetired();
 
     const int B   = m_Block;
-    Kernel *k     = new Kernel();
+    Impulse *k = new Impulse();
     k->k          = TailBlocks(length, B);
     k->P          = k->k * B;
     size_t head   = k->k ? static_cast<size_t>(2 * k->P) : length;
@@ -250,7 +248,7 @@ bool DSPConvolver::setImpulse(const float *const *channels, int count, size_t le
 }
 
 /* To the main thread, which frees it (freeRetired()) */
-void DSPConvolver::retire(Kernel *k)
+void DSPConvolver::retire(Impulse *k)
 {
     k->next = m_Retired.load(std::memory_order_relaxed);
     while (!m_Retired.compare_exchange_weak(k->next, k)) {
@@ -258,13 +256,13 @@ void DSPConvolver::retire(Kernel *k)
 }
 
 /*
-    A new kernel gets the input already heard : the spectra of the delay lines
+    A new impulse gets the input already heard : the spectra of the delay lines
     don't depend on the impulse. The tail is taken over when it has the same
     shape (its partitions, the work of the period : the period being computed
     mixes the two impulses), and starts empty otherwise (the tail of what was
     heard before is then lost).
 */
-static void CarryOver(DSPConvolver::Kernel *old, DSPConvolver::Kernel *next)
+static void CarryOver(DSPConvolver::Impulse *old, DSPConvolver::Impulse *next)
 {
     if (old->inputs != next->inputs) {
         return;
@@ -283,7 +281,7 @@ static void CarryOver(DSPConvolver::Kernel *old, DSPConvolver::Kernel *next)
         }
     }
     if (next->sameTail(old)) {
-        /* The old kernel won't use them anymore : exchanged, not copied */
+        /* The old impulse won't use them anymore : exchanged, not copied */
         std::swap(next->tFdlRe, old->tFdlRe);
         std::swap(next->tFdlIm, old->tFdlIm);
         std::swap(next->tIn, old->tIn);
@@ -296,36 +294,36 @@ static void CarryOver(DSPConvolver::Kernel *old, DSPConvolver::Kernel *next)
     }
 }
 
-void DSPConvolver::beginBlock()
+void DSPConvolver::beginBlock(int frames)
 {
     const int B  = m_Block;
-    Kernel *old  = nullptr;
-    Kernel *next = m_Next.exchange(nullptr);
+    Impulse *old  = nullptr;
+    Impulse *next = m_Next.exchange(nullptr);
     if (next) {
-        old = m_Kernel;
+        old = m_Impulse;
         if (old) {
             CarryOver(old, next);
         }
-        m_Kernel = next;
+        m_Impulse = next;
     }
 
     for (int in = 0; in < m_InCount; in++) {
-        float *hist = m_In[in];
+        float *hist = m_Heard[in];
         memmove(hist, hist + B, B * sizeof(float));
-        memcpy(hist + B, m_Frames[in], B * sizeof(float));
+        memcpy(hist + B, m_Out[in], B * sizeof(float));
     }
 
-    if (!m_Kernel) {
+    if (!m_Impulse) {
         for (int out = 0; out < m_OutCount; out++) {
             memset(m_Wet[out], 0, B * sizeof(float));
         }
         return;
     }
 
-    this->convolve(m_Kernel, m_Wet);
+    this->convolve(m_Impulse, m_Wet);
 
     if (old) {
-        /* The old kernel's head fades into the new one's (the tail is the new one's) */
+        /* The old impulse's head fades into the new one's (the tail is the new one's) */
         this->convolve(old, m_WetOld);
         const float step = 1.f / B;
         for (int out = 0; out < m_OutCount; out++) {
@@ -338,8 +336,8 @@ void DSPConvolver::beginBlock()
         this->retire(old);
     }
 
-    if (m_Kernel->tailParts) {
-        this->tail(m_Kernel, m_Wet);
+    if (m_Impulse->tailParts) {
+        this->tail(m_Impulse, m_Wet);
     }
 }
 
@@ -361,7 +359,7 @@ static void MultiplyAdd(float *__restrict ar, float *__restrict ai, const float 
     }
 }
 
-void DSPConvolver::convolve(Kernel *k, float **wet)
+void DSPConvolver::convolve(Impulse *k, float **wet)
 {
     const int B     = m_Block;
     const int bins  = k->bins;
@@ -369,7 +367,7 @@ void DSPConvolver::convolve(Kernel *k, float **wet)
 
     for (int in = 0; in < m_InCount; in++) {
         size_t at = (static_cast<size_t>(in) * parts + k->fdlPos) * bins;
-        m_FFT.forward(m_In[in], k->fdlRe + at, k->fdlIm + at);
+        m_FFT.forward(m_Heard[in], k->fdlRe + at, k->fdlIm + at);
     }
 
     for (int out = 0; out < m_OutCount; out++) {
@@ -390,7 +388,7 @@ void DSPConvolver::convolve(Kernel *k, float **wet)
     k->fdlPos = (k->fdlPos + 1) % parts;
 }
 
-void DSPConvolver::tail(Kernel *k, float **wet)
+void DSPConvolver::tail(Impulse *k, float **wet)
 {
     const int B     = m_Block;
     const int P     = k->P;
@@ -413,7 +411,7 @@ void DSPConvolver::tail(Kernel *k, float **wet)
 
     /* This block of input, for the next period */
     for (int in = 0; in < m_InCount; in++) {
-        memcpy(k->tIn + static_cast<size_t>(in) * 2 * P + P + static_cast<size_t>(s) * B, m_In[in] + B,
+        memcpy(k->tIn + static_cast<size_t>(in) * 2 * P + P + static_cast<size_t>(s) * B, m_Heard[in] + B,
                B * sizeof(float));
     }
 
@@ -461,7 +459,7 @@ void DSPConvolver::render(int offset, int count)
 
     for (int out = 0; out < m_OutCount; out++) {
         const int in   = std::min(out, m_InCount - 1);
-        const float *x = m_In[in] + m_Block + offset;
+        const float *x = m_Heard[in] + m_Block + offset;
         float *buf     = this->frame(out, offset);
         const float *w = m_Wet[out] + offset;
         mx             = mix;

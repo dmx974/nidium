@@ -15,16 +15,32 @@
 namespace Nidium {
 namespace AV {
 
-static const int kHalf = AudioNodeInput::kTaps / 2;
+static const int kHalf = InputKernel::kTaps / 2;
 /* The correction of the clocks, at most */
 static const double kMaxAdjust = 0.005;
 
-AudioNodeInput::AudioNodeInput(int in, int out, Audio *audio)
-    : AudioNodeDSP("input", in, out, audio)
+// {{{ The node
+AudioNodeInput::AudioNodeInput(const DSP::Format &format, Audio *audio)
+    : AudioNodeDSP(new InputKernel(format, audio), format.in, format.out, audio)
 {
-    if (in != 0 || out < 1 || out > 2) {
-        throw new AudioNodeException("an input has no inputs and 1 or 2 outputs");
-    }
+    /* A source : the graph is walked from it */
+    m_Audio->addSource(this, true);
+}
+
+AudioNodeInput::~AudioNodeInput()
+{
+    /* The caller locked the queue (see ~AudioNode()) */
+    m_Audio->removeSource(this);
+}
+
+bool AudioNodeInput::isPlaying()
+{
+    return this->input()->device() != nullptr;
+}
+// }}}
+
+InputKernel::InputKernel(const DSP::Format &format, Audio *audio) : Kernel("input", format), m_Audio(audio)
+{
     m_PGain = this->addParam("gain", 0, -60, 24);
     m_PMode = this->addParam("mode", 0, 0, 3, 0);
 
@@ -40,26 +56,16 @@ AudioNodeInput::AudioNodeInput(int in, int out, Audio *audio)
 
     m_Block[0].assign(this->blockSize(), 0.f);
     m_Block[1].assign(this->blockSize(), 0.f);
-    m_Kernel.assign((kPhases + 1) * kTaps, 0.f);
-
-    /* A source : the graph is walked from it */
-    m_Audio->addSource(this, true);
+    m_Taps.assign((kPhases + 1) * kTaps, 0.f);
 }
 
-AudioNodeInput::~AudioNodeInput()
+InputKernel::~InputKernel()
 {
-    /* The caller locked the queue (see ~AudioNode()) */
-    m_Audio->removeSource(this);
     if (m_Device) {
         m_Device->removeReader(m_Reader);
         AudioInput::Release(m_Device);
         m_Device = nullptr;
     }
-}
-
-bool AudioNodeInput::isPlaying()
-{
-    return m_Device != nullptr;
 }
 
 // {{{ The resampler
@@ -83,11 +89,11 @@ static double BesselI0(double x)
     phase p is the weight of the frame (k - kHalf + 1) after the position,
     p / kPhases being the fraction of the position.
 */
-void AudioNodeInput::MakeKernel(std::vector<float> &kernel, double cutoff)
+void InputKernel::MakeTaps(std::vector<float> &taps, double cutoff)
 {
     const double beta = 9.0;
     const double i0b  = BesselI0(beta);
-    kernel.assign((kPhases + 1) * kTaps, 0.f);
+    taps.assign((kPhases + 1) * kTaps, 0.f);
     for (int p = 0; p <= kPhases; p++) {
         double frac = static_cast<double>(p) / kPhases;
         double sum  = 0;
@@ -102,14 +108,14 @@ void AudioNodeInput::MakeKernel(std::vector<float> &kernel, double cutoff)
             sum += h[k];
         }
         for (int k = 0; k < kTaps; k++) {
-            kernel[p * kTaps + k] = static_cast<float>(h[k] / sum);
+            taps[p * kTaps + k] = static_cast<float>(h[k] / sum);
         }
     }
 }
 // }}}
 
 // {{{ Main thread
-bool AudioNodeInput::open(const std::string &id, std::string *error)
+bool InputKernel::open(const std::string &id, std::string *error)
 {
     AudioInput *dev = AudioInput::Acquire(id, error);
     if (dev == nullptr) {
@@ -128,8 +134,8 @@ bool AudioNodeInput::open(const std::string &id, std::string *error)
     const double nominal   = dev->sampleRate() / graphRate;
     /* Down from the rate of the device : the band of the graph, else the whole band */
     const double cutoff = std::min(1.0, 1.0 / nominal) * 0.94;
-    std::vector<float> kernel;
-    MakeKernel(kernel, cutoff);
+    std::vector<float> taps;
+    MakeTaps(taps, cutoff);
 
     /*
         What waits in the ring, at the start of a block : the block, half a
@@ -151,7 +157,7 @@ bool AudioNodeInput::open(const std::string &id, std::string *error)
     m_Reader        = reader;
     m_ClockOn       = false;
     m_DllOn         = false;
-    m_Kernel.swap(kernel);
+    m_Taps.swap(taps);
     m_Nominal = nominal;
     m_Target  = target;
     m_BaseTarget = target;
@@ -176,7 +182,7 @@ bool AudioNodeInput::open(const std::string &id, std::string *error)
     return true;
 }
 
-void AudioNodeInput::close()
+void InputKernel::close()
 {
     m_Audio->lockQueue();
     AudioInput *old = m_Device;
@@ -192,7 +198,7 @@ void AudioNodeInput::close()
 // }}}
 
 // {{{ Audio thread
-void AudioNodeInput::restart()
+void InputKernel::restart()
 {
     m_State   = kPriming;
     m_ClockOn = false;
@@ -200,17 +206,14 @@ void AudioNodeInput::restart()
     m_FillAvg = m_Target;
 }
 
-void AudioNodeInput::beginBlock()
+void InputKernel::beginBlock(int n)
 {
-    const int n = this->blockSize();
-    float *L    = m_Block[0].data();
-    float *R    = m_Block[1].data();
+    float *L = m_Block[0].data();
+    float *R = m_Block[1].data();
 
     /* Bypassed, render() isn't called : silence (the device is still read) */
     for (int ch = 0; ch < m_OutCount; ch++) {
-        if (m_Frames[ch]) {
-            memset(m_Frames[ch], 0, n * sizeof(float));
-        }
+        memset(m_Out[ch], 0, n * sizeof(float));
     }
 
     AudioInput *dev = m_Device;
@@ -383,15 +386,15 @@ void AudioNodeInput::beginBlock()
         return;
     }
 
-    const float *kernel = m_Kernel.data();
-    const int fadeLen   = static_cast<int>(this->sampleRate() * 0.005);
+    const float *taps = m_Taps.data();
+    const int fadeLen = static_cast<int>(this->sampleRate() * 0.005);
     double pos          = m_Pos;
     for (int i = 0; i < n; i++) {
         const int ip       = static_cast<int>(pos);
         const double phase = (pos - ip) * kPhases;
         const int p0       = static_cast<int>(phase);
         const float w      = static_cast<float>(phase - p0);
-        const float *k0    = kernel + p0 * kTaps;
+        const float *k0    = taps + p0 * kTaps;
         const float *k1    = k0 + kTaps;
         float sl = 0, sr = 0;
         const int first = ip - kHalf + 1;
@@ -427,7 +430,7 @@ void AudioNodeInput::beginBlock()
     this->setMeter(m_MGlitches, static_cast<float>(dev->glitches()));
 }
 
-void AudioNodeInput::render(int offset, int count)
+void InputKernel::render(int offset, int count)
 {
     Param &gain    = m_Params[m_PGain];
     const int mode = static_cast<int>(m_Params[m_PMode].cur + 0.5f);

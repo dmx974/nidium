@@ -9,7 +9,7 @@
 #include <string.h>
 #include <vector>
 
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 #include "Binding/JSUtils.h"
 
 using namespace Nidium::AV;
@@ -17,26 +17,17 @@ using namespace Nidium::AV;
 namespace Nidium {
 namespace Binding {
 
-static const char *kTypes[] = { "eq",      "filter",     "svf",       "biquad",   "ladder",
-                                "compressor", "limiter", "chorus",    "flanger",  "ensemble",
-                                "phaser",  "fdn-reverb", "convolver", "analyser", "stereo-delay",
-                                "tape-delay", "saturator", "bitcrusher", "input", nullptr };
-
 bool JSAudioNodeDSP::IsType(const char *type)
 {
-    for (int i = 0; kTypes[i]; i++) {
-        if (strcmp(kTypes[i], type) == 0) {
-            return true;
-        }
-    }
-    return false;
+    return AudioNodeDSP::HasType(type);
 }
 
 JSAudioNodeDSP::JSAudioNodeDSP(v8::Isolate *cx, AudioNodeDSP *node)
 {
     m_Node = node;
-    for (int i = 0; i < node->getParamCount(); i++) {
-        m_Values[i] = node->getParam(i).def;
+    const DSP::ParamSet &params = node->kernel()->params();
+    for (int i = 0; i < params.count(); i++) {
+        m_Values[i] = params[i].def;
     }
     this->createObject<JSAudioNodeDSP>(cx);
 }
@@ -52,9 +43,9 @@ int JSAudioNodeDSP::param(v8::Isolate *cx, v8::Local<v8::Value> name)
         return -1;
     }
     JSAutoByteString cname(cx, str);
-    int idx = this->dsp()->findParam(cname.ptr());
+    int idx = this->kernel()->params().find(cname.ptr());
     if (idx < 0) {
-        JSUtils::ReportError(cx, "%s has no parameter \"%s\"", this->dsp()->getType(),
+        JSUtils::ReportError(cx, "%s has no parameter \"%s\"", this->kernel()->getType(),
                            cname.ptr());
     }
     return idx;
@@ -65,8 +56,8 @@ bool JSAudioNodeDSP::value(v8::Isolate *cx, int param, v8::Local<v8::Value> v, f
     if (v->IsString()) {
         v8::Local<v8::String> str = v.As<v8::String>();
         JSAutoByteString cstr(cx, str);
-        const char *pname = this->dsp()->getParam(param).name;
-        int type          = this->dsp()->valueFromName(param, cstr.ptr());
+        const char *pname = this->kernel()->params()[param].name;
+        int type          = this->kernel()->valueFromName(param, cstr.ptr());
         if (type < 0) {
             JSUtils::ReportError(cx, "Invalid value \"%s\" for %s", cstr.ptr(), pname);
             return false;
@@ -83,10 +74,10 @@ bool JSAudioNodeDSP::value(v8::Isolate *cx, int param, v8::Local<v8::Value> v, f
         return false;
     }
     if (!std::isfinite(d)) {
-        JSUtils::ReportError(cx, "The value of %s isn't finite", this->dsp()->getParam(param).name);
+        JSUtils::ReportError(cx, "The value of %s isn't finite", this->kernel()->params()[param].name);
         return false;
     }
-    const AudioNodeDSP::Param &p = this->dsp()->getParam(param);
+    const DSP::Param &p = this->kernel()->params()[param];
     *out = static_cast<float>(std::min<double>(p.max, std::max<double>(p.min, d)));
     return true;
 }
@@ -124,7 +115,7 @@ bool JSAudioNodeDSP::JS_set(v8::Isolate *cx, JSCallArgs &args)
                 return false;
             }
             m_Values[idx] = v;
-            this->dsp()->pushEvent(idx, AudioNodeDSP::kEvent_Set, v, now, now);
+            this->kernel()->params().push(idx, DSP::ParamSet::kEvent_Set, v, now, now);
         }
         args.rval().setUndefined();
         return true;
@@ -140,7 +131,7 @@ bool JSAudioNodeDSP::JS_set(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
     m_Values[idx] = v;
-    if (!this->dsp()->pushEvent(idx, AudioNodeDSP::kEvent_Set, v, now, now)) {
+    if (!this->kernel()->params().push(idx, DSP::ParamSet::kEvent_Set, v, now, now)) {
         JSUtils::ReportError(cx, "Too many events waiting for the audio thread");
         return false;
     }
@@ -148,7 +139,7 @@ bool JSAudioNodeDSP::JS_set(v8::Isolate *cx, JSCallArgs &args)
     return true;
 }
 
-bool JSAudioNodeDSP::event(v8::Isolate *cx, JSCallArgs &args, AudioNodeDSP::EventType type)
+bool JSAudioNodeDSP::event(v8::Isolate *cx, JSCallArgs &args, DSP::ParamSet::EventType type)
 {
     if (args.length() < 3) {
         JSUtils::ReportError(cx, "Expected (name, value, time)");
@@ -169,11 +160,11 @@ bool JSAudioNodeDSP::event(v8::Isolate *cx, JSCallArgs &args, AudioNodeDSP::Even
     int64_t from      = start >= 0 ? ToSamples(audio, start) : now;
 
     bool ok;
-    if (type == AudioNodeDSP::kEvent_Ramp) {
+    if (type == DSP::ParamSet::kEvent_Ramp) {
         /* From |from| (now by default) to |at| */
-        ok = this->dsp()->pushEvent(idx, type, v, std::max(from, now), at);
+        ok = this->kernel()->params().push(idx, type, v, std::max(from, now), at);
     } else {
-        ok = this->dsp()->pushEvent(idx, type, v, at, at);
+        ok = this->kernel()->params().push(idx, type, v, at, at);
     }
     if (!ok) {
         JSUtils::ReportError(cx, "Too many events waiting for the audio thread");
@@ -187,13 +178,13 @@ bool JSAudioNodeDSP::event(v8::Isolate *cx, JSCallArgs &args, AudioNodeDSP::Even
 /* setAt(name, value, time) : the value exactly at |time| (seconds, see currentTime) */
 bool JSAudioNodeDSP::JS_setAt(v8::Isolate *cx, JSCallArgs &args)
 {
-    return this->event(cx, args, AudioNodeDSP::kEvent_SetAt);
+    return this->event(cx, args, DSP::ParamSet::kEvent_SetAt);
 }
 
 /* rampTo(name, value, endTime[, startTime]) : a linear ramp */
 bool JSAudioNodeDSP::JS_rampTo(v8::Isolate *cx, JSCallArgs &args)
 {
-    return this->event(cx, args, AudioNodeDSP::kEvent_Ramp);
+    return this->event(cx, args, DSP::ParamSet::kEvent_Ramp);
 }
 
 /* cancel(name) : the events of the parameter not applied yet are dropped */
@@ -208,7 +199,7 @@ bool JSAudioNodeDSP::JS_cancel(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
     const int64_t now = m_Node->m_Audio->getSampleTime();
-    this->dsp()->pushEvent(idx, AudioNodeDSP::kEvent_Cancel, 0, now, now);
+    this->kernel()->params().push(idx, DSP::ParamSet::kEvent_Cancel, 0, now, now);
     args.rval().setUndefined();
     return true;
 }
@@ -235,13 +226,13 @@ bool JSAudioNodeDSP::JS_params(v8::Isolate *cx, JSCallArgs &args)
         JSUtils::ReportError(cx, "The node was released");
         return false;
     }
-    AudioNodeDSP *node = this->dsp();
+    const DSP::ParamSet &params = this->kernel()->params();
     v8::Local<v8::Object> arr = JSUtils::NewArray(cx, 0);
     if (arr.IsEmpty()) {
         return false;
     }
-    for (int i = 0; i < node->getParamCount(); i++) {
-        const AudioNodeDSP::Param &p = node->getParam(i);
+    for (int i = 0; i < params.count(); i++) {
+        const DSP::Param &p = params[i];
         v8::Local<v8::Object> o = JSUtils::NewObject(cx);
         v8::Local<v8::String> name = JSUtils::NewString(cx, p.name);
         if (o.IsEmpty() || name.IsEmpty()) {
@@ -275,12 +266,12 @@ bool JSAudioNodeDSP::JS_meter(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
     JSAutoByteString cname(cx, str);
-    int idx = this->dsp()->findMeter(cname.ptr());
+    int idx = this->kernel()->findMeter(cname.ptr());
     if (idx < 0) {
-        JSUtils::ReportError(cx, "%s has no meter \"%s\"", this->dsp()->getType(), cname.ptr());
+        JSUtils::ReportError(cx, "%s has no meter \"%s\"", this->kernel()->getType(), cname.ptr());
         return false;
     }
-    args.rval().setNumber(this->dsp()->getMeter(idx));
+    args.rval().setNumber(this->kernel()->getMeter(idx));
     return true;
 }
 
@@ -294,10 +285,10 @@ bool JSAudioNodeDSP::JSGetter_meters(v8::Isolate *cx, JSRval vp)
     if (o.IsEmpty()) {
         return false;
     }
-    AudioNodeDSP *node = this->dsp();
-    for (int i = 0; i < node->getMeterCount(); i++) {
-        v8::Local<v8::Value> v = v8::Number::New(cx, node->getMeter(i));
-        if (!JSUtils::SetProperty(cx, o, node->getMeterName(i), v)) {
+    const DSP::Kernel *kernel = this->kernel();
+    for (int i = 0; i < kernel->getMeterCount(); i++) {
+        v8::Local<v8::Value> v = v8::Number::New(cx, kernel->getMeter(i));
+        if (!JSUtils::SetProperty(cx, o, kernel->getMeterName(i), v)) {
             return false;
         }
     }
@@ -311,7 +302,7 @@ bool JSAudioNodeDSP::JSGetter_type(v8::Isolate *cx, JSRval vp)
         vp.setNull();
         return true;
     }
-    v8::Local<v8::String> str = JSUtils::NewString(cx, this->dsp()->getType());
+    v8::Local<v8::String> str = JSUtils::NewString(cx, this->kernel()->getType());
     if (str.IsEmpty()) {
         return false;
     }
@@ -325,7 +316,7 @@ bool JSAudioNodeDSP::JSGetter_type(v8::Isolate *cx, JSRval vp)
 */
 bool JSAudioNodeDSP::JS_setImpulse(v8::Isolate *cx, JSCallArgs &args)
 {
-    if (!m_Node || strcmp(this->dsp()->getType(), "convolver") != 0) {
+    if (!m_Node || strcmp(this->kernel()->getType(), "convolver") != 0) {
         JSUtils::ReportError(cx, "setImpulse() is a method of the convolver");
         return false;
     }
@@ -389,7 +380,7 @@ bool JSAudioNodeDSP::JS_setImpulse(v8::Isolate *cx, JSCallArgs &args)
         ptrs.push_back(copies[i].data());
     }
 
-    DSPConvolver *conv = static_cast<DSPConvolver *>(this->dsp());
+    DSPConvolver *conv = static_cast<DSPConvolver *>(this->kernel());
     if (!conv->setImpulse(ptrs.data(), static_cast<int>(ptrs.size()), length)) {
         JSUtils::ReportError(cx, "Failed to set the impulse");
         return false;
@@ -398,13 +389,13 @@ bool JSAudioNodeDSP::JS_setImpulse(v8::Isolate *cx, JSCallArgs &args)
     return true;
 }
 
-static DSPAnalyser *Analyser(v8::Isolate *cx, AudioNodeDSP *node, const char *method)
+static DSPAnalyser *Analyser(v8::Isolate *cx, DSP::Kernel *kernel, const char *method)
 {
-    if (!node || strcmp(node->getType(), "analyser") != 0) {
+    if (!kernel || strcmp(kernel->getType(), "analyser") != 0) {
         JSUtils::ReportError(cx, "%s() is a method of the analyser", method);
         return nullptr;
     }
-    return static_cast<DSPAnalyser *>(node);
+    return static_cast<DSPAnalyser *>(kernel);
 }
 
 /*
@@ -414,7 +405,7 @@ static DSPAnalyser *Analyser(v8::Isolate *cx, AudioNodeDSP *node, const char *me
 */
 bool JSAudioNodeDSP::JS_getSpectrum(v8::Isolate *cx, JSCallArgs &args)
 {
-    DSPAnalyser *an = Analyser(cx, m_Node ? this->dsp() : nullptr, "getSpectrum");
+    DSPAnalyser *an = Analyser(cx, this->kernel(), "getSpectrum");
     if (!an) {
         return false;
     }
@@ -449,7 +440,7 @@ bool JSAudioNodeDSP::JS_getSpectrum(v8::Isolate *cx, JSCallArgs &args)
 /* getScope(Float32Array[, channel = -1[, trigger = true]]) : the last samples */
 bool JSAudioNodeDSP::JS_getScope(v8::Isolate *cx, JSCallArgs &args)
 {
-    DSPAnalyser *an = Analyser(cx, m_Node ? this->dsp() : nullptr, "getScope");
+    DSPAnalyser *an = Analyser(cx, this->kernel(), "getScope");
     if (!an) {
         return false;
     }
@@ -483,7 +474,7 @@ bool JSAudioNodeDSP::JS_getScope(v8::Isolate *cx, JSCallArgs &args)
 /* resetLoudness() : the integrated loudness starts again */
 bool JSAudioNodeDSP::JS_resetLoudness(v8::Isolate *cx, JSCallArgs &args)
 {
-    DSPAnalyser *an = Analyser(cx, m_Node ? this->dsp() : nullptr, "resetLoudness");
+    DSPAnalyser *an = Analyser(cx, this->kernel(), "resetLoudness");
     if (!an) {
         return false;
     }

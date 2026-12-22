@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -14,13 +14,10 @@ namespace AV {
 static const double kTwoPi = 6.28318530717958647692;
 static const float kLufsFloor = -70.f;
 
-DSPAnalyser::DSPAnalyser(int in, int out, Audio *audio)
-    : AudioNodeDSP("analyser", in, out, audio)
+DSPAnalyser::DSPAnalyser(const DSP::Format &format)
+    : Kernel("analyser", format)
 {
-    if (in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS) {
-        throw new AudioNodeException("the analyser needs as many inputs as outputs (1 to 8)");
-    }
-    m_Channels = in;
+    m_Channels = format.in;
 
     m_MPeak        = this->addMeter("peak");
     m_MRms         = this->addMeter("rms");
@@ -73,9 +70,8 @@ static inline float Loudness(double meanSquare)
     return meanSquare > 0 ? static_cast<float>(-0.691 + 10 * log10(meanSquare)) : -200.f;
 }
 
-void DSPAnalyser::beginBlock()
+void DSPAnalyser::beginBlock(int n)
 {
-    const int n        = this->blockSize();
     const uint64_t w   = m_Written.load(std::memory_order_relaxed);
     const int at       = static_cast<int>(w % kHistory);
 
@@ -92,7 +88,7 @@ void DSPAnalyser::beginBlock()
     double sumSq = 0, lr = 0, ll = 0, rr = 0;
 
     for (int ch = 0; ch < m_Channels; ch++) {
-        const float *buf = m_Frames[ch];
+        const float *buf = m_Out[ch];
         float *hist      = m_History[ch];
         if (at + n <= kHistory) {
             memcpy(hist + at, buf, n * sizeof(float));
@@ -120,7 +116,7 @@ void DSPAnalyser::beginBlock()
     m_Written.store(w + n, std::memory_order_release);
 
     if (m_Channels >= 2) {
-        const float *l = m_Frames[0], *r = m_Frames[1];
+        const float *l = m_Out[0], *r = m_Out[1];
         for (int i = 0; i < n; i++) {
             lr += l[i] * r[i];
             ll += l[i] * l[i];
@@ -143,7 +139,7 @@ void DSPAnalyser::beginBlock()
     for (int i = 0; i < n; i++) {
         double z = 0;
         for (int ch = 0; ch < std::min(m_Channels, 2); ch++) {
-            float v = m_KState[ch][0].tick(m_KShelf, m_Frames[ch][i]);
+            float v = m_KState[ch][0].tick(m_KShelf, m_Out[ch][i]);
             v       = m_KState[ch][1].tick(m_KHigh, v);
             z += v * v;
         }

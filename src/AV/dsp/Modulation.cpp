@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -16,21 +16,12 @@ static const double kTwoPi = 6.28318530717958647692;
 /* Longest delay of a voice (base + depth), seconds */
 static const double kMaxChorusDelay = 0.08;
 
-static void CheckChannels(int in, int out)
-{
-    if (in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS) {
-        throw new AudioNodeException("this node needs as many inputs as outputs (1 to 8)");
-    }
-}
-
 // {{{ DSPChorus
-DSPChorus::DSPChorus(Kind kind, int in, int out, Audio *audio)
-    : AudioNodeDSP(kind == kFlanger ? "flanger" : (kind == kEnsemble ? "ensemble" : "chorus"),
-                   in, out, audio),
+DSPChorus::DSPChorus(Kind kind, const DSP::Format &format)
+    : Kernel(kind == kFlanger ? "flanger" : (kind == kEnsemble ? "ensemble" : "chorus"), format),
       m_Kind(kind)
 {
-    CheckChannels(in, out);
-    m_Channels = in;
+    m_Channels = format.in;
 
     switch (kind) {
         case kChorus:
@@ -163,11 +154,10 @@ void DSPChorus::render(int offset, int count)
 // }}}
 
 // {{{ DSPPhaser
-DSPPhaser::DSPPhaser(int in, int out, Audio *audio)
-    : AudioNodeDSP("phaser", in, out, audio)
+DSPPhaser::DSPPhaser(const DSP::Format &format)
+    : Kernel("phaser", format)
 {
-    CheckChannels(in, out);
-    m_Channels  = in;
+    m_Channels  = format.in;
     m_PRate     = this->addParam("rate", 0.3f, 0.01f, 20);
     m_PDepth    = this->addParam("depth", 0.7f, 0, 1);
     m_PFreq     = this->addParam("freq", 800, 20, 16000);

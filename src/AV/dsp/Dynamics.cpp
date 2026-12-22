@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -14,14 +14,10 @@ namespace AV {
 /* Longest lookahead, in seconds */
 static const double kMaxLookahead = 0.02;
 
-DSPDynamics::DSPDynamics(bool limiter, int in, int out, Audio *audio)
-    : AudioNodeDSP(limiter ? "limiter" : "compressor", in, out, audio), m_Limiter(limiter)
+DSPDynamics::DSPDynamics(bool limiter, const DSP::Format &format)
+    : Kernel(limiter ? "limiter" : "compressor", format), m_Limiter(limiter)
 {
-    if (out < 1 || out > NIDIUM_DSP_MAX_CHANNELS || (in != out && in != out * 2)) {
-        throw new AudioNodeException(
-            "needs as many inputs as outputs, or twice (the second half is the sidechain)");
-    }
-    m_Channels = out;
+    m_Channels = format.out;
 
     m_PThreshold = this->addParam("threshold", limiter ? -1 : -18, -80, 0);
     m_PRatio     = this->addParam("ratio", 4, 1, 100);
@@ -31,7 +27,7 @@ DSPDynamics::DSPDynamics(bool limiter, int in, int out, Audio *audio)
     m_PMakeup    = this->addParam("makeup", 0, -24, 48);
     m_PLookahead = this->addParam("lookahead", limiter ? 5 : 0, 0, kMaxLookahead * 1000, 0);
     m_PMix       = this->addParam("mix", 1, 0, 1);
-    m_PSidechain = this->addParam("sidechain", in == out * 2 ? 1 : 0, 0, 1, 0);
+    m_PSidechain = this->addParam("sidechain", format.in == format.out * 2 ? 1 : 0, 0, 1, 0);
     /* The limiter : its ceiling is the threshold */
     m_PCeiling = m_PThreshold;
 
@@ -109,7 +105,8 @@ void DSPDynamics::renderCompressor(int offset, int count)
     const double sr     = this->sampleRate();
     const int la        = this->lookahead();
     const bool sidechain = m_InCount == m_Channels * 2 && m_Params[m_PSidechain].cur >= 0.5f;
-    const int detect    = sidechain ? m_Channels : 0;
+    /* What is measured : the second half of the inputs, or what is processed */
+    const float *const *detect = sidechain ? m_In + m_Channels : m_Out;
 
     Param &threshold = m_Params[m_PThreshold], &ratio = m_Params[m_PRatio],
           &knee = m_Params[m_PKnee], &makeup = m_Params[m_PMakeup], &mix = m_Params[m_PMix];
@@ -120,7 +117,7 @@ void DSPDynamics::renderCompressor(int offset, int count)
         /* The level : the loudest channel of the detector */
         float level = 0;
         for (int ch = 0; ch < m_Channels; ch++) {
-            level = std::max(level, fabsf(m_Frames[detect + ch][offset + i]));
+            level = std::max(level, fabsf(detect[ch][offset + i]));
         }
         const float db = DSP::GainToDb(level);
 
@@ -149,7 +146,7 @@ void DSPDynamics::renderCompressor(int offset, int count)
         const float m    = mix.next();
 
         for (int ch = 0; ch < m_Channels; ch++) {
-            float &s = m_Frames[ch][offset + i];
+            float &s = m_Out[ch][offset + i];
             float x  = s;
             if (la > 0) {
                 float *d          = m_Delay[ch];
@@ -185,7 +182,7 @@ void DSPDynamics::renderLimiter(int offset, int count)
     const int win   = la + 1;
     const int size  = m_DelaySize;
     const bool sidechain = m_InCount == m_Channels * 2 && m_Params[m_PSidechain].cur >= 0.5f;
-    const int detect     = sidechain ? m_Channels : 0;
+    const float *const *detect = sidechain ? m_In + m_Channels : m_Out;
     /* True peak : the detection is late by the FIR, the audio is delayed as much more */
     const bool tp    = m_Params[m_PTruePeak].cur >= 0.5f;
     const int delay  = la + (tp ? DSP::TruePeak::kDelay : 0);
@@ -211,11 +208,11 @@ void DSPDynamics::renderLimiter(int offset, int count)
         float level = 0;
         if (tp) {
             for (int ch = 0; ch < m_Channels; ch++) {
-                level = std::max(level, m_TPIn[ch].push(m_Frames[detect + ch][offset + i] * mk));
+                level = std::max(level, m_TPIn[ch].push(detect[ch][offset + i] * mk));
             }
         } else {
             for (int ch = 0; ch < m_Channels; ch++) {
-                level = std::max(level, fabsf(m_Frames[detect + ch][offset + i]) * mk);
+                level = std::max(level, fabsf(detect[ch][offset + i]) * mk);
             }
         }
         const float need = level > ceil ? ceil / level : 1.f;
@@ -270,7 +267,7 @@ void DSPDynamics::renderLimiter(int offset, int count)
 
         for (int ch = 0; ch < m_Channels; ch++) {
             float *d      = m_Delay[ch];
-            d[m_DelayPos] = m_Frames[ch][offset + i];
+            d[m_DelayPos] = m_Out[ch][offset + i];
             int rpos      = m_DelayPos - delay;
             if (rpos < 0) rpos += size;
             const float x = d[rpos] * mk;
@@ -278,7 +275,7 @@ void DSPDynamics::renderLimiter(int offset, int count)
             /* Rounding of the average : never over the ceiling */
             y                         = std::min(std::max(y, -ceil), ceil);
             const float o             = x + (y - x) * m;
-            m_Frames[ch][offset + i] = o;
+            m_Out[ch][offset + i] = o;
             /* The meter : the true peak of the output, in both modes */
             m_MaxTruePeak = std::max(m_MaxTruePeak, m_TPOut[ch].push(o));
         }

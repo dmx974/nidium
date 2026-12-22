@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -25,13 +25,9 @@ static inline float SizeScale(float size)
 }
 static const int kModDepth = 16;
 
-DSPReverb::DSPReverb(int in, int out, Audio *audio)
-    : AudioNodeDSP("fdn-reverb", in, out, audio)
+DSPReverb::DSPReverb(const DSP::Format &format)
+    : Kernel("fdn-reverb", format)
 {
-    if ((in != 1 && in != 2) || out != 2) {
-        throw new AudioNodeException("the reverb has 1 or 2 inputs and 2 outputs");
-    }
-
     m_PDecay      = this->addParam("decay", 2.5f, 0.1f, 60);
     m_PSize       = this->addParam("size", 0.5f, 0, 1, 50);
     m_PDamping    = this->addParam("damping", 6000, 200, 20000);

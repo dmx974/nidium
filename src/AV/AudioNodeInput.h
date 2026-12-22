@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "AV/dsp/DSPNode.h"
+#include "AV/AudioNodeDSP.h"
 
 namespace Nidium {
 namespace AV {
@@ -44,12 +44,15 @@ class AudioInput;
     much the fill moved over the last second, before the loop averages it).
     Several nodes can play the same device (8 at most), each one reads it at
     its own position.
+
+    This is the kernel of the node. It isn't one of AV/dsp : it follows the
+    clocks of the graph and of its output (Audio).
 */
-class AudioNodeInput : public AudioNodeDSP
+class InputKernel : public DSP::Kernel
 {
 public:
-    AudioNodeInput(int in, int out, Audio *audio);
-    ~AudioNodeInput();
+    InputKernel(const DSP::Format &format, Audio *audio);
+    ~InputKernel();
 
     /* Main thread : plays the device |id| (see AudioInput::Acquire()), or nothing */
     bool open(const std::string &id, std::string *error);
@@ -59,20 +62,15 @@ public:
         return m_Device;
     }
 
-    bool isPlaying() override;
-    bool isReady() override
-    {
-        return true;
-    }
-
     static const int kTaps   = 48;
     static const int kPhases = 256;
 
 protected:
-    void beginBlock() override;
+    void beginBlock(int frames) override;
     void render(int offset, int count) override;
 
 private:
+    Audio *m_Audio;
     int m_PGain, m_PMode;
     int m_MLatency, m_MDrift, m_MFill, m_MUnderruns, m_MOverruns, m_MResyncs, m_MGlitches, m_MRate, m_MJitter;
 
@@ -81,7 +79,7 @@ private:
     /* The reader of the node in the ring of m_Device */
     int m_Reader = -1;
     /* (kPhases + 1) * kTaps coefficients for the ratio of m_Device */
-    std::vector<float> m_Kernel;
+    std::vector<float> m_Taps;
     double m_Nominal = 1;
     double m_Target  = 0;
     /* The target when the device was opened (underruns raise m_Target) */
@@ -115,7 +113,25 @@ private:
     std::vector<float> m_Block[2];
 
     void restart();
-    static void MakeKernel(std::vector<float> &kernel, double cutoff);
+    static void MakeTaps(std::vector<float> &taps, double cutoff);
+};
+
+class AudioNodeInput : public AudioNodeDSP
+{
+public:
+    AudioNodeInput(const DSP::Format &format, Audio *audio);
+    ~AudioNodeInput();
+
+    InputKernel *input() const
+    {
+        return static_cast<InputKernel *>(this->kernel());
+    }
+
+    bool isPlaying() override;
+    bool isReady() override
+    {
+        return true;
+    }
 };
 
 } // namespace AV

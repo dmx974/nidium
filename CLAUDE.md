@@ -330,7 +330,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (169 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (174 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -873,6 +873,18 @@ Other tools:
   `Audio::m_FramesQueued`), and `Audio::getHeardFrame()` tells which of these frames is heard, from what the
   callback of the device took, when, and the latency of the device. It moves with the time (counting what waits
   in the buffers moved by steps of 10 ms). A source that doesn't play is where it will go on from.
+  The effects (`"eq"`, `"compressor"`, `"convolver"`...) are kernels (`AV/dsp`, since 2026-12-22): a
+  `DSP::Kernel` computes channels of samples (`process(in, out, frames, time)`), and what sets it is a
+  `DSP::ParamSet`, its parameters with the ring of events another thread pushes, each applied at its sample.
+  They are the `nidiumdsp` library, which links nothing: no graph, no engine, no device there, so that they run
+  offline, in a test, or in another engine than the graph. `AudioNodeDSP` is a kernel in the graph, and
+  `JSAudioNodeDSP` its parameters and its meters in JS. The `"input"` node has its kernel with it
+  (`InputKernel`, `AudioNodeInput.cpp`: it follows the clocks of the graph and of its output). A new effect is a
+  class in `AV/dsp/Kernels.h` and a line of `kTypes` in `AV/dsp/Kernel.cpp`, with the channels it can have.
+  Their tests: `DSP.*` and `ParamSet.*` of `libnidiumcore-unittests` (what is true of every kernel: bypassed it
+  changes nothing, in place or not and whatever the size of the blocks it gives the same samples), and
+  `tests/jsunittest/AV/DSP.js` (what each one does to a sound). A change that isn't meant to be heard is compared
+  bit for bit with the kernels of before, compiled apart: it takes a second for 32 million samples.
   The sound goes out through an `AudioOutput` (`AudioOutput.h`): the default device of the system, opened when the
   `target` node is created, which asks for its samples in a callback of one of its threads. It's the only code
   that knows the library behind, one file each (`AudioOutputWasapi.cpp` on Windows by default, `AudioOutputCubeb.cpp` on macOS/Linux by default, `AudioOutputPortAudio.cpp`, chosen by
@@ -2692,7 +2704,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (168, and the 82 of `src/Loop`) and the 892
+- Results on V8 (2026-12-21): the 243 server tests, the C++ tests (174, and the 82 of `src/Loop`) and the 892
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

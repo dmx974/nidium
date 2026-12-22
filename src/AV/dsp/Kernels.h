@@ -3,20 +3,24 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#ifndef av_dsp_nodes_h__
-#define av_dsp_nodes_h__
+#ifndef av_dsp_kernels_h__
+#define av_dsp_kernels_h__
 
 #include <atomic>
 #include <vector>
 
-#include "AV/dsp/DSPNode.h"
+#include "AV/dsp/Kernel.h"
 #include "AV/dsp/Filters.h"
 #include "AV/dsp/FFT.h"
 
 namespace Nidium {
 namespace AV {
 
-/* What they all share : the channels they process (in == out) */
+/*
+    The kernels, each one a type of DSP::Create(). Their constructors take
+    channels that Create() checked.
+*/
+/* The channels they process, at most */
 #define NIDIUM_DSP_MAX_CHANNELS 8
 
 // {{{ Filters
@@ -24,10 +28,10 @@ namespace AV {
     "filter" (also "svf", "biquad") : one state variable filter per channel,
     12 dB/octave, or 24 with slope = 2.
 */
-class DSPFilter : public AudioNodeDSP
+class DSPFilter : public DSP::Kernel
 {
 public:
-    DSPFilter(int in, int out, Audio *audio);
+    explicit DSPFilter(const DSP::Format &format);
 
 protected:
     void render(int offset, int count) override;
@@ -41,10 +45,10 @@ private:
 };
 
 /* "ladder" : the 4 poles ladder low pass, with drive */
-class DSPLadder : public AudioNodeDSP
+class DSPLadder : public DSP::Kernel
 {
 public:
-    DSPLadder(int in, int out, Audio *audio);
+    explicit DSPLadder(const DSP::Format &format);
 
 protected:
     void render(int offset, int count) override;
@@ -58,11 +62,11 @@ private:
     "eq" : 8 bands, each one a state variable filter of any type
     ("b0.type", "b0.freq", "b0.q", "b0.gain", "b0.on"), then "output" (dB).
 */
-class DSPEqualizer : public AudioNodeDSP
+class DSPEqualizer : public DSP::Kernel
 {
 public:
     static const int kBands = 8;
-    DSPEqualizer(int in, int out, Audio *audio);
+    explicit DSPEqualizer(const DSP::Format &format);
 
 protected:
     void render(int offset, int count) override;
@@ -91,10 +95,10 @@ private:
     over the ceiling (the minimum of the gain needed over the lookahead,
     smoothed by an average as long).
 */
-class DSPDynamics : public AudioNodeDSP
+class DSPDynamics : public DSP::Kernel
 {
 public:
-    DSPDynamics(bool limiter, int in, int out, Audio *audio);
+    DSPDynamics(bool limiter, const DSP::Format &format);
     ~DSPDynamics();
 
 protected:
@@ -142,7 +146,7 @@ private:
     LFOs (the right channel a quarter of a period later with spread = 1).
     "ensemble" : 3 voices, each moved by a slow and a fast LFO.
 */
-class DSPChorus : public AudioNodeDSP
+class DSPChorus : public DSP::Kernel
 {
 public:
     enum Kind
@@ -151,7 +155,7 @@ public:
         kFlanger,
         kEnsemble
     };
-    DSPChorus(Kind kind, int in, int out, Audio *audio);
+    DSPChorus(Kind kind, const DSP::Format &format);
     ~DSPChorus();
 
 protected:
@@ -170,11 +174,11 @@ private:
 };
 
 /* "phaser" : first order all-pass stages swept by an LFO, with feedback */
-class DSPPhaser : public AudioNodeDSP
+class DSPPhaser : public DSP::Kernel
 {
 public:
     static const int kMaxStages = 12;
-    DSPPhaser(int in, int out, Audio *audio);
+    explicit DSPPhaser(const DSP::Format &format);
 
 protected:
     void render(int offset, int count) override;
@@ -195,11 +199,11 @@ private:
     4 all-pass stages before it (diffusion), and 2 of its lines modulated.
     1 or 2 inputs, 2 outputs.
 */
-class DSPReverb : public AudioNodeDSP
+class DSPReverb : public DSP::Kernel
 {
 public:
     static const int kLines = 8;
-    DSPReverb(int in, int out, Audio *audio);
+    explicit DSPReverb(const DSP::Format &format);
     ~DSPReverb();
 
 protected:
@@ -234,19 +238,19 @@ private:
 
 /*
     "convolver" : convolution by uniformly partitioned FFT (overlap save, a
-    partition is a block of the graph), the impulse given by setImpulse().
+    partition is a block), the impulse given by setImpulse().
     No latency : the output of a block is computed from its input.
 */
-class DSPConvolver : public AudioNodeDSP
+class DSPConvolver : public DSP::Kernel
 {
 public:
-    DSPConvolver(int in, int out, Audio *audio);
+    explicit DSPConvolver(const DSP::Format &format);
     ~DSPConvolver();
 
     /*
         Main thread : the impulse, |count| channels of |length| samples (1 :
         the same for every output). The partitions are computed here, the
-        audio thread takes them at its next block : the new kernel gets the
+        audio thread takes them at its next block : the new impulse gets the
         input already heard (the spectra of the delay line don't depend on
         the impulse), so the tail goes on, and the output of the old one
         fades into the new one over that block. An impulse can be changed at
@@ -258,19 +262,25 @@ public:
         return m_Length;
     }
 
-    struct Kernel;
+    bool needsWholeBlocks() const override
+    {
+        return true;
+    }
+
+    /* The partitions of an impulse, and the input they are convolved with */
+    struct Impulse;
 
 protected:
-    void beginBlock() override;
+    void beginBlock(int frames) override;
     void render(int offset, int count) override;
 
 private:
     void freeRetired();
-    void retire(Kernel *k);
+    void retire(Impulse *k);
     /* The input of this block into the delay line of |k|, and the wet blocks of its head into |wet| */
-    void convolve(Kernel *k, float **wet);
+    void convolve(Impulse *k, float **wet);
     /* A k-th of the work of the tail of |k|, and what it plays during this block added to |wet| */
-    void tail(Kernel *k, float **wet);
+    void tail(Impulse *k, float **wet);
 
     int m_PMix, m_PGain;
     int m_Block;
@@ -283,14 +293,14 @@ private:
     /* Main thread */
     DSP::RealFFT m_MainFFT;
 
-    std::atomic<Kernel *> m_Next{ nullptr };
-    std::atomic<Kernel *> m_Retired{ nullptr };
-    Kernel *m_Kernel = nullptr;
+    std::atomic<Impulse *> m_Next{ nullptr };
+    std::atomic<Impulse *> m_Retired{ nullptr };
+    Impulse *m_Impulse = nullptr;
 
     /* The input of the last 2 blocks, per input ; the wet block, per output */
-    float *m_In[NIDIUM_DSP_MAX_CHANNELS];
+    float *m_Heard[NIDIUM_DSP_MAX_CHANNELS];
     float *m_Wet[NIDIUM_DSP_MAX_CHANNELS];
-    /* The wet block of the old kernel, the block a new one comes in */
+    /* The wet block of the old impulse, the block a new one comes in */
     float *m_WetOld[NIDIUM_DSP_MAX_CHANNELS];
     float *m_Work;
     float *m_AccRe, *m_AccIm;
@@ -306,13 +316,13 @@ private:
     integrated, gated as ITU-R BS.1770), "correlation". The main thread
     computes the spectrum (getSpectrum()) and copies the scope (getScope()).
 */
-class DSPAnalyser : public AudioNodeDSP
+class DSPAnalyser : public DSP::Kernel
 {
 public:
     static const int kHistory = 32768;
     static const int kMaxFFT  = 16384;
 
-    DSPAnalyser(int in, int out, Audio *audio);
+    explicit DSPAnalyser(const DSP::Format &format);
     ~DSPAnalyser();
 
     /* Main thread : |size| magnitudes in dB of the last 2 * |size| samples (Blackman-Harris) */
@@ -325,7 +335,7 @@ public:
     }
 
 protected:
-    void beginBlock() override;
+    void beginBlock(int frames) override;
     void render(int offset, int count) override;
 
 private:
@@ -367,10 +377,10 @@ private:
     tone). A change of time glides (smoothing of 50 ms) : a pitch bend, as
     a tape would.
 */
-class DSPDelay : public AudioNodeDSP
+class DSPDelay : public DSP::Kernel
 {
 public:
-    DSPDelay(int in, int out, Audio *audio);
+    explicit DSPDelay(const DSP::Format &format);
     ~DSPDelay();
 
 protected:
@@ -394,10 +404,10 @@ private:
     low cut and a high cut (tone) in the loop : the repeats darken and
     stay bounded, even with feedback over 1.
 */
-class DSPTapeDelay : public AudioNodeDSP
+class DSPTapeDelay : public DSP::Kernel
 {
 public:
-    DSPTapeDelay(int in, int out, Audio *audio);
+    explicit DSPTapeDelay(const DSP::Format &format);
     ~DSPTapeDelay();
 
 protected:
@@ -428,12 +438,12 @@ private:
     (asymmetric : even harmonics), "tape" (atan), "hard" (clip), "fold"
     (sine folder). bias adds even harmonics to any shape (a DC blocker
     follows). The mix is done at the high rate, so dry and wet are aligned :
-    the node delays everything by the "latency" meter (samples, 31 at 2x).
+    everything is delayed by the "latency" meter (samples, 31 at 2x).
 */
-class DSPSaturator : public AudioNodeDSP
+class DSPSaturator : public DSP::Kernel
 {
 public:
-    DSPSaturator(int in, int out, Audio *audio);
+    explicit DSPSaturator(const DSP::Format &format);
     ~DSPSaturator();
 
     int valueFromName(int param, const char *name) const override;
@@ -473,10 +483,10 @@ private:
     at |rate| Hz (no filter : the aliasing is the point), with an optional
     TPDF dither.
 */
-class DSPBitcrusher : public AudioNodeDSP
+class DSPBitcrusher : public DSP::Kernel
 {
 public:
-    DSPBitcrusher(int in, int out, Audio *audio);
+    explicit DSPBitcrusher(const DSP::Format &format);
 
 protected:
     void render(int offset, int count) override;

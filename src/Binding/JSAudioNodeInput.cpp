@@ -23,13 +23,13 @@ using namespace Nidium::AV;
 namespace Nidium {
 namespace Binding {
 
-static AudioNodeInput *Input(v8::Isolate *cx, AudioNodeDSP *node, const char *method)
+static InputKernel *Input(v8::Isolate *cx, DSP::Kernel *kernel, const char *method)
 {
-    if (!node || strcmp(node->getType(), "input") != 0) {
+    if (!kernel || strcmp(kernel->getType(), "input") != 0) {
         JSUtils::ReportError(cx, "%s() is a method of the input node", method);
         return nullptr;
     }
-    return static_cast<AudioNodeInput *>(node);
+    return static_cast<InputKernel *>(kernel);
 }
 
 static bool SetString(v8::Isolate *cx, v8::Local<v8::Object> obj, const char *name, const std::string &value)
@@ -75,7 +75,7 @@ static bool DeviceInfo(v8::Isolate *cx, AudioInput *dev, JSRval rval)
 */
 bool JSAudioNodeDSP::JS_open(v8::Isolate *cx, JSCallArgs &args)
 {
-    AudioNodeInput *input = Input(cx, this->dsp(), "open");
+    InputKernel *input = Input(cx, this->kernel(), "open");
     if (!input) {
         return false;
     }
@@ -99,7 +99,7 @@ bool JSAudioNodeDSP::JS_open(v8::Isolate *cx, JSCallArgs &args)
 /* close() : stops playing the device (the node gives silence) */
 bool JSAudioNodeDSP::JS_close(v8::Isolate *cx, JSCallArgs &args)
 {
-    AudioNodeInput *input = Input(cx, this->dsp(), "close");
+    InputKernel *input = Input(cx, this->kernel(), "close");
     if (!input) {
         return false;
     }
@@ -111,7 +111,7 @@ bool JSAudioNodeDSP::JS_close(v8::Isolate *cx, JSCallArgs &args)
 /* device() : { id, name, backend, sampleRate, channels, period, latency }, or null */
 bool JSAudioNodeDSP::JS_device(v8::Isolate *cx, JSCallArgs &args)
 {
-    AudioNodeInput *input = Input(cx, this->dsp(), "device");
+    InputKernel *input = Input(cx, this->kernel(), "device");
     if (!input) {
         return false;
     }
@@ -125,7 +125,7 @@ bool JSAudioNodeDSP::JS_device(v8::Isolate *cx, JSCallArgs &args)
 */
 bool JSAudioNodeDSP::JS_inject(v8::Isolate *cx, JSCallArgs &args)
 {
-    AudioNodeInput *input = Input(cx, this->dsp(), "inject");
+    InputKernel *input = Input(cx, this->kernel(), "inject");
     if (!input) {
         return false;
     }

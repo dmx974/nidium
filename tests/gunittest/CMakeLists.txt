@@ -8,6 +8,7 @@ add_executable(libnidiumcore-unittests
     unittest.cpp
     args.cpp
     db.cpp
+    dsp.cpp
     events.cpp
     file.cpp
     hash.cpp
@@ -30,4 +31,4 @@ add_executable(libnidiumcore-unittests
     jshttpserver.cpp
     jssocket.cpp
     jsutils.cpp)
-target_link_libraries(libnidiumcore-unittests PRIVATE nidiumcore-server dep::gtest)
+target_link_libraries(libnidiumcore-unittests PRIVATE nidiumcore-server nidiumdsp dep::gtest)

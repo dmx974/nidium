@@ -7,7 +7,7 @@
 #define binding_jsaudionodedsp_h__
 
 #include "Binding/JSAudioNode.h"
-#include "AV/dsp/DSPNode.h"
+#include "AV/AudioNodeDSP.h"
 
 namespace Nidium {
 namespace Binding {
@@ -55,18 +55,19 @@ protected:
     NIDIUM_DECL_JSGETTER(meters);
 
 private:
-    AV::AudioNodeDSP *dsp() const
+    /* Null once the node was released */
+    AV::DSP::Kernel *kernel() const
     {
-        return static_cast<AV::AudioNodeDSP *>(m_Node);
+        return m_Node ? static_cast<AV::AudioNodeDSP *>(m_Node)->kernel() : nullptr;
     }
     /* The parameter |name|, or an exception */
     int param(v8::Isolate *cx, v8::Local<v8::Value> name);
     /* A number, or the name of a filter type for the "type" parameters */
     bool value(v8::Isolate *cx, int param, v8::Local<v8::Value> v, float *out);
-    bool event(v8::Isolate *cx, JSCallArgs &args, AV::AudioNodeDSP::EventType type);
+    bool event(v8::Isolate *cx, JSCallArgs &args, AV::DSP::ParamSet::EventType type);
 
     /* The last value given to each parameter (the main thread's view) */
-    float m_Values[AV::AudioNodeDSP::kMaxParams];
+    float m_Values[AV::DSP::ParamSet::kMaxParams];
 };
 
 } // namespace Binding

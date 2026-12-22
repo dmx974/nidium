@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -35,18 +35,10 @@ int FilterTypeFromName(const char *name)
 }
 } // namespace DSP
 
-static void CheckChannels(int in, int out)
-{
-    if (in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS) {
-        throw new AudioNodeException("this node needs as many inputs as outputs (1 to 8)");
-    }
-}
-
 // {{{ DSPFilter
-DSPFilter::DSPFilter(int in, int out, Audio *audio)
-    : AudioNodeDSP("filter", in, out, audio)
+DSPFilter::DSPFilter(const DSP::Format &format)
+    : Kernel("filter", format)
 {
-    CheckChannels(in, out);
     m_PType  = this->addParam("type", DSP::kFilter_LowPass, 0, DSP::kFilter_Count - 1, 0);
     m_PFreq  = this->addParam("freq", 1000, 5, 24000);
     m_PQ     = this->addParam("q", 0.7071f, 0.025f, 40);
@@ -103,10 +95,9 @@ void DSPFilter::render(int offset, int count)
 // }}}
 
 // {{{ DSPLadder
-DSPLadder::DSPLadder(int in, int out, Audio *audio)
-    : AudioNodeDSP("ladder", in, out, audio)
+DSPLadder::DSPLadder(const DSP::Format &format)
+    : Kernel("ladder", format)
 {
-    CheckChannels(in, out);
     m_PFreq  = this->addParam("freq", 1000, 5, 24000);
     m_PRes   = this->addParam("resonance", 0, 0, 1);
     m_PDrive = this->addParam("drive", 1, 0.1f, 10);
@@ -154,11 +145,9 @@ void DSPLadder::render(int offset, int count)
 // }}}
 
 // {{{ DSPEqualizer
-DSPEqualizer::DSPEqualizer(int in, int out, Audio *audio)
-    : AudioNodeDSP("eq", in, out, audio)
+DSPEqualizer::DSPEqualizer(const DSP::Format &format)
+    : Kernel("eq", format)
 {
-    CheckChannels(in, out);
-
     static const float freqs[kBands] = { 40, 100, 250, 600, 1500, 3500, 8000, 14000 };
     static const char *suffix[5]     = { "type", "freq", "q", "gain", "on" };
 
@@ -242,7 +231,7 @@ void DSPEqualizer::render(int offset, int count)
             output = o;
         }
 
-        for (int i = 0; i < m_ParamCount; i++) {
+        for (int i = 0; i < m_Params.count(); i++) {
             if (i != m_POutput) {
                 m_Params[i].skip(n);
             }

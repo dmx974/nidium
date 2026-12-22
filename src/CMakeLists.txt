@@ -7,6 +7,7 @@
 #   nidiumloop            Loop/ : event loop, timers, sockets, TLS, DNS
 #   nidiumcore-server     Core, IO, Net and most of Binding. It is built once for each
 #   nidiumcore-frontend   product, because a few files depend on it.
+#   nidiumdsp             AV/dsp : the audio effects, C++ and the standard library only
 #   nidiumfrontend        The graphical part : Frontend, Graphics, AV, the rest of Binding
 #   nidium                The application (Interface and Frontend/app)
 #   nidium-server
@@ -53,6 +54,24 @@ if(WIN32)
         _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
 endif()
 add_subdirectory(Loop)
+
+# --- The kernels of the audio effects ---------------------------------------------------
+
+# Nothing of nidium is linked, so that they can't depend on the graph, the engine or a device.
+# Built when something links it : the frontend with its audio, the C++ tests
+add_library(nidiumdsp STATIC EXCLUDE_FROM_ALL
+    AV/dsp/Analyser.cpp
+    AV/dsp/Convolver.cpp
+    AV/dsp/Dynamics.cpp
+    AV/dsp/Effects.cpp
+    AV/dsp/FFT.cpp
+    AV/dsp/FilterNodes.cpp
+    AV/dsp/Kernel.cpp
+    AV/dsp/Modulation.cpp
+    AV/dsp/ParamSet.cpp
+    AV/dsp/Reverb.cpp)
+target_include_directories(nidiumdsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(nidiumdsp PRIVATE nidium-options)
 
 # --- libnidiumcore ---------------------------------------------------------------------
 
@@ -453,6 +472,7 @@ if(NIDIUM_GL_DEBUG)
     target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_ENABLE_GL_ERROR)
 endif()
 if(NIDIUM_AUDIO)
+    target_link_libraries(nidiumfrontend PUBLIC nidiumdsp)
     target_sources(nidiumfrontend PRIVATE
         AV/Audio.cpp
         AV/AudioNode.cpp
@@ -460,17 +480,9 @@ if(NIDIUM_AUDIO)
         AV/AudioNodeGain.cpp
         AV/AV.cpp
         AV/Video.cpp
-        AV/dsp/Analyser.cpp
-        AV/dsp/Convolver.cpp
-        AV/dsp/DSPNode.cpp
         AV/AudioInput.cpp
+        AV/AudioNodeDSP.cpp
         AV/AudioNodeInput.cpp
-        AV/dsp/Dynamics.cpp
-        AV/dsp/FFT.cpp
-        AV/dsp/FilterNodes.cpp
-        AV/dsp/Modulation.cpp
-        AV/dsp/Reverb.cpp
-        AV/dsp/Effects.cpp
         AV/MIDI.cpp
 
         Binding/JSAudio.cpp

@@ -3,7 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
-#include "AV/dsp/Nodes.h"
+#include "AV/dsp/Kernels.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -72,13 +72,10 @@ static int LineSizeFor(double samples)
 }
 
 // {{{ DSPDelay
-DSPDelay::DSPDelay(int in, int out, Audio *audio)
-    : AudioNodeDSP("stereo-delay", in, out, audio)
+DSPDelay::DSPDelay(const DSP::Format &format)
+    : Kernel("stereo-delay", format)
 {
-    if (in != out || in < 1 || in > 2) {
-        throw new AudioNodeException("stereo-delay needs 1 or 2 inputs, as many outputs");
-    }
-    m_Channels  = in;
+    m_Channels  = format.in;
     m_PTime     = this->addParam("time", 375, 1, 4000, 50);
     m_PFeedback = this->addParam("feedback", 0.4f, 0, 0.98f);
     m_PPingPong = this->addParam("pingpong", 0, 0, 1);
@@ -171,13 +168,10 @@ void DSPDelay::render(int offset, int count)
 // }}}
 
 // {{{ DSPTapeDelay
-DSPTapeDelay::DSPTapeDelay(int in, int out, Audio *audio)
-    : AudioNodeDSP("tape-delay", in, out, audio)
+DSPTapeDelay::DSPTapeDelay(const DSP::Format &format)
+    : Kernel("tape-delay", format)
 {
-    if (in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS) {
-        throw new AudioNodeException("this node needs as many inputs as outputs (1 to 8)");
-    }
-    m_Channels  = in;
+    m_Channels  = format.in;
     m_PTime     = this->addParam("time", 350, 20, 2000, 200);
     m_PFeedback = this->addParam("feedback", 0.45f, 0, 1.2f);
     m_PWow      = this->addParam("wow", 0.3f, 0, 1);
@@ -422,13 +416,10 @@ static inline float Shape(int shape, float x)
     }
 }
 
-DSPSaturator::DSPSaturator(int in, int out, Audio *audio)
-    : AudioNodeDSP("saturator", in, out, audio)
+DSPSaturator::DSPSaturator(const DSP::Format &format)
+    : Kernel("saturator", format)
 {
-    if (in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS) {
-        throw new AudioNodeException("this node needs as many inputs as outputs (1 to 8)");
-    }
-    m_Channels    = in;
+    m_Channels    = format.in;
     m_PDrive      = this->addParam("drive", 6, 0, 48);
     m_PShape      = this->addParam("shape", kSat_Soft, 0, kSat_Count - 1, 0);
     m_PBias       = this->addParam("bias", 0, -1, 1);
@@ -478,7 +469,7 @@ int DSPSaturator::valueFromName(int param, const char *name) const
         }
         return -1;
     }
-    return AudioNodeDSP::valueFromName(param, name);
+    return Kernel::valueFromName(param, name);
 }
 
 void DSPSaturator::setFactor(int factor)
@@ -578,13 +569,10 @@ void DSPSaturator::render(int offset, int count)
 // }}}
 
 // {{{ DSPBitcrusher
-DSPBitcrusher::DSPBitcrusher(int in, int out, Audio *audio)
-    : AudioNodeDSP("bitcrusher", in, out, audio)
+DSPBitcrusher::DSPBitcrusher(const DSP::Format &format)
+    : Kernel("bitcrusher", format)
 {
-    if (in != out || in < 1 || in > NIDIUM_DSP_MAX_CHANNELS) {
-        throw new AudioNodeException("this node needs as many inputs as outputs (1 to 8)");
-    }
-    m_Channels = in;
+    m_Channels = format.in;
     m_PBits    = this->addParam("bits", 8, 1, 24);
     m_PRate    = this->addParam("rate", 11025, 50, 192000);
     m_PDither  = this->addParam("dither", 0, 0, 1);
