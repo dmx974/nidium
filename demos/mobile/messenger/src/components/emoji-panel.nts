@@ -1,0 +1,13 @@
+<template>
+    <section class="w-full" style="height: 236, scrollableY: true, overflow: false">
+        <section class="flex flex-row flex-wrap w-full" style="paddingLeft: 6, paddingRight: 6">
+            <emoji-key n-for="emoji in EMOJIS" :key="emoji" :emoji="emoji" @press="emit('pick', emoji)"></emoji-key>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { EMOJIS } from "../composer/emojis.ts";
+
+    const emit = defineEmits(["pick"]);
+</script>

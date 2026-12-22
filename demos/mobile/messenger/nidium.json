@@ -1,0 +1,15 @@
+{
+  "name": "tern",
+  "version": "1.0.0",
+  "description": "A phone messenger over WebSocket: its server, its application, and bots to talk to",
+  "identifier": "org.nidium.mobile.messenger",
+  "entry": "index.nml",
+  "scripts": {
+    "dev": "nidium-cli run dev",
+    "check": "nidium-cli check",
+    "test": "sh tests/run.sh",
+    "build": "nidium-cli build"
+  },
+  "targets": ["win64", "macos", "linux", "ios"],
+  "dependencies": {}
+}

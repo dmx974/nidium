@@ -1,0 +1,30 @@
+<template>
+    <section ref="face" class="shrink-0" :style="{ width: props.size, height: props.size }"></section>
+</template>
+
+<script setup lang="ts">
+    import { drawAvatar } from "../design/art.ts";
+    import { painted } from "../design/painted.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* The picture of a person or of a chat: its color, and its emblem or its initials. A dot: this person is there */
+    const props = defineProps({
+        name: { type: String, default: "" },
+        color: { type: Number, default: 0 },
+        size: { type: Number, default: 40 },
+        online: { type: Boolean, default: false }
+    });
+    const store = useAppStore();
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx) => {
+        const radius = props.size / 2, dot = props.size * 0.13, at = props.size * 0.86;
+        drawAvatar(ctx, radius, radius, radius, props.name, props.color);
+        if (props.online) {
+            ctx.fillStyle = store.palette.background;
+            ctx.fillRect(at - dot - 2.5, at - dot - 2.5, 2 * dot + 5, 2 * dot + 5, dot + 2.5);
+            ctx.fillStyle = store.palette.good;
+            ctx.fillRect(at - dot, at - dot, 2 * dot, 2 * dot, dot);
+        }
+    }, () => [props.name, props.color, props.size, props.online, store.palette]);
+</script>

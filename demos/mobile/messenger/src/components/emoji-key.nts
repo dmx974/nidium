@@ -1,0 +1,29 @@
+<template>
+    <section ref="face" class="shrink-0" :style="{ width: props.size, height: props.size, cursor: 'pointer' }"></section>
+</template>
+
+<script setup lang="ts">
+    import { painted } from "../design/painted.ts";
+    import { label } from "../design/text.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+
+    /* An emoji to touch. |picked|: over a disc */
+    const props = defineProps({
+        emoji: { type: String, default: "" },
+        size: { type: Number, default: 48 },
+        picked: { type: String, default: "" }
+    });
+    const emit = defineEmits(["press"]);
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx, width, height) => {
+        if (props.picked) {
+            ctx.fillStyle = props.picked;
+            ctx.fillRect(2, 2, width - 4, height - 4, height / 2);
+        }
+        const text = label(props.emoji, { size: props.size * 0.6, color: "#000000" });
+        ctx.drawParagraph(text, (width - text.longestLine) / 2, (height - text.height) / 2);
+    }, () => [props.emoji, props.picked, props.size]);
+
+    onMounted(() => listenGestures(face.value!, { tap: () => emit("press") }));
+</script>

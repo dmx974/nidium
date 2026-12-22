@@ -1,0 +1,66 @@
+<template>
+    <section class="flex-1 flex flex-col w-full" :style="{ backgroundColor: palette.background }">
+        <page-header title="Settings" :inset="store.insets.left" @back="router.back()"></page-header>
+        <section class="flex-1 flex flex-col w-full" :style="{ scrollableY: true, overflow: false, paddingLeft: store.insets.left }">
+            <section class="flex flex-row items-center w-full shrink-0 gap-4 px-4" style="height: 104">
+                <chat-avatar :name="store.nick" :color="store.color" size="68"></chat-avatar>
+                <section class="flex flex-col flex-1 gap-1">
+                    <span class="w-full text-[21px] font-bold" :style="{ color: palette.text }">{{ store.nick }}</span>
+                    <span class="w-full text-[14.5px]" :style="{ color: palette.muted }">{{ where }}</span>
+                </section>
+            </section>
+            <section class="flex flex-row w-full shrink-0 px-3" style="height: 52">
+                <color-dot class="flex-1" n-for="color in COLORS" :key="color" :color="color" :picked="store.color === color" @press="setColor(color)"></color-dot>
+            </section>
+
+            <span class="w-full text-[14px] font-semibold px-4 pt-5 pb-1" :style="{ color: palette.muted }">Appearance</span>
+            <setting-line class="w-full" title="Theme">
+                <ui-toggle-group n-model="store.look" required="true">
+                    <ui-toggle value="auto">System</ui-toggle>
+                    <ui-toggle value="light">Light</ui-toggle>
+                    <ui-toggle value="dark">Dark</ui-toggle>
+                </ui-toggle-group>
+            </setting-line>
+            <section class="flex flex-row w-full shrink-0 px-4 pt-2 pb-2" style="gap: 12">
+                <wall-choice n-for="name in WALL_NAMES" :key="name" :name="name" :picked="store.wall === name" @press="store.wall = name"></wall-choice>
+            </section>
+
+            <span class="w-full text-[14px] font-semibold px-4 pt-5 pb-1" :style="{ color: palette.muted }">Sound</span>
+            <setting-line class="w-full" title="Sounds of messages">
+                <ui-switch :checked="store.sound" @input="setSound"></ui-switch>
+            </setting-line>
+
+            <section class="w-full shrink-0 px-4" :style="{ paddingTop: 22, paddingBottom: store.insets.bottom + 20 }">
+                <ui-button size="lg" variant="outline" style="width: '100%'" @press="leave">{{ store.mode === "demo" ? "Leave the demo mode" : "Disconnect" }}</ui-button>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { WALL_NAMES } from "../design/palette.ts";
+    import { useAppRouter } from "../router.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    const COLORS = [0, 1, 2, 3, 4, 5, 6, 7];
+
+    const store = useAppStore();
+    const router = useAppRouter();
+    const session = useSession();
+    const palette = computed(() => store.palette);
+    const where = computed((): string => store.mode == "demo" ? "Demo mode, nothing is kept"
+        : store.connection == "online" ? "Connected to " + store.server : "Not connected to " + store.server);
+
+    const setSound = (e: { checked: boolean }): void => { store.sound = e.checked; };
+
+    function setColor(color: number): void {
+        store.color = color;
+        session.client?.setProfile({ color });
+    }
+
+    function leave(): void {
+        router.replace("/");
+        session.leave();
+    }
+</script>

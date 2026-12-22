@@ -1,0 +1,32 @@
+<template>
+    <section class="flex flex-row items-center flex-1 gap-2" style="height: 44, paddingLeft: 12">
+        <section ref="dot" style="width: 34, height: 34"></section>
+        <span class="text-[17px] font-medium" :style="{ width: 62, color: store.palette.text }">{{ duration(props.seconds) }}</span>
+        <span class="flex-1 text-[15px] text-center" :style="{ color: store.palette.muted }">{{ props.locked ? "Recording" : "Slide left to cancel, up to lock" }}</span>
+        <ui-button n-if="props.locked" variant="ghost" size="lg" @press="emit('cancel')">Cancel</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { painted } from "../design/painted.ts";
+    import { duration } from "../design/times.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* What the composer shows while a voice is recorded: its time, and a dot that follows how loud it is */
+    const props = defineProps({
+        seconds: { type: Number, default: 0 },
+        level: { type: Number, default: 0 },
+        locked: { type: Boolean, default: false }
+    });
+    const emit = defineEmits(["cancel"]);
+    const store = useAppStore();
+    const dot = ref<NidiumElement | null>(null);
+
+    painted(dot, (ctx) => {
+        const halo = 7 + Math.min(1, Math.sqrt(props.level) * 1.4) * 10;
+        ctx.fillStyle = UI.alpha(store.palette.bad, 0.22);
+        ctx.fillRect(17 - halo, 17 - halo, 2 * halo, 2 * halo, halo);
+        ctx.fillStyle = store.palette.bad;
+        ctx.fillRect(11, 11, 12, 12, 6);
+    }, () => [props.level, store.palette]);
+</script>

@@ -1,0 +1,39 @@
+<template>
+    <section n-if="text" class="flex flex-row items-center w-full gap-2.5 pr-4 shrink-0" :style="{ minHeight: 44, paddingLeft: 16 + store.insets.left, backgroundColor: store.palette.raised }">
+        <ui-icon :name="icon" size="17" :color="store.palette.accent"></ui-icon>
+        <span class="flex-1 text-[14px] leading-tight" :style="{ color: store.palette.text }">{{ text }}</span>
+        <ui-button n-if="action" size="sm" variant="secondary" @press="act">{{ action }}</ui-button>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* What the connection has to say: nothing, while it works. The demo mode says that it's one */
+    const store = useAppStore();
+    const session = useSession();
+
+    const isDemo = computed((): boolean => store.mode == "demo");
+    const text = computed((): string => {
+        if (isDemo.value) {
+            return "Demo mode, bots only";
+        }
+        switch (store.connection) {
+            case "connecting": return "Connecting\u2026";
+            case "waiting": return `No server. Next try in ${store.retryIn} s, what you write waits`;
+            case "refused": return store.refusal;
+            default: return "";
+        }
+    });
+    const icon = computed((): string => isDemo.value ? "lucide:flask-conical" : "lucide:cloud-off");
+    const action = computed((): string => isDemo.value ? "Leave" : store.connection == "waiting" ? "Try now" : store.connection == "refused" ? "Back" : "");
+
+    function act(): void {
+        if (store.connection == "waiting") {
+            session.client?.retry();
+        } else {
+            session.leave();
+        }
+    }
+</script>

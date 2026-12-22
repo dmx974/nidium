@@ -1,0 +1,76 @@
+<template>
+    <section class="flex flex-col w-full">
+        <section n-for="hit in hits" :key="hit.key" class="flex flex-row items-center w-full gap-3 shrink-0" :style="{ height: 66, paddingLeft: 14 + props.inset, paddingRight: 14, cursor: 'pointer' }" @click="choose(hit)">
+            <chat-avatar :name="hit.title" :color="hit.color" size="46"></chat-avatar>
+            <section class="flex flex-col flex-1 justify-center gap-0.5">
+                <section class="flex flex-row items-center w-full gap-2" style="height: 22">
+                    <one-line class="flex-1" :words="hit.title" size="15.5" weight="600" :tint="palette.text"></one-line>
+                    <span class="text-[13px] shrink-0 text-right" :style="{ width: 46, color: palette.muted }">{{ hit.time }}</span>
+                </section>
+                <one-line class="w-full" :words="hit.text" size="14.5" :tint="palette.muted" line-height="22"></one-line>
+            </section>
+        </section>
+        <span n-if="!hits.length" class="w-full text-center text-[15px] pt-8" :style="{ color: palette.muted }">{{ note }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { summary } from "../chat/bubble-layout.ts";
+    import { shortTime } from "../design/times.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+    import type { Hit } from "../protocol/types.ts";
+
+    /* The chats whose name has the text, at once; then the messages the server finds */
+    interface Line { key: string; chat: string; seq: number; title: string; color: number; text: string; time: string }
+
+    const props = defineProps({ query: { type: String, default: "" }, inset: { type: Number, default: 0 } });
+    const emit = defineEmits(["open"]);
+    const store = useAppStore();
+    const session = useSession();
+    const palette = computed(() => store.palette);
+    const found = ref<Hit[]>([]);
+    const note = ref<string>("");
+
+    const hits = computed((): Line[] => {
+        const text = props.query.toLowerCase();
+        const chats = [...store.chats, ...store.archived].filter((row) => row.title.toLowerCase().includes(text));
+        return [
+            ...chats.map(({ id, title, color, preview, time }) => ({ key: id, chat: id, seq: 0, title, color, text: preview, time })),
+            ...found.value.flatMap(lineOf)
+        ];
+    });
+
+    function lineOf({ chat: id, m }: Hit): Line[] {
+        const book = session.client?.book, chat = book?.chats.get(id);
+        return book && chat
+            ? [{ key: id + "#" + m.seq, chat: id, seq: m.seq, title: book.title(chat), color: book.color(chat), text: summary(m), time: shortTime(m.at) }]
+            : [];
+    }
+
+    let asking: number | undefined;
+    watch(() => props.query, (text: string) => {
+        clearTimeout(asking);
+        note.value = "Searching\u2026";
+        asking = setTimeout(async () => {
+            try {
+                const answer = await session.client!.ask({ t: "search", text });
+                if (text == props.query) {
+                    found.value = answer.hits;
+                    note.value = "Nothing was found";
+                }
+            } catch (e) {
+                found.value = [];
+                note.value = "The messages can't be searched without the server";
+            }
+        }, 220);
+    }, { immediate: true });
+    onUnmounted(() => clearTimeout(asking));
+
+    function choose(line: Line): void {
+        emit("open", line.chat);
+        if (line.seq) {
+            session.emit("jump", line.chat, line.seq);
+        }
+    }
+</script>

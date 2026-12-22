@@ -1,0 +1,18 @@
+<template>
+    <section class="flex flex-row items-center w-full gap-2" style="height: 52, paddingLeft: 4">
+        <ui-icon :name="props.quoted.kind === 'edit' ? 'lucide:pencil' : 'lucide:reply'" size="20" :color="store.palette.accent" style="width: 44"></ui-icon>
+        <section class="flex flex-col flex-1 justify-center" style="height: 44">
+            <one-line class="w-full" :words="props.quoted.title" size="14" weight="600" :tint="store.palette.accent" line-height="20"></one-line>
+            <one-line class="w-full" :words="props.quoted.text" size="14" :tint="store.palette.muted" line-height="20"></one-line>
+        </section>
+        <tap-icon icon="x" :tint="store.palette.muted" size="20" @press="store.setQuoted(null)"></tap-icon>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+
+    /* What the composer answers to, or changes */
+    const props = defineProps({ quoted: { type: Object } });
+    const store = useAppStore();
+</script>

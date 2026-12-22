@@ -1,0 +1,45 @@
+<template>
+    <section class="flex-1 flex flex-col w-full" :style="{ backgroundColor: palette.background }">
+        <section class="flex flex-row items-center w-full shrink-0 pr-2" :style="{ height: 56 + store.insets.top, paddingTop: store.insets.top, paddingLeft: 60 + store.insets.left }">
+            <span class="flex-1 text-[24px] font-bold" :style="{ color: palette.text }">{{ store.showsArchive ? "Archive" : "Chats" }}</span>
+            <tap-icon icon="square-pen" @press="router.push('/new')"></tap-icon>
+            <tap-icon icon="settings" @press="router.push('/settings')"></tap-icon>
+        </section>
+        <section class="w-full shrink-0" :style="{ paddingLeft: 14 + store.insets.left, paddingRight: 14, paddingBottom: 10 }">
+            <ui-input style="width: '100%'" size="lg" icon="lucide:search" clearable="true" type="search" placeholder="Search chats and messages" :value="query" @input="search"></ui-input>
+        </section>
+        <connection-banner></connection-banner>
+
+        <section class="flex-1 flex flex-col w-full" style="scrollableY: true, overflow: false">
+            <search-hits n-if="query" :query="query" :inset="store.insets.left" @open="open"></search-hits>
+            <section n-if="!query && store.archived.length" class="flex flex-row items-center w-full gap-3 shrink-0" :style="{ height: 48, paddingLeft: 30 + store.insets.left, paddingRight: 16, cursor: 'pointer' }" @click="store.showsArchive = !store.showsArchive">
+                <ui-icon :name="store.showsArchive ? 'lucide:arrow-left' : 'lucide:archive'" size="20" :color="palette.muted"></ui-icon>
+                <span class="flex-1 text-[15.5px] font-medium pl-3" :style="{ color: palette.muted }">{{ store.showsArchive ? "All chats" : "Archive, " + store.archived.length }}</span>
+            </section>
+            <chat-row n-for="row in rows" :key="row.id" class="shrink-0" :row="row" :inset="store.insets.left" :selected="store.isWide && store.chat && store.chat.id === row.id" @open="open"></chat-row>
+            <section class="shrink-0" :style="{ height: store.insets.bottom + 12 }"></section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { useAppRouter } from "../router.ts";
+    import { useAppStore, type ChatRow } from "../store.ts";
+
+    const store = useAppStore();
+    const router = useAppRouter();
+    const conversation = useConversation();
+    const palette = computed(() => store.palette);
+    const query = ref<string>("");
+    const rows = computed((): ChatRow[] => query.value ? [] : store.showsArchive && store.archived.length ? store.archived : store.chats);
+
+    function search(e: { value: string }): void {
+        query.value = e.value;
+    }
+
+    function open(id: string): void {
+        UI.blur();
+        conversation.open(id);
+    }
+</script>

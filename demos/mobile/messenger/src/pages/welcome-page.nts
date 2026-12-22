@@ -1,0 +1,64 @@
+<template>
+    <section class="flex-1 flex flex-col items-center w-full" :style="{ backgroundColor: palette.background, paddingTop: store.insets.top, paddingBottom: store.insets.bottom + 16 }">
+        <ui-scroll-area class="flex-1 w-full">
+            <section class="flex flex-col items-center w-full px-6 gap-3" :style="{ paddingTop: short ? 12 : 56 }">
+                <tern-logo size="84"></tern-logo>
+                <span class="text-[34px] font-bold text-center w-full" :style="{ color: palette.text }">Tern</span>
+                <span class="text-[16px] text-center w-full" :style="{ color: palette.muted }">Messages that arrive, over one small server of your own.</span>
+
+                <section class="flex flex-col w-full gap-3" style="maxWidth: 380, marginTop: 22">
+                    <ui-input class="w-full" size="lg" placeholder="Your nickname" max-length="20" :value="store.nick" @input="setNick" @submit="connect"></ui-input>
+                    <ui-input class="w-full" size="lg" type="url" placeholder="Server" :value="store.server" @input="setServer" @submit="connect"></ui-input>
+                    <ui-button class="w-full" size="lg" :disabled="!isReady" @press="connect">Connect</ui-button>
+                    <ui-button class="w-full" size="lg" variant="outline" @press="tryDemo">Try it without a server</ui-button>
+                    <span n-if="problem" class="text-[14px] text-center w-full" :style="{ color: palette.bad }">{{ problem }}</span>
+                </section>
+
+                <section class="flex flex-col w-full p-4 gap-1.5 rounded-xl" :style="{ maxWidth: 380, marginTop: 14, backgroundColor: palette.raised }">
+                    <span class="text-[14px] font-semibold w-full" :style="{ color: palette.text }">To start a server</span>
+                    <span class="text-[14px] w-full" :style="{ color: palette.muted }">In the folder of this demo, run:</span>
+                    <span class="text-[14px] font-mono w-full" :style="{ color: palette.accent }">nidium-server server.ts</span>
+                    <span class="text-[14px] w-full" :style="{ color: palette.muted }">It only listens on this machine. Without one, the people are bots and nothing is kept.</span>
+                </section>
+            </section>
+        </ui-scroll-area>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    const store = useAppStore();
+    const session = useSession();
+    const palette = computed(() => store.palette);
+    const short = computed((): boolean => store.height < 720);
+    const isReady = computed((): boolean => store.nick.trim().length > 1);
+    const problem = ref<string>("");
+
+    function setNick(e: { value: string }): void {
+        store.nick = e.value;
+        problem.value = "";
+    }
+
+    function setServer(e: { value: string }): void {
+        store.server = e.value;
+    }
+
+    function connect(): void {
+        if (isReady.value) {
+            UI.blur();
+            session.enter("server");
+        } else {
+            problem.value = "A nickname has two letters at least";
+        }
+    }
+
+    function tryDemo(): void {
+        UI.blur();
+        if (!isReady.value) {
+            store.nick = "You";
+        }
+        session.enter("demo");
+    }
+</script>

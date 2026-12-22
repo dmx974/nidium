@@ -1,0 +1,98 @@
+<template>
+    <section :style="{ position: 'relative', left: 0, top: 0, width: store.width, height: store.height, overflow: false }">
+        <section ref="shade" :style="{ position: 'relative', left: 0, top: 0, width: store.width, height: store.height, backgroundColor: store.palette.dim, backdropFilter: 'blur(10px)', opacity: 0 }"></section>
+        <section n-if="held" ref="copy" :style="{ position: 'relative', left: held.x, top: held.y, width: held.w, height: held.h }"></section>
+        <section n-if="message" ref="bar" class="flex flex-row" :style="{ position: 'relative', left: place.bar, top: place.top, width: BAR, height: 52, paddingLeft: 4, paddingTop: 4, radius: 26, backgroundColor: store.palette.solid }">
+            <emoji-key n-for="emoji in REACTIONS" :key="emoji" :emoji="emoji" size="44" :picked="isGiven(emoji) ? store.palette.field : ''" @press="give(emoji)"></emoji-key>
+        </section>
+        <section ref="card" class="flex flex-col" :style="{ position: 'relative', left: place.card, top: place.actions, width: CARD, radius: 16, backgroundColor: store.palette.solid, overflow: false }">
+            <menu-line n-for="(line, i) in lines" :key="line.label" :line="line" :first="i === 0" @press="choose(line)"></menu-line>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { actionsOf, type MessageAction } from "../message-actions.ts";
+    import { reactFromMenu, useMessageList } from "../messages.ts";
+    import { painted } from "../design/painted.ts";
+    import { placeMenu } from "../chat/menu-place.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { animate, ease } from "../motion/motion.ts";
+    import { isDraft } from "../net/chat.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore, type MenuView } from "../store.ts";
+    import { REACTIONS } from "../protocol/wire.ts";
+    import type { Message } from "../protocol/types.ts";
+
+    /* What can be done with the message that was held: it stays over the shade, the reactions over it, the actions under it */
+    const BAR = 360, CARD = 250, LINE = 48;
+
+    const store = useAppStore();
+    const list = useMessageList();
+    const shade = ref<NidiumElement | null>(null);
+    const copy = ref<NidiumElement | null>(null);
+    const bar = ref<NidiumElement | null>(null);
+    const card = ref<NidiumElement | null>(null);
+    const menu = store.menu as MenuView;
+    const entry = useConversation().find(menu.key);
+    const message: Message | null = entry && !isDraft(entry) ? entry : null;
+    const me = useSession().client?.me || "";
+    const lines = entry ? actionsOf(entry) : [];
+    const row = list.rowOf(menu.key);
+    const held = list.placeOf(row);
+    const place = computed(() => placeMenu(store, held || { x: menu.x, y: menu.y, w: 0, h: 0 }, { bar: BAR, card: CARD, height: lines.length * LINE }));
+
+    painted(copy, (ctx) => {
+        if (row && held) {
+            ctx.translate(-held.rowX, -held.rowY);
+            list.paintRow(row, ctx, store.chatWidth);
+        }
+    });
+
+    const isGiven = (emoji: string): boolean => !!message?.re?.[emoji]?.includes(me);
+
+    /* |k|: 0 as if there was no menu, 1 when it's there */
+    function show(k: number, scale: number): void {
+        shade.value!.opacity = Math.min(1, k);
+        if (copy.value && held) {
+            copy.value.translateY = (place.value.message - held.y) * k;
+        }
+        for (const el of [bar.value, card.value]) {
+            if (el) {
+                el.opacity = Math.max(0, Math.min(1, k * 1.5));
+                el.scale = scale;
+            }
+        }
+    }
+
+    function close(): void {
+        animate(160, (k) => show(1 - k, 1 - 0.15 * k), () => store.closeMenu());
+    }
+
+    function give(emoji: string): void {
+        if (message) {
+            reactFromMenu(message, emoji, { x: menu.x, y: held ? held.y + held.h : menu.y });
+        }
+        close();
+    }
+
+    function choose(line: MessageAction): void {
+        close();
+        line.run();
+    }
+
+    onMounted(() => {
+        for (const el of [bar.value, card.value]) {
+            if (el) {
+                el.originX = held?.isMine ? 1 : 0;
+                el.originY = el === bar.value ? 1 : 0;
+            }
+        }
+        animate(260, (k) => show(k, 0.6 + 0.4 * k), undefined, ease.back);
+        /* What is under it doesn't get this press */
+        listenGestures(shade.value!, { tap: close, drag: () => ({ move() {}, end: close }) });
+    });
+    /* The window turned: the message isn't there anymore */
+    watch(() => [store.width, store.height], () => store.closeMenu());
+</script>

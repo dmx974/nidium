@@ -1,0 +1,52 @@
+<template>
+    <section class="flex-1 flex flex-col w-full" :style="{ backgroundColor: palette.background }">
+        <page-header title="" :inset="store.insets.left" @back="router.back()"></page-header>
+        <section n-if="chat" class="flex-1 flex flex-col items-center w-full" :style="{ scrollableY: true, overflow: false, paddingLeft: store.insets.left }">
+            <chat-avatar class="shrink-0" style="marginTop: 22" :name="chat.title" :color="chat.color" size="104"></chat-avatar>
+            <span class="w-full text-center text-[25px] font-bold pt-3" :style="{ color: palette.text }">{{ chat.title }}</span>
+            <span class="w-full text-center text-[15px]" :style="{ color: palette.muted }">{{ chat.subtitle }}</span>
+            <span n-if="chat.about" class="w-full text-center text-[15.5px] px-8 pt-3" :style="{ color: palette.text }">{{ chat.about }}</span>
+            <span class="w-full text-center text-[14px] pt-2 pb-4" :style="{ color: palette.muted }">{{ chat.total.toLocaleString("en-US") }} messages</span>
+
+            <setting-line class="w-full" title="Notifications">
+                <ui-switch :checked="!chat.mute" @input="setMute"></ui-switch>
+            </setting-line>
+            <section n-if="!chat.isDirect" class="flex flex-row items-center w-full shrink-0 px-4 pt-4" style="height: 60">
+                <span class="flex-1 text-[14px] font-semibold" :style="{ color: palette.muted }">{{ chat.members.length }} members</span>
+                <ui-button n-if="chat.canInvite" size="lg" variant="ghost" @press="invite">Add</ui-button>
+            </section>
+            <person-row class="w-full" n-for="person in chat.members" :key="person.id" :name="person.nick" :color="person.color" :online="person.online && !person.isBot" :note="noteOf(person)" @press="write(person.id)"></person-row>
+            <section n-if="!chat.isDirect" class="w-full shrink-0 px-4 pt-5">
+                <ui-button size="lg" variant="outline" style="width: '100%'" @press="leave">{{ chat.kind === "group" ? "Leave the group" : "Leave the channel" }}</ui-button>
+            </section>
+            <section class="shrink-0" :style="{ height: store.insets.bottom + 20 }"></section>
+        </section>
+        <chat-picker ref="picker" title="Add to the chat" people="true" @pick="add"></chat-picker>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { useAppRouter } from "../router.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore, type MemberRow } from "../store.ts";
+
+    /* What a chat is, and who is in it */
+    const store = useAppStore();
+    const router = useAppRouter();
+    const session = useSession();
+    const conversation = useConversation();
+    const palette = computed(() => store.palette);
+    const chat = computed(() => store.chat);
+    const picker = ref<{ open(): void } | null>(null);
+
+    const noteOf = ({ owner, isBot, about }: MemberRow): string => [owner && "Owner", isBot && "Bot"].filter(Boolean).join(", ") || about;
+    const setMute = (e: { checked: boolean }): void => session.client?.setFlags(conversation.chat!, { mute: !e.checked });
+    const invite = (): void => picker.value?.open();
+    const add = (user: string): void => session.client?.invite(conversation.chat!, user);
+    const write = (user: string): void => void conversation.openDirect(user);
+
+    function leave(): void {
+        session.client?.leave(conversation.chat!);
+    }
+</script>

@@ -1,0 +1,22 @@
+<template>
+    <section ref="face" :style="{ width: 8 + 8 * Math.max(2, label.length), height: 23 }"></section>
+</template>
+
+<script setup lang="ts">
+    import { painted } from "../design/painted.ts";
+    import { drawLabel } from "../design/text.ts";
+
+    /* How many messages weren't read */
+    const props = defineProps({ count: { type: Number, default: 0 }, tint: { type: String, default: "#000000" } });
+    const face = ref<NidiumElement | null>(null);
+    const label = computed((): string => props.count > 9999 ? Math.floor(props.count / 1000) + "k" : String(props.count));
+
+    painted(face, (ctx, width, height) => {
+        ctx.fillStyle = props.tint;
+        ctx.fillRect(0, 0, width, height, height / 2);
+        drawLabel(ctx, label.value, width / 2, height / 2, { size: 13.5, weight: 600, color: "#ffffff" }, { align: "center" });
+    }, () => [label.value, props.tint]);
+
+    /* A press is for what is under it */
+    onMounted(() => { face.value!.pointerEvents = false; });
+</script>

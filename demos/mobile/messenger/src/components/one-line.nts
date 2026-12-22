@@ -1,0 +1,23 @@
+<template>
+    <section ref="face" class="w-full" :style="{ height: props.lineHeight }"></section>
+</template>
+
+<script setup lang="ts">
+    import { painted } from "../design/painted.ts";
+    import { drawLabel } from "../design/text.ts";
+
+    /* A text on one line: cut with an ellipsis, with its emojis */
+    const props = defineProps({
+        words: { type: String, default: "" },
+        size: { type: Number, default: 15 },
+        weight: { type: Number, default: 400 },
+        tint: { type: String, default: "#000000" },
+        lineHeight: { type: Number, default: 22 }
+    });
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx, width, height) => {
+        const { words, size, weight, tint } = props;
+        drawLabel(ctx, words, 0, height / 2, { size, weight, color: tint }, { width });
+    }, () => [props.words, props.size, props.weight, props.tint]);
+</script>

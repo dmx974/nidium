@@ -1,0 +1,39 @@
+<template>
+    <ui-drawer ref="drawer" :title="props.title" :size="Math.min(560, store.height * 0.7)" @close="emit('closed')">
+        <section class="flex-1 flex flex-col w-full" style="scrollableY: true, overflow: false">
+            <person-row class="w-full" :inset="-16" n-for="line in lines" :key="line.id" :name="line.name" :color="line.color" @press="pick(line.id)"></person-row>
+        </section>
+    </ui-drawer>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* A drawer to choose a chat in, or a person who isn't in the one that is open */
+    interface Drawer { open(): void; close(value?: unknown): void }
+
+    const props = defineProps({ title: { type: String, default: "" }, people: { type: Boolean, default: false } });
+    const emit = defineEmits(["pick", "closed"]);
+    const store = useAppStore();
+    const drawer = ref<Drawer | null>(null);
+    const lines = ref<{ id: string; name: string; color: number }[]>([]);
+
+    function open(): void {
+        const { client } = useSession(), { chat } = useConversation();
+        lines.value = !client ? []
+            : props.people
+                ? [...client.book.people.values()].filter(({ id }) => !chat?.members.has(id)).map(({ id, nick, color }) => ({ id, name: nick, color }))
+                : client.book.sorted(false).filter((each) => client.book.canWrite(each))
+                    .map((each) => ({ id: each.id, name: client.book.title(each), color: client.book.color(each) }));
+        nextTick(() => drawer.value?.open());
+    }
+
+    function pick(id: string): void {
+        drawer.value?.close();
+        emit("pick", id);
+    }
+
+    defineExpose({ open });
+</script>

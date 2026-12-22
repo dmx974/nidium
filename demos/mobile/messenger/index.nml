@@ -1,0 +1,80 @@
+<!--
+    Tern, a messenger over WebSocket: this application, and the server it speaks to (server.ts). Double-click this file, or
+    run nidium index.nml. It has a demo mode for when there is no server.
+-->
+<application safearea="manual">
+    <meta>
+        <title>Tern</title>
+        <viewport>402x874</viewport>
+        <minsize>320x320</minsize>
+        <resizable>true</resizable>
+        <identifier>org.nidium.mobile.messenger</identifier>
+        <statusbar>auto</statusbar>
+        <orientation>portrait landscape</orientation>
+    </meta>
+
+    <assets>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/tern-logo.nts" />
+    <component src="src/components/tap-icon.nts" />
+    <component src="src/components/one-line.nts" />
+    <component src="src/components/count-badge.nts" />
+    <component src="src/components/chat-avatar.nts" />
+    <component src="src/components/status-marks.nts" />
+    <component src="src/components/color-dot.nts" />
+    <component src="src/components/wall-choice.nts" />
+    <component src="src/components/emoji-key.nts" />
+    <component src="src/components/emoji-panel.nts" />
+    <component src="src/components/setting-line.nts" />
+    <component src="src/components/person-row.nts" />
+    <component src="src/components/chat-row.nts" />
+    <component src="src/components/search-hits.nts" />
+    <component src="src/components/chat-picker.nts" />
+    <component src="src/components/connection-banner.nts" />
+    <component src="src/components/page-header.nts" />
+    <component src="src/components/push-panel.nts" />
+    <component src="src/components/chat-wallpaper.nts" />
+    <component src="src/components/chat-header.nts" />
+    <component src="src/components/pinned-bar.nts" />
+    <component src="src/components/message-row.nts" />
+    <component src="src/components/history-scrubber.nts" />
+    <component src="src/components/message-list.nts" />
+    <component src="src/components/quoted-bar.nts" />
+    <component src="src/components/recording-bar.nts" />
+    <component src="src/components/chat-composer.nts" />
+    <component src="src/components/menu-line.nts" />
+    <component src="src/components/message-menu.nts" />
+    <component src="src/components/reaction-burst.nts" />
+    <component src="src/components/photo-viewer.nts" />
+    <component src="src/pages/welcome-page.nts" />
+    <component src="src/pages/chats-page.nts" />
+    <component src="src/pages/chat-page.nts" />
+    <component src="src/pages/info-page.nts" />
+    <component src="src/pages/new-page.nts" />
+    <component src="src/pages/settings-page.nts" />
+    <component src="src/pages/main-page.nts" />
+
+    <script setup lang="ts">
+        import { FAMILY } from "./src/design/text.ts";
+        import { useAppStore } from "./src/store.ts";
+
+        const store = useAppStore();
+    </script>
+
+    <nss>
+        /* Over the page, not after it */
+        over: { position: "relative", left: 0, top: 0, width: "100%" }
+    </nss>
+
+    <layout>
+        <view :style="{ backgroundColor: store.palette.background, fontFamily: FAMILY[0] }">
+            <welcome-page class="flex-1 w-full" n-if="store.mode === 'none'"></welcome-page>
+            <main-page class="flex-1 w-full" n-else></main-page>
+            <photo-viewer class="over" n-if="store.viewer" :key="store.viewer"></photo-viewer>
+            <message-menu class="over" n-if="store.menu" :key="store.menu.key"></message-menu>
+            <reaction-burst class="over"></reaction-burst>
+        </view>
+    </layout>
+</application>

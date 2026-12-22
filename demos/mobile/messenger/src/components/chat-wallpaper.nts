@@ -1,0 +1,66 @@
+<template>
+    <section ref="frame" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: store.height, overflow: false }">
+        <section ref="drawings" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: store.height }"></section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { drawDoodles } from "../design/art.ts";
+    import { painted } from "../design/painted.ts";
+    import { WallpaperGL } from "../design/wallpaper-gl.ts";
+    import { animate, ease } from "../motion/motion.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+    import type { Chat, Entry } from "../net/chat.ts";
+
+    /* What is behind a chat: the colors turn by a quarter when a message leaves, and rest otherwise */
+    const store = useAppStore();
+    const session = useSession();
+    const frame = ref<NidiumElement | null>(null);
+    const drawings = ref<NidiumElement | null>(null);
+    let gl: WallpaperGL | null = null;
+    let turn = 0;
+    let stop: (() => void) | undefined;
+    let ignore: (() => void) | undefined;
+
+    const draw = (): void => gl?.draw(store.wallColors, turn);
+
+    painted(drawings, (ctx, width, height) => {
+        if (!gl) {
+            /* The same colors, still */
+            const gradient = ctx.createLinearGradient(0, 0, width * 0.6, height);
+            store.wallColors.forEach((color, i) => gradient.addColorStop(i / 3, color));
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+        }
+        drawDoodles(ctx, width, height, store.palette.doodle);
+    }, () => [store.palette, store.wall]);
+
+    function nudge(_chat: Chat, entry: Entry): void {
+        if (entry.from == session.client?.me) {
+            const from = turn, to = Math.floor(from + 1.001);
+            stop?.();
+            stop = animate(720, (k) => {
+                turn = from + (to - from) * k;
+                draw();
+            }, undefined, ease.inOut);
+        }
+    }
+
+    onMounted(() => {
+        try {
+            gl = new WallpaperGL();
+            /* The first child: under the drawings */
+            frame.value!.insertBefore(gl.canvas, drawings.value!);
+            gl.canvas.on("resize", draw);
+            watchEffect(draw);
+        } catch (e) {
+            console.error(`[tern] the wallpaper is still: ${(e as Error).message}`);
+        }
+        ignore = session.on("added", nudge);
+    });
+    onUnmounted(() => {
+        stop?.();
+        ignore?.();
+    });
+</script>

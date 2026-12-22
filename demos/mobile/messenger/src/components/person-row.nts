@@ -1,0 +1,26 @@
+<template>
+    <section class="flex flex-row items-center w-full gap-3 shrink-0" :style="{ height: 60, paddingLeft: 16 + props.inset, paddingRight: 16, cursor: 'pointer' }" @click="emit('press')">
+        <chat-avatar :name="props.name" :color="props.color" size="44" :online="props.online"></chat-avatar>
+        <section class="flex flex-col flex-1 justify-center" style="height: 60">
+            <one-line class="w-full" :words="props.name" size="16.5" weight="500" :tint="store.palette.text" line-height="22"></one-line>
+            <one-line n-if="props.note" class="w-full" :words="props.note" size="14" :tint="store.palette.muted" line-height="20"></one-line>
+        </section>
+        <ui-icon n-if="props.icon" :name="'lucide:' + props.icon" size="22" :color="props.icon === 'circle' ? store.palette.faint : store.palette.accent"></ui-icon>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+
+    /* A person or a chat in a list to choose from */
+    const props = defineProps({
+        name: { type: String, default: "" },
+        note: { type: String, default: "" },
+        color: { type: Number, default: 0 },
+        online: { type: Boolean, default: false },
+        icon: { type: String, default: "" },
+        inset: { type: Number, default: 0 }
+    });
+    const emit = defineEmits(["press"]);
+    const store = useAppStore();
+</script>

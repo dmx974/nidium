@@ -1,0 +1,37 @@
+<template>
+    <section class="flex flex-col items-center" style="width: 78, cursor: 'pointer', gap: 6">
+        <section ref="face" style="width: 74, height: 104"></section>
+        <span class="text-[13px] text-center w-full" :style="{ color: props.picked ? store.palette.accent : store.palette.muted }">{{ props.name }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { painted } from "../design/painted.ts";
+    import { wallColors, type WallName } from "../design/palette.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* A wallpaper, small */
+    const props = defineProps({ name: { type: String, default: "Dawn" }, picked: { type: Boolean, default: false } });
+    const emit = defineEmits(["press"]);
+    const store = useAppStore();
+    const face = ref<NidiumElement | null>(null);
+
+    painted(face, (ctx, width, height) => {
+        const gradient = ctx.createLinearGradient(0, 0, width, height), { mine, their, accent } = store.palette;
+        wallColors(props.name as WallName, store.isDark).forEach((color, i) => gradient.addColorStop(i / 3, color));
+        ctx.fillStyle = gradient;
+        ctx.fillRect(2, 2, width - 4, height - 4, 14);
+        ctx.fillStyle = their.fill[0];
+        ctx.fillRect(10, 56, 34, 14, 7);
+        ctx.fillStyle = mine.fill[1];
+        ctx.fillRect(28, 76, 36, 14, 7);
+        if (props.picked) {
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 2.5;
+            ctx.strokeRect(1.5, 1.5, width - 3, height - 3, 15);
+        }
+    }, () => [props.name, props.picked, store.palette]);
+
+    onMounted(() => listenGestures(face.value!, { tap: () => emit("press") }));
+</script>

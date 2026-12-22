@@ -1,0 +1,92 @@
+<template>
+    <section n-show="shown" ref="frame" :style="{ position: 'relative', left: props.offset, top: 0, width: props.span, height: store.height, overflow: false }">
+        <section n-if="!props.docked" ref="shade" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: store.height, backgroundColor: '#1a0f0a', opacity: 0 }"></section>
+        <section ref="sheet" :style="{ position: 'relative', left: 0, top: 0, width: props.span, height: store.height, backgroundColor: store.palette.background, touchAction: 'pan-y' }">
+            <section n-if="shown" class="flex-1 w-full">
+                <slot></slot>
+            </section>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { listenGestures } from "../motion/gesture.ts";
+    import { Spring } from "../motion/motion.ts";
+    import { useAppStore } from "../store.ts";
+
+    /*
+        A screen over another one. It comes from the right, and a finger that goes to the right takes it away: the one
+        under follows (|progress| tells how far it is, 0 to 1). Docked, in a large window, it just is there.
+    */
+    const props = defineProps({
+        open: { type: Boolean, default: false },
+        docked: { type: Boolean, default: false },
+        /* Where it is in the window, and its width */
+        offset: { type: Number, default: 0 },
+        span: { type: Number, default: 402 }
+    });
+    const emit = defineEmits(["closed", "progress"]);
+    const store = useAppStore();
+    const frame = ref<NidiumElement | null>(null);
+    const shade = ref<NidiumElement | null>(null);
+    const sheet = ref<NidiumElement | null>(null);
+    const shown = ref<boolean>(props.open);
+
+    const slide = new Spring(props.open ? 0 : props.span, (x) => {
+        const progress = props.docked ? 0 : 1 - Math.max(0, x) / props.span;
+        if (sheet.value) {
+            sheet.value.translateX = Math.max(0, x);
+        }
+        if (shade.value) {
+            shade.value.opacity = 0.28 * progress;
+        }
+        emit("progress", progress);
+    });
+
+    const goAway = (speed: number, dragged: boolean): void => slide.to(props.span, speed, () => {
+        shown.value = false;
+        if (dragged) {
+            emit("closed");
+        }
+    });
+
+    watch(() => props.open, (open: boolean) => {
+        if (open) {
+            shown.value = true;
+            if (props.docked) {
+                slide.set(0);
+            } else {
+                slide.to(0);
+            }
+        } else if (props.docked) {
+            slide.set(props.span);
+            shown.value = false;
+        } else if (shown.value) {
+            goAway(slide.speed, false);
+        }
+    });
+    /* The window turned */
+    watch(() => [props.span, props.docked], () => slide.set(props.open ? 0 : props.span));
+
+    onMounted(() => {
+        slide.set(slide.value);
+        listenGestures(frame.value!, {
+            drag: (axis, direction) => {
+                if (axis != "x" || direction < 0 || props.docked) {
+                    return null;
+                }
+                slide.stop();
+                return {
+                    move: (dx) => slide.set(Math.max(0, dx)),
+                    end: (speed) => {
+                        if (slide.value + speed * 0.12 > props.span * 0.45) {
+                            goAway(Math.max(0, speed), true);
+                        } else {
+                            slide.to(0, speed);
+                        }
+                    }
+                };
+            }
+        });
+    });
+</script>

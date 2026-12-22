@@ -1,0 +1,89 @@
+<template>
+    <section ref="frame" :style="{ position: 'absolute', left: 0, top: 0, width: store.width, height: store.height, overflow: false }">
+        <section ref="back" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: store.height, backgroundColor: '#000000' }"></section>
+        <section ref="face" :style="{ position: 'relative', left: 0, top: 0, width: store.width, height: store.height }"></section>
+        <section class="flex flex-row items-center" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: 52 + store.insets.top, paddingTop: store.insets.top, paddingLeft: 4 + store.insets.left, backgroundColor: 'rgba(0, 0, 0, 0.32)' }">
+            <tap-icon icon="chevron-left" size="28" tint="#ffffff" @press="close"></tap-icon>
+            <span class="flex-1 text-[16px] font-semibold" style="color: '#ffffff'">{{ author }}</span>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useConversation } from "../conversation.ts";
+    import { listenGestures } from "../motion/gesture.ts";
+    import { animate, Spring } from "../motion/motion.ts";
+    import { PinchView } from "../motion/pinch-view.ts";
+    import { useSession } from "../session.ts";
+    import { useAppStore } from "../store.ts";
+
+    /* A picture in the whole window: two fingers or a double tap zoom, and one that goes down or up throws it away */
+    const store = useAppStore();
+    const session = useSession();
+    const frame = ref<NidiumElement | null>(null);
+    const back = ref<NidiumElement | null>(null);
+    const face = ref<NidiumElement | null>(null);
+    const entry = useConversation().find(store.viewer);
+    const author = session.client?.book.people.get(entry?.from || "")?.nick || "";
+    const image = entry?.media ? session.pictures?.get(entry.media.id) || null : null;
+    const view = new PinchView(() => face.value?.requestPaint());
+    let ignore: (() => void) | undefined;
+
+    watchEffect(() => view.fit(store.width, store.height, image?.width || 1, image?.height || 1));
+
+    const fall = new Spring(0, (y) => {
+        if (face.value && back.value) {
+            face.value.translateY = y;
+            back.value.opacity = Math.max(0, 1 - Math.abs(y) / 420);
+        }
+    });
+
+    function close(): void {
+        const from = back.value!.opacity;
+        animate(180, (k) => {
+            back.value!.opacity = from * (1 - k);
+            face.value!.opacity = 1 - k;
+        }, () => { store.viewer = ""; });
+    }
+
+    onMounted(() => {
+        const el = face.value!;
+        /* Not in its style, which is given again when the window turns */
+        back.value!.opacity = 0;
+        el.paint = (ctx: CanvasRenderingContext2D) => {
+            if (image) {
+                ctx.drawImage(image, view.x, view.y, view.width, view.height);
+            }
+        };
+        animate(220, (k) => {
+            back.value!.opacity = k;
+            el.opacity = k;
+            el.scale = 0.92 + 0.08 * k;
+        });
+        ignore = view.listen();
+        listenGestures(frame.value!, {
+            doubleTap: (at) => view.toggle(at.x, at.y),
+            drag: (axis) => {
+                if (view.isZoomed || view.isPinched) {
+                    return view.drag();
+                }
+                return axis == "x" ? { move() {}, end() {} } : {
+                    move: (_dx, dy) => {
+                        if (!view.isPinched) {
+                            fall.set(dy);
+                        }
+                    },
+                    end: (_vx, vy) => {
+                        if (Math.abs(fall.value + vy * 0.12) > 130 && !view.isPinched) {
+                            close();
+                        } else {
+                            fall.to(0, vy);
+                        }
+                    }
+                };
+            }
+        });
+        frame.value!.on("mousewheel", (e: NidiumWheelEvent & { x: number; y: number }) => view.zoom(Math.exp(e.yrel * 0.004), e.x, e.y));
+    });
+    onUnmounted(() => ignore?.());
+</script>

@@ -1,0 +1,90 @@
+<template>
+    <section ref="face" :style="{ position: 'relative', left: 0, top: 0, width: store.chatWidth + ARROW }"></section>
+</template>
+
+<script setup lang="ts">
+    import { drawIcon } from "../design/art.ts";
+    import { hitMessage } from "../chat/bubble-hit.ts";
+    import { useConversation } from "../conversation.ts";
+    import { doubleTapRow, messageOf, openMenu, tapRow, useMessageList } from "../messages.ts";
+    import { listenGestures, type Drag, type Point } from "../motion/gesture.ts";
+    import { Spring } from "../motion/motion.ts";
+    import { useAppStore } from "../store.ts";
+
+    /*
+        A row of the list of the messages: one element, painted by the list with the message the row has at that time.
+        A swipe to the left answers it: the arrow is at its right, out of the window until then.
+    */
+    const ARROW = 60, REACH = 58;
+
+    const props = defineProps({ slotId: { type: Number, default: 0 } });
+    const store = useAppStore();
+    const list = useMessageList();
+    const row = list.slots.find((slot) => slot.id == props.slotId)!;
+    const face = ref<NidiumElement | null>(null);
+    let pulled = 0;
+
+    const slide = new Spring(0, (x) => {
+        pulled = x;
+        row.slide(x);
+    }, 420, 32);
+
+    /* From the window to the row */
+    function inRow({ x, y }: Point): [number, number] {
+        const left = store.isWide ? store.listWidth : 0;
+        return [x - left - slide.value, y - row.top - list.run.scroll];
+    }
+
+    function swipe(): Drag | null {
+        const message = messageOf(row), conversation = useConversation();
+        if (!message || !store.chat?.canWrite) {
+            return null;
+        }
+        let isReady = false;
+        return {
+            move: (dx) => {
+                const wasReady = isReady;
+                isReady = dx < -REACH;
+                if (isReady && !wasReady) {
+                    window.haptic?.("light");
+                }
+                /* Past the point it resists */
+                slide.set(Math.min(0, isReady ? -REACH + (dx + REACH) * 0.25 : dx));
+                face.value?.requestPaint();
+            },
+            end: () => {
+                if (isReady) {
+                    conversation.quote(message, "reply");
+                }
+                slide.to(0, 0);
+            }
+        };
+    }
+
+    onMounted(() => {
+        const el = face.value!;
+        el.paint = (ctx: CanvasRenderingContext2D, width: number) => {
+            list.paintRow(row, ctx, width - ARROW);
+            if (pulled < -4 && row.record?.kind == "bubble") {
+                const y = row.record.box.y + row.record.box.h / 2, k = Math.min(1, -pulled / REACH);
+                ctx.save();
+                ctx.globalAlpha = k;
+                ctx.fillStyle = store.palette.pill;
+                ctx.fillRect(width - ARROW + 10, y - 17, 34, 34, 17);
+                drawIcon(ctx, "reply", width - ARROW + 27, y, 18, "#ffffff");
+                ctx.restore();
+            }
+        };
+        row.attach(el);
+        listenGestures(el, {
+            tap: (at) => tapRow(row, ...inRow(at), at),
+            doubleTap: (at) => doubleTapRow(row, at),
+            hold: (at) => {
+                if (row.record?.kind == "bubble" && hitMessage(row.record, ...inRow(at))) {
+                    openMenu(row.record.entry, at);
+                }
+            },
+            drag: (axis, direction) => axis == "x" && direction < 0 ? swipe() : null
+        });
+    });
+</script>

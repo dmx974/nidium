@@ -1,0 +1,16 @@
+<template>
+    <section class="flex flex-row items-center gap-3 w-full" :style="{ height: 48, paddingLeft: 18, paddingRight: 16, cursor: 'pointer' }" @click="emit('press')">
+        <section n-if="!props.first" :style="{ position: 'relative', left: 0, top: 0, width: '100%', height: 1, backgroundColor: store.palette.hair }"></section>
+        <span class="flex-1 text-[16.5px]" :style="{ color }">{{ props.line.label }}</span>
+        <ui-icon :name="'lucide:' + props.line.icon" size="20" :color="color"></ui-icon>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useAppStore } from "../store.ts";
+
+    const props = defineProps({ line: { type: Object }, first: { type: Boolean, default: false } });
+    const emit = defineEmits(["press"]);
+    const store = useAppStore();
+    const color = computed((): string => props.line.danger ? store.palette.bad : store.palette.text);
+</script>
