@@ -192,7 +192,7 @@ void main() {
     function initGL(): void {
         const c = glCanvas.value;
         if (!c) return;
-        const ctx = c.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true });
+        const ctx = c.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true, pixelRatio: window.devicePixelRatio || 1 });
         if (!ctx) {
             gpuVersion.value = "WebGL 2 unavailable";
             return;

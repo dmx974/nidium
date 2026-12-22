@@ -1,9 +1,10 @@
 import { SurfaceTheme, useShowcaseStore } from "./store.ts";
-import { NAV_ITEMS, createShowcaseRouter } from "./router.ts";
+import { NAV_ITEMS, useShowcaseRouter } from "./router.ts";
 import { benchmarkOxc, transpileLive, runTranspiled, TS_PRESETS } from "./oxc-bench.ts";
 
 const store = useShowcaseStore();
-const router = createShowcaseRouter("/");
+// The layout was made before this module ran, with the router its pages follow: the same one here
+const router = useShowcaseRouter();
 
 router.afterEach((to) => {
     store.recordNavigation(to.fullPath);
@@ -66,6 +67,13 @@ if (argv.indexOf("--selftest") >= 0) {
 
     const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+    // Waits for what a page does in its own time (shaders to compile, a sound output to open), 4 s at most
+    const until = async (done: () => boolean): Promise<boolean> => {
+        const end = performance.now() + 4000;
+        while (!done() && performance.now() < end) await wait(20);
+        return done();
+    };
+
     const runSelfTest = async (): Promise<void> => {
         try {
             await wait(160);
@@ -92,15 +100,15 @@ if (argv.indexOf("--selftest") >= 0) {
 
             // 3. WebGL 2 route & toDataURL() PNG capture
             router.push("/webgl");
-            await wait(220);
+            const captured = await until(() => store.snapshots.length >= 1);
             check(router.name.value === "webgl", "navigated to /webgl");
-            check(store.snapshots.length >= 1, `WebGL 2 toDataURL() captured PNG (${store.snapshots[0]?.bytes || 0} B)`);
+            check(captured, `WebGL 2 toDataURL() captured PNG (${store.snapshots[0]?.bytes || 0} B)`);
 
             // 4. Audio DSP route
             router.push("/audio");
-            await wait(120);
+            const spectrum = await until(() => collectText(canvas).indexOf("16-BAND LIVE SPECTRUM") >= 0);
             check(router.name.value === "audio", "navigated to /audio");
-            check(collectText(canvas).indexOf("16-BAND LIVE SPECTRUM") >= 0, "audio DSP spectrum panel rendered");
+            check(spectrum, "audio DSP spectrum panel rendered");
 
             // 5. UIKit & Tailwind v4 route + store mutations
             router.push("/ui");
