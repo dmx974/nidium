@@ -107,7 +107,13 @@ pub fn detect_source_type(filename: &str) -> SourceType {
     SourceType::ts()
 }
 
+/// What the name of a `<script setup>` ends with: its template uses names the code doesn't.
+const SETUP_SUFFIX: &str = "?setup";
+
 /// Transpiles TypeScript/TSX/JavaScript source code into clean JavaScript.
+///
+/// An import nothing in the code uses is a type for TypeScript, and is removed; the one of a
+/// `<script setup>` (a filename that ends with `?setup`) is kept: its template can use it.
 ///
 /// Preserves both ES modules (`import`/`export`) and CommonJS/script syntax
 /// (`require`, top-level statements) without wrapping.
@@ -116,6 +122,10 @@ pub fn transpile_str(source: &str, filename: &str) -> Result<String, String> {
         "input.ts"
     } else {
         filename
+    };
+    let (effective_filename, setup) = match effective_filename.strip_suffix(SETUP_SUFFIX) {
+        Some(name) => (name, true),
+        None => (effective_filename, false),
     };
     let source_type = detect_source_type(effective_filename);
 
@@ -163,6 +173,7 @@ pub fn transpile_str(source: &str, filename: &str) -> Result<String, String> {
         allow_namespaces: true,
         allow_declare_fields: true,
         optimize_const_enums: true,
+        only_remove_type_imports: setup,
         ..TypeScriptOptions::default()
     };
 
@@ -354,6 +365,25 @@ mod tests {
         assert!(!out.contains("PublicInfo"), "output: {out}");
         assert!(out.contains("import { bar } from \"./bar\";"), "output: {out}");
         assert!(out.contains("export const result = bar(1);"), "output: {out}");
+    }
+
+    #[test]
+    fn test_imports_of_a_setup() {
+        let src = r#"
+            import { ITEMS, type Item } from "./items.ts";
+            import type { Store } from "./store.ts";
+            const count: number = 1;
+        "#;
+        let module = ffi_transpile(src, "mod.ts").unwrap();
+        assert!(!module.contains("ITEMS"), "output: {module}");
+        for name in ["card.nts?setup", "inline.ts?setup"] {
+            let setup = ffi_transpile(src, name).unwrap();
+            assert!(setup.contains("import { ITEMS } from \"./items.ts\";"), "output: {setup}");
+            assert!(!setup.contains("Item }"), "output: {setup}");
+            assert!(!setup.contains("Store"), "output: {setup}");
+        }
+        let error = ffi_transpile("const = 1", "card.nts?setup").unwrap_err();
+        assert!(error.starts_with("card.nts:"), "error: {error}");
     }
 
     #[test]

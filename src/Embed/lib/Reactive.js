@@ -610,6 +610,8 @@ module.exports = {
     watchEffect: (fn) => scoped(watchEffect(fn)),
     effect:      (fn) => scoped(effect(fn)),
     untrack, batch, nextTick, effectScope,
+    /* fn is called when the scope that runs now is stopped (nothing without one) */
+    onScopeDispose: scoped,
     signal:      ref,
     IS_SIGNAL
 };

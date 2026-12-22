@@ -1632,13 +1632,17 @@ interface NidiumFS {
 declare const FS: NidiumFS;
 declare const fs: NidiumFS;
 
-declare class DB {
-    constructor(path: string);
+/** A database of keys and values, from `require("DB")` or `import DB from "DB"`: there is no global of this name. */
+interface DB {
     set(key: string, value: any): void;
     get<T = any>(key: string): T | undefined;
     delete(key: string): void;
     close(): void;
     drop(): void;
+}
+
+interface NidiumDBConstructor {
+    new (path: string): DB;
 }
 
 // ============================================================================
@@ -2300,7 +2304,7 @@ declare function require(id: "Tailwind"): typeof import("Tailwind");
 declare function require(id: "Sound"): typeof import("Sound");
 declare function require(id: "DSP"): typeof import("DSP");
 declare function require(id: "Elements"): typeof import("Elements");
-declare function require(id: "DB"): typeof DB;
+declare function require(id: "DB"): NidiumDBConstructor;
 declare function require(id: "File"): typeof File;
 declare function require(id: "FS" | "fs"): NidiumFS;
 declare function require(id: "HTTP"): typeof HTTP;
@@ -2372,6 +2376,8 @@ declare module "Reactive" {
     export function nextTick(): Promise<void>;
     export function nextTick<T>(fn: () => T): Promise<T>;
     export function effectScope(): EffectScope;
+    /** `fn` is called when the scope that runs now is stopped. */
+    export function onScopeDispose(fn: () => void): () => void;
 }
 
 declare module "Store" {
@@ -2803,6 +2809,11 @@ interface NidiumElementsModule {
     Exists(tag: string): boolean;
     Loader(attributes: { src?: string }): string | undefined;
     [tag: string]: any;
+}
+
+declare module "DB" {
+    const DB: NidiumDBConstructor;
+    export default DB;
 }
 
 declare module "BackButton" {

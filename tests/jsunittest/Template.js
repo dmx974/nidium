@@ -348,6 +348,29 @@ Tests.registerAsync("Template ref= sets a ref to the element", function(next) {
     next();
 }, 2000);
 
+Tests.registerAsync("Template ref= of a ref that has an array collects the rows of a n-for", async function(next) {
+    var rows = TR.ref([]), list = TR.ref(["a", "b", "c"]);
+    var box = TplMount('<section n-for="id in list" :key="id" ref="rows" :id="id"></section>', { rows: rows, list: list });
+    var ids = () => rows.value.map((el) => el.id).join(" ");
+    var all = ids();
+
+    list.value = ["a", "c", "d"];
+    await TR.nextTick();
+    var changed = ids();
+    box.removeFromParent();
+    var after = rows.value.length;
+    next();
+    Assert.strictEqual(all, "a b c");
+    Assert.strictEqual(changed, "a c d", "the one that went left it, the new one came");
+    Assert.strictEqual(after, 0, "nothing once they are removed");
+}, 2000);
+
+Tests.register("Template an import only the template uses is kept in a TypeScript setup", function() {
+    var js = Nidium.stripTypes('import { ITEMS, type Item } from "./items.ts";', "card.nts?setup");
+    Assert.ok(js.includes("ITEMS") && !js.includes("type Item"), js);
+    Assert.ok(!Nidium.stripTypes('import { ITEMS } from "./items.ts";', "mod.ts").includes("ITEMS"), "a module drops it");
+});
+
 Tests.registerAsync("Template NML 1 trees don't go through the templates", function(next) {
     Assert.equal(TPL.handles([{ type: "section", attributes: { class: "a", "on:click": "x()" }, children: [] },
                               { type: "textNode", text: "plain" }]), false);

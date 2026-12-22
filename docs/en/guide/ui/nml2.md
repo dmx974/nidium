@@ -148,6 +148,15 @@ Two-way: the element shows the value, and what the user changes is written back.
 
 Sets the ref `name` of the scope (or the variable of that name) to the element, while the tree is created. In the template the ref is unwrapped (`box.hide()`), in the setup it's `box.value`.
 
+A ref that has an array collects the elements, which is what the rows of an `n-for` want; one that is removed leaves it. The order is the one they were created in:
+
+```xml
+<script setup>
+    const rows = ref([]);
+</script>
+<section n-for="item in items" :key="item.id" ref="rows"></section>
+```
+
 ## Watching several sources
 
 `watch([a, () => b.value], ([a, b], [oldA, oldB]) => {})` takes an array of refs and getters and runs once per change of any of them, with the arrays of the new and the old values (`{ immediate: true }` runs it at once).

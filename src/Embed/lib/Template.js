@@ -550,7 +550,8 @@ function stripTSIfNeeded(code, lang, file) {
     const isTS = (lang && /^(ts|typescript)$/i.test(String(lang)))
         || (file && /\.(nts|tsx?|mts|cts)$/i.test(String(file)));
     if (isTS && typeof Nidium !== "undefined" && typeof Nidium.stripTypes === "function") {
-        return Nidium.stripTypes(code, file || "inline.ts");
+        /* "?setup" : the imports only the template uses are kept (third-party/nidium-ts) */
+        return Nidium.stripTypes(code, `${file || "inline.ts"}?setup`);
     }
     return code;
 }
@@ -896,13 +897,21 @@ function bind(el, node, scope) {
             }
         } else if (key == "ref") {
             const holder = scope.find(value);
-            if (holder && R.isRef(holder[value])) {
+            if (holder && R.isRef(holder[value]) && Array.isArray(holder[value].peek())) {
+                collectRef(holder[value], el);
+            } else if (holder && R.isRef(holder[value])) {
                 holder[value].value = el;
             } else {
                 scope.proxy[value] = el;
             }
         }
     }
+}
+
+/* ref([]) : the elements that have this ref (the rows of a n-for), without the ones that are removed */
+function collectRef(list, el) {
+    list.value = list.peek().concat(el);
+    R.onScopeDispose(() => { list.value = list.peek().filter((other) => other !== el); });
 }
 
 /* Creates the element of |node| with its bindings (the subtree too) */
