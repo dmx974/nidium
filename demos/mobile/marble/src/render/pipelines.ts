@@ -49,10 +49,10 @@ export function createPipelines(device: GPUDevice, format: GPUTextureFormat) {
         depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" }
     });
     /* A pass over a whole target */
-    const full = (mod: GPUShaderModule, entryPoint: string, target: GPUTextureFormat, blend?: GPUBlendState) => device.createRenderPipeline({
+    const full = (mod: GPUShaderModule, entryPoint: string, target: GPUTextureFormat, blend?: GPUBlendState, second?: GPUTextureFormat) => device.createRenderPipeline({
         layout: "auto",
         vertex: { module: mod, entryPoint: "screen" },
-        fragment: { module: mod, entryPoint, targets: [{ format: target, blend }] }
+        fragment: { module: mod, entryPoint, targets: second ? [{ format: target, blend }, { format: second }] : [{ format: target, blend }] }
     });
 
     return {
@@ -70,10 +70,11 @@ export function createPipelines(device: GPUDevice, format: GPUTextureFormat) {
             layout: "auto",
             vertex: { module: back, entryPoint: "screen" },
             fragment: { module: back, entryPoint: "fragment", targets: [{ format: HDR }] },
-            depthStencil: depth(false, "always"),
+            depthStencil: depth(false, "less-equal"),
             multisample: { count: SAMPLES }
         }),
         sky: full(sky, "fragment", HDR),
+        downScene: full(post, "downScene", HDR, undefined, "r16float"),
         down: full(post, "down", HDR),
         up: full(post, "up", HDR, { color: { srcFactor: "constant", dstFactor: "one-minus-constant" }, alpha: {} }),
         occlusion: full(post, "occlusion", "rgba8unorm"),

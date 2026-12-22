@@ -1,8 +1,8 @@
 /* The platforms : one instanced draw of rounded boxes, their materials */
 
-import { COMMON } from "./common.ts";
+import { COMMON, noise3 } from "./common.ts";
 
-export const SOLIDS = COMMON + /* wgsl */`
+export const SOLIDS = COMMON + noise3(3, 4) + /* wgsl */`
 struct In {
     @location(0) corner : vec3f,
     @location(1) normal : vec3f,
@@ -57,7 +57,7 @@ fn sunlight(p : vec3f, n : vec3f) -> f32 {
     let uv = s.xy * vec2f(0.5, -0.5) + 0.5;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || s.z > 1.0) { return 1.0; }
     let t = g.lens.z;
-    let z = s.z - 0.0015;
+    let z = s.z - 0.003;
     var sum = textureSampleCompareLevel(shadowMap, shadowSampler, uv, z) * 2.0;
     sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(t * 1.7, t * 0.6), z);
     sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(-t * 0.6, t * 1.7), z);
@@ -101,7 +101,7 @@ fn lines(v : f32, w : f32) -> f32 {
 
     let w1 = noise3(p * 0.9);
     let w2 = noise3(p * 2.7 + w1 * 3.0);
-    let grain = noise3(p * 9.0);
+    let grain = noise3(p * 9.0 + w2 * 2.0);
 
     if (mat == 0 || mat == 5 || mat == 7) {
         // Veined stone

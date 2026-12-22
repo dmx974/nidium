@@ -16,11 +16,27 @@ struct Post {
 // Half size : 4 bilinear taps
 @fragment fn down(i : Screen) -> @location(0) vec4f {
     let t = 1.0 / vec2f(textureDimensions(tex));
-    var c = textureSampleLevel(tex, smp, i.uv + t * vec2f(-1, -1), 0.0).rgb;
-    c += textureSampleLevel(tex, smp, i.uv + t * vec2f(1, -1), 0.0).rgb;
-    c += textureSampleLevel(tex, smp, i.uv + t * vec2f(-1, 1), 0.0).rgb;
-    c += textureSampleLevel(tex, smp, i.uv + t * vec2f(1, 1), 0.0).rgb;
-    return vec4f(min(c * 0.25, vec3f(24.0)), 1.0);
+    var c = textureSampleLevel(tex, smp, i.uv + t * vec2f(-1, -1), 0.0);
+    c += textureSampleLevel(tex, smp, i.uv + t * vec2f(1, -1), 0.0);
+    c += textureSampleLevel(tex, smp, i.uv + t * vec2f(-1, 1), 0.0);
+    c += textureSampleLevel(tex, smp, i.uv + t * vec2f(1, 1), 0.0);
+    return min(c * 0.25, vec4f(24.0));
+}
+
+// The first one also keeps how much of it is sky (alpha), for the rays, and the depth, for the occlusion
+struct Half { @location(0) color : vec4f, @location(1) depth : f32 };
+fn tap(uv : vec2f) -> vec4f {
+    let c = textureSampleLevel(tex, smp, uv, 0.0);
+    return vec4f(c.rgb, step(500.0, c.a));
+}
+@fragment fn downScene(i : Screen) -> Half {
+    let size = vec2f(textureDimensions(tex));
+    let t = 1.0 / size;
+    let c = tap(i.uv + t * vec2f(-1, -1)) + tap(i.uv + t * vec2f(1, -1)) + tap(i.uv + t * vec2f(-1, 1)) + tap(i.uv + t * vec2f(1, 1));
+    var o : Half;
+    o.color = min(c * 0.25, vec4f(24.0));
+    o.depth = textureLoad(tex, vec2i(i.uv * size), 0).a;
+    return o;
 }
 @fragment fn up(i : Screen) -> @location(0) vec4f {
     let t = 1.0 / vec2f(textureDimensions(tex));
@@ -34,20 +50,23 @@ struct Post {
 
 @group(0) @binding(2) var<uniform> u : Post;
 
+@group(0) @binding(7) var depthMap : texture_2d<f32>;
+
 fn depthAt(uv : vec2f) -> f32 {
-    let size = vec2f(textureDimensions(tex));
-    return textureLoad(tex, vec2i(clamp(uv, vec2f(0.0), vec2f(0.999)) * size), 0).a;
+    let size = vec2f(textureDimensions(depthMap));
+    return textureLoad(depthMap, vec2i(clamp(uv, vec2f(0.0), vec2f(0.999)) * size), 0).r;
 }
 fn viewAt(uv : vec2f) -> vec3f {
     let z = depthAt(uv);
     return vec3f((uv.x * 2.0 - 1.0) * u.a.x * z, (1.0 - uv.y * 2.0) * u.a.y * z, z);
 }
 
-// Ambient occlusion from the depth
+// Ambient occlusion from the depth, both at half size
 @fragment fn occlusion(i : Screen) -> @location(0) vec4f {
     let p = viewAt(i.uv);
     if (p.z > 60.0) { return vec4f(1.0); }
-    let t = 1.5 / vec2f(textureDimensions(tex));
+    // Two texels away : closer, the 11 bits of a depth give a flat floor steps
+    let t = 2.0 / vec2f(textureDimensions(depthMap));
     let px = viewAt(i.uv + vec2f(t.x, 0.0)) - p;
     let qx = p - viewAt(i.uv - vec2f(t.x, 0.0));
     let py = viewAt(i.uv + vec2f(0.0, t.y)) - p;
@@ -59,34 +78,34 @@ fn viewAt(uv : vec2f) -> vec3f {
     let spread = vec2f(radius / (2.0 * u.a.x * p.z), radius / (2.0 * u.a.y * p.z));
     let turn = fract(dot(floor(i.at.xy), vec2f(0.7548777, 0.569840))) * 6.2831853;
     var sum = 0.0;
-    for (var k = 0; k < 9; k++) {
-        let f = (f32(k) + 0.6) / 9.0;
+    for (var k = 0; k < 6; k++) {
+        let f = (f32(k) + 0.6) / 6.0;
         let a = turn + f32(k) * 2.4;
         let q = viewAt(i.uv + vec2f(cos(a), sin(a)) * spread * f);
         let v = q - p;
         let d = length(v) + 0.0001;
-        sum += max(dot(n, v / d) - 0.12, 0.0) * smoothstep(radius * 1.8, radius * 0.4, d);
+        sum += max(dot(n, v / d) - 0.17, 0.0) * smoothstep(radius * 1.8, radius * 0.4, d);
     }
-    let ao = clamp(1.0 - sum / 9.0 * 2.0, 0.0, 1.0);
+    let ao = clamp(1.0 - sum / 6.0 * 2.1, 0.0, 1.0);
     return vec4f(vec3f(ao), 1.0);
 }
 
-// Light that streams from the sun past what is in front of it
+// Light that streams from the sun past what is in front of it : read in the picture at a quarter of its size
 @fragment fn rays(i : Screen) -> @location(0) vec4f {
     var uv = i.uv;
-    let stepv = (u.b.xy - uv) / 28.0 * 0.92;
+    let stepv = (u.b.xy - uv) / 14.0 * 0.92;
     var sum = vec3f(0.0);
     var fall = 1.0;
-    for (var k = 0; k < 28; k++) {
+    uv -= stepv * fract(52.9829189 * fract(dot(i.at.xy, vec2f(0.06711056, 0.00583715)))) * 0.5;
+    for (var k = 0; k < 14; k++) {
         uv += stepv;
         let c = textureSampleLevel(tex, smp, uv, 0.0);
-        let sky = select(0.0, 1.0, c.a > 500.0);
         let d = (uv - u.b.xy) * vec2f(u.a.x / u.a.y, 1.0);
         let near = exp(-dot(d, d) * 14.0);
-        sum += min(c.rgb, vec3f(4.0)) * sky * near * fall;
-        fall *= 0.96;
+        sum += min(c.rgb, vec3f(4.0)) * c.a * near * fall;
+        fall *= 0.92;
     }
-    return vec4f(sum / 16.0, 1.0);
+    return vec4f(sum / 8.0, 1.0);
 }
 
 @group(0) @binding(3) var bloomMap : texture_2d<f32>;
@@ -107,7 +126,7 @@ fn aces(x : vec3f) -> vec3f {
         col.r = textureSampleLevel(tex, smp, i.uv + shift, 0.0).r;
         col.b = textureSampleLevel(tex, smp, i.uv - shift, 0.0).b;
     }
-    let depth = depthAt(i.uv);
+    let depth = textureLoad(tex, vec2i(i.uv * vec2f(textureDimensions(tex))), 0).a;
     let ao = textureSampleLevel(aoMap, smp, i.uv, 0.0).r;
     col *= mix(1.0, ao, u.fx.z * smoothstep(50.0, 30.0, depth));
 

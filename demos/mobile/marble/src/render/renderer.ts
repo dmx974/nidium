@@ -1,7 +1,7 @@
 /*
- * The picture, with WebGPU : the shadow of the sun, the sky and its clouds at half size, the scene with four
- * samples a pixel (the solids in one instanced draw, the marble that ray traces what it shows), then ambient
- * occlusion, rays of light, bloom, depth of field and the grade of the world.
+ * The picture, with WebGPU : the shadow of the sun, the clouds at a quarter of the size, the scene with
+ * four samples a pixel (the solids in one instanced draw, the marble that ray traces what it shows, the sky where
+ * nothing hides it), then what is worked out on smaller copies of it : ambient occlusion, rays of light, bloom, depth of field and the grade of the world.
  */
 
 import { roundedBox, sphere, octahedron, torus, type Mesh } from "./meshes.ts";
@@ -57,7 +57,7 @@ export class Renderer {
             console.log("[marble] WebGPU: " + e.error.message);
         });
         const format = gpu.getPreferredCanvasFormat();
-        this.context = this.canvas.getContext("webgpu");
+        this.context = this.canvas.getContext("webgpu", { pixelRatio: Math.min(2, window.devicePixelRatio || 1) });
         this.context.configure({ device, format });
         this.createBuffers();
         this.linear = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
@@ -117,9 +117,9 @@ export class Renderer {
         const compare = d.createSampler({ compare: "less", magFilter: "linear", minFilter: "linear" });
         const g: [number, GPUBindingResource] = [0, { buffer: b.globals }], m: [number, GPUBindingResource] = [1, { buffer: b.marble }];
         this.groups = {
-            solid: bindGroup(d, p.solid, g, [1, this.shadowView], [2, compare]),
+            solid: bindGroup(d, p.solid, g, [1, this.shadowView], [2, compare], [3, noise], [4, repeat]),
             solidShadow: bindGroup(d, p.solidShadow, g),
-            marble: bindGroup(d, p.marble, g, m),
+            marble: bindGroup(d, p.marble, g, m, [2, noise], [3, repeat]),
             marbleShadow: bindGroup(d, p.marbleShadow, g, m),
             ghost: bindGroup(d, p.ghost, g, [1, { buffer: b.ghost }]),
             gem: bindGroup(d, p.gem, g),
@@ -139,7 +139,7 @@ export class Renderer {
         this.width = w;
         this.height = h;
         for (const texture of this.targets?.textures ?? []) texture.destroy();
-        this.targets = createTargets(this.device, this.pipelines, this.linear, this.buffers.post, w, h);
+        this.targets = createTargets(this.device, this.pipelines, this.linear, this.buffers.globals, this.buffers.post, w, h);
     }
 
     /* The solids of a world, and what only decorates it. All must have their look. */
@@ -168,9 +168,9 @@ export class Renderer {
         const t = this.targets, p = this.pipelines, g = t.groups;
         this.full(encoder, t.passes.sky, p.sky, this.groups.sky);
         this.drawScene(encoder, v);
+        for (let i = 0; i < 4; i++) this.full(encoder, t.passes.down[i], i ? p.down : p.downScene, g.down[i]);
         this.full(encoder, t.passes.occlusion, p.occlusion, g.occlusion);
-        this.full(encoder, t.passes.rays, p.rays, g.rays);
-        for (let i = 0; i < 4; i++) this.full(encoder, t.passes.down[i], p.down, g.down[i]);
+        if (this.camera.rays > 0.001) this.full(encoder, t.passes.rays, p.rays, g.rays);
         for (let i = 2; i >= 0; i--) this.full(encoder, t.passes.up[i], p.up, g.up[i], HALF);
         this.screen.view = this.context.getCurrentTexture().createView();
         this.full(encoder, this.output, p.composite, g.composite);
@@ -225,8 +225,6 @@ export class Renderer {
             pass.setPipeline(pipeline);
             pass.setBindGroup(0, group);
         };
-        use(p.back, this.targets!.groups.back);
-        pass.draw(3);
         use(p.solid, g.solid);
         this.drawBoxes(pass);
         if (v.crystals) {
@@ -241,6 +239,8 @@ export class Renderer {
         }
         use(p.marble, g.marble);
         this.drawMesh(pass, this.meshes.ball);
+        use(p.back, this.targets!.groups.back);
+        pass.draw(3);
         if (v.ghost) {
             use(p.ghost, g.ghost);
             this.drawMesh(pass, this.meshes.ball);

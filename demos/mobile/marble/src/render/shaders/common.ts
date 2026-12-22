@@ -25,13 +25,6 @@ fn hash(p : vec3f) -> f32 {
     q *= 17.0;
     return fract(q.x * q.y * q.z * (q.x + q.y + q.z));
 }
-fn noise3(p : vec3f) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash(i), hash(i + vec3f(1, 0, 0)), u.x), mix(hash(i + vec3f(0, 1, 0)), hash(i + vec3f(1, 1, 0)), u.x), u.y),
-               mix(mix(hash(i + vec3f(0, 0, 1)), hash(i + vec3f(1, 0, 1)), u.x), mix(hash(i + vec3f(0, 1, 1)), hash(i + vec3f(1, 1, 1)), u.x), u.y), u.z);
-}
 
 // Where the sun is seen : lower than the light it gives, so that it's in the picture
 fn disk() -> vec3f { return vec3f(g.below.w, g.cloudLit.w, g.cloudDark.w); }
@@ -48,3 +41,10 @@ fn skyColor(d : vec3f) -> vec3f {
 `;
 
 /* ---------------------------------------------------------------- solids */
+
+/* noise3() : a value per unit, read in the texture the clouds are made of (it repeats every 16 units) */
+export const noise3 = (texture: number, sampler: number): string => /* wgsl */`
+@group(0) @binding(${texture}) var noiseMap : texture_3d<f32>;
+@group(0) @binding(${sampler}) var noiseSampler : sampler;
+fn noise3(p : vec3f) -> f32 { return textureSampleLevel(noiseMap, noiseSampler, p / 16.0, 0.0).b; }
+`;

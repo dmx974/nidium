@@ -1,6 +1,6 @@
-/* The noise of the clouds, the sky at half size and its copy behind the scene */
+/* The noise of the clouds, the clouds and the aurora at a quarter of the size, and the sky behind the scene */
 
-import { COMMON } from "./common.ts";
+import { COMMON, noise3 } from "./common.ts";
 import { FULLSCREEN } from "./fullscreen.ts";
 
 export const NOISE = /* wgsl */`
@@ -35,14 +35,15 @@ fn fbm(p : vec3f, period : f32) -> f32 {
 }
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
     let p = vec3f(id) / 64.0;
-    textureStore(out, id, vec4f(fbm(p * 4.0, 4.0), fbm(p * 12.0 + 7.0, 12.0), 0.0, 1.0));
+    // b : one value every 4 texels, what noise3() of the solids and of the marble reads
+    textureStore(out, id, vec4f(fbm(p * 4.0, 4.0), fbm(p * 12.0 + 7.0, 12.0), value(p * 16.0, 16.0), 1.0));
 }
 `;
 
-export const SKY = COMMON + FULLSCREEN + /* wgsl */`
-@group(0) @binding(1) var noiseMap : texture_3d<f32>;
-@group(0) @binding(2) var noiseSampler : sampler;
-
+/*
+ * What costs, on few pixels : the clouds and the aurora, already multiplied, and how much of the sky they hide
+ */
+export const SKY = COMMON + noise3(1, 2) + FULLSCREEN + /* wgsl */`
 fn density(p : vec3f) -> f32 {
     let top = g.fwd.w;
     let h = (p.y - (top - 16.0)) / 16.0;
@@ -60,18 +61,9 @@ fn density(p : vec3f) -> f32 {
     let ndc = vec2f(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
     let far = g.invViewProj * vec4f(ndc, 1.0, 1.0);
     let d = normalize(far.xyz / far.w - g.eye.xyz);
-    var col = skyColor(d);
+    var col = vec3f(0.0);
+    var hidden = 0.0;
 
-    // Stars, high up, at night
-    if (g.zenith.w > 0.0 && d.y > -0.05) {
-        let q = d * 160.0;
-        let c = floor(q);
-        let h = hash(c);
-        if (h > 0.985) {
-            let f = length(fract(q) - 0.5);
-            col += vec3f(0.8, 0.85, 1.0) * smoothstep(0.4, 0.05, f) * (h - 0.985) * 80.0 * g.zenith.w * (0.7 + 0.3 * sin(g.eye.w * 3.0 + h * 500.0)) * smoothstep(-0.05, 0.3, d.y);
-        }
-    }
     // Curtains of aurora
     if (g.horizon.w > 0.0 && d.y > -0.08) {
         let t = g.eye.w * 0.05;
@@ -98,13 +90,15 @@ fn density(p : vec3f) -> f32 {
         let start = max(t0, 0.0);
         let end = min(t1, start + 90.0);
         if (start < 900.0) {
-            let steps = 22.0;
+            let steps = 12.0;
             let dt = (end - start) / steps;
-            let jitter = fract(sin(dot(i.at.xy, vec2f(12.9898, 78.233))) * 43758.5453);
+            // Each pixel of four starts a quarter of a step after another : BACKGROUND reads the four together
+            let cell = vec2u(i.at.xy) & vec2u(1u);
+            let jitter = (f32((cell.x ^ cell.y) * 2u + cell.y) + 0.5) * 0.25;
             var t = start + dt * jitter;
             var acc = vec3f(0.0);
             var through = 1.0;
-            for (var k = 0; k < 22; k++) {
+            for (var k = 0; k < 12; k++) {
                 let p = g.eye.xyz + d * t;
                 let den = density(p);
                 if (den > 0.01) {
@@ -125,19 +119,50 @@ fn density(p : vec3f) -> f32 {
             var cloud = acc + rest * through;
             let haze = 1.0 - exp(-max(start - 40.0, 0.0) * 0.006);
             cloud = mix(cloud, mix(g.horizon.rgb, g.cloudLit.rgb, 0.25) + g.sunColor.rgb * pow(max(dot(d, disk()), 0.0), 6.0) * 0.2, haze);
-            col = mix(col, cloud, smoothstep(-0.005, -0.05, d.y));
+            hidden = smoothstep(-0.005, -0.05, d.y);
+            col = mix(col, cloud, hidden);
         }
     }
-    return vec4f(col, 1.0);
+    return vec4f(col, hidden);
 }
 `;
 
-/* The sky copied behind the scene, at the far end of it */
-export const BACKGROUND = FULLSCREEN + /* wgsl */`
-@group(0) @binding(0) var sky : texture_2d<f32>;
-@group(0) @binding(1) var smp : sampler;
-@fragment fn fragment(i : Screen) -> @location(0) vec4f {
-    return vec4f(textureSampleLevel(sky, smp, i.uv, 0.0).rgb, 1000.0);
+/* The sky behind the scene, at the far end of it : drawn after the solids, where nothing hides it */
+export const BACKGROUND = COMMON + /* wgsl */`
+@group(0) @binding(1) var clouds : texture_2d<f32>;
+@group(0) @binding(2) var smp : sampler;
+
+struct Out { @builtin(position) at : vec4f, @location(0) uv : vec2f, @location(1) ray : vec3f };
+
+@vertex fn screen(@builtin(vertex_index) i : u32) -> Out {
+    var o : Out;
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    o.at = vec4f(p * 2.0 - 1.0, 1.0, 1.0);
+    o.uv = vec2f(p.x, 1.0 - p.y);
+    let far = g.invViewProj * o.at;
+    o.ray = far.xyz / far.w - g.eye.xyz;
+    return o;
+}
+
+@fragment fn fragment(i : Out) -> @location(0) vec4f {
+    let d = normalize(i.ray);
+    var col = skyColor(d);
+
+    // Stars, high up, at night
+    if (g.zenith.w > 0.0 && d.y > -0.05) {
+        let q = d * 160.0;
+        let c = floor(q);
+        let h = hash(c);
+        if (h > 0.985) {
+            let f = length(fract(q) - 0.5);
+            col += vec3f(0.8, 0.85, 1.0) * smoothstep(0.4, 0.05, f) * (h - 0.985) * 80.0 * g.zenith.w * (0.7 + 0.3 * sin(g.eye.w * 3.0 + h * 500.0)) * smoothstep(-0.05, 0.3, d.y);
+        }
+    }
+    // Four reads a texel apart : what the steps through the clouds differ by, two by two, goes
+    let t = 0.5 / vec2f(textureDimensions(clouds));
+    let c = (textureSampleLevel(clouds, smp, i.uv + t * vec2f(-1, -1), 0.0) + textureSampleLevel(clouds, smp, i.uv + t * vec2f(1, -1), 0.0)
+        + textureSampleLevel(clouds, smp, i.uv + t * vec2f(-1, 1), 0.0) + textureSampleLevel(clouds, smp, i.uv + t * vec2f(1, 1), 0.0)) * 0.25;
+    return vec4f(col * (1.0 - c.a) + c.rgb, 1000.0);
 }
 `;
 

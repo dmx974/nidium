@@ -1,15 +1,15 @@
 /* The glass marble, ray traced : reflection, refraction with dispersion */
 
-import { COMMON } from "./common.ts";
+import { COMMON, noise3 } from "./common.ts";
 
-export const MARBLE = COMMON + /* wgsl */`
+export const MARBLE = COMMON + noise3(2, 3) + /* wgsl */`
 struct Box { pos : vec4f, half : vec4f, quat : vec4f, color : vec4f };
 struct Marble {
     center : vec4f,          // w : radius
     rx : vec4f, ry : vec4f, rz : vec4f,   // its axes
     squash : vec4f,          // axis, amount
     tint : vec4f,            // the ribbon in the glass, w : number of boxes
-    boxes : array<Box, 12>
+    boxes : array<Box, 8>
 };
 @group(0) @binding(1) var<uniform> m : Marble;
 
@@ -123,7 +123,7 @@ fn trace(ro : vec3f, rd : vec3f) -> vec3f {
     // The ribbon inside, which turns with the marble
     var inner = vec3f(0.0);
     var cover = 0.0;
-    let steps = 14;
+    let steps = 9;
     let dir = (exitFar - i.world) / f32(steps);
     for (var s = 0; s < steps; s++) {
         let q = (i.world + dir * (f32(s) + 0.5) - c) / R;
@@ -135,7 +135,7 @@ fn trace(ro : vec3f, rd : vec3f) -> vec3f {
         let d1 = smoothstep(0.15, 0.04, abs(h1)) * body * smoothstep(0.1, 0.3, r);
         let h2 = l.x - 0.3 * sin(l.y * 5.0) * l.z - 0.05;
         let d2 = smoothstep(0.08, 0.02, abs(h2)) * smoothstep(0.55, 0.35, r);
-        let w = (d1 + d2) * 0.3 * (1.0 - cover);
+        let w = (d1 + d2) * 0.47 * (1.0 - cover);
         let colr = select(m.tint.rgb, mix(vec3f(1.0, 0.95, 0.85), m.tint.rgb, 0.25), d2 > d1);
         inner += colr * w;
         cover += w;

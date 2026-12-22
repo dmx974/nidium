@@ -4,7 +4,7 @@ import { lookAt, ortho, perspective, multiply, invert } from "./math.ts";
 import type { FrameView, MarblePose } from "./view.ts";
 import type { Solid, Vec3 } from "../game/world.ts";
 
-export const SHADOW = 1536, SHADOW_HALF = 17, BOXES = 12;
+export const SHADOW = 1536, SHADOW_HALF = 17, BOXES = 8;
 export const SOLID_FLOATS = 16;
 
 export class Camera {
@@ -52,6 +52,9 @@ export class Camera {
         g[92] = v.tanY * aspect; g[93] = v.tanY; g[94] = 1 / SHADOW; g[95] = v.ghost ? 1 : 0;
         this.updatePost(v, aspect);
     }
+
+    /* How strong the rays of light are in the picture : 0 when the sun is behind */
+    get rays(): number { return this.post[6]; }
 
     private updatePost(v: FrameView, aspect: number): void {
         // Where the sun is on the screen
