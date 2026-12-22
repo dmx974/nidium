@@ -9,6 +9,9 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include <map>
+#include <mutex>
+
 #include <leveldb/db.h>
 #include <leveldb/filter_policy.h>
 
@@ -16,6 +19,24 @@
 
 namespace Nidium {
 namespace Core {
+
+namespace {
+
+/* The databases that are open, by the path of their directory. Never freed : other threads end late */
+struct OpenDatabases
+{
+    std::mutex lock;
+    std::map<std::string, std::weak_ptr<leveldb::DB>> byPath;
+};
+
+OpenDatabases &Databases()
+{
+    static OpenDatabases *databases = new OpenDatabases();
+
+    return *databases;
+}
+
+} // namespace
 
 DB::DB(const char *name)
     : m_Database(NULL), m_Status(false), m_Name(strdup(name))
@@ -26,13 +47,28 @@ DB::DB(const char *name)
         return;
     }
 
-    leveldb::Options options;
-    options.create_if_missing = true;
-    options.filter_policy     = leveldb::NewBloomFilterPolicy(8);
+    OpenDatabases &databases = Databases();
+    std::lock_guard<std::mutex> guard(databases.lock);
+    std::weak_ptr<leveldb::DB> &known = databases.byPath[name];
 
-    leveldb::Status status = leveldb::DB::Open(options, name, &m_Database);
+    m_Shared = known.lock();
 
-    m_Status = status.ok();
+    if (!m_Shared) {
+        static const leveldb::FilterPolicy *filter = leveldb::NewBloomFilterPolicy(8);
+
+        leveldb::DB *opened = nullptr;
+        leveldb::Options options;
+        options.create_if_missing = true;
+        options.filter_policy     = filter;
+
+        if (leveldb::DB::Open(options, name, &opened).ok()) {
+            m_Shared.reset(opened);
+            known = m_Shared;
+        }
+    }
+
+    m_Database = m_Shared.get();
+    m_Status   = m_Database != nullptr;
 }
 
 bool DB::set(const char *key, const uint8_t *data, size_t data_len)
@@ -99,22 +135,24 @@ bool DB::drop()
 {
     this->close();
 
-    leveldb::DestroyDB(m_Name, leveldb::Options());
-
-    return true;
+    /* (locked by the ones that have it open : leveldb refuses then) */
+    return leveldb::DestroyDB(m_Name, leveldb::Options()).ok();
 }
 
 bool DB::close()
 {
-    delete m_Database;
+    /* The last one closes it, under the lock : the next one that opens it finds it closed */
+    std::lock_guard<std::mutex> guard(Databases().lock);
+
     m_Database = nullptr;
+    m_Shared.reset();
 
     return true;
 }
 
 DB::~DB()
 {
-    delete m_Database;
+    this->close();
     free(m_Name);
 }
 

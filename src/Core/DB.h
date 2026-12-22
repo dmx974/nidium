@@ -6,6 +6,7 @@
 #ifndef core_db_h__
 #define core_db_h__
 
+#include <memory>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,10 @@ namespace Core {
 class DB
 {
 public:
+    /*
+        A database that is already open in this process (by another DB object, of any thread) is
+        shared : leveldb opens a directory once. It's closed with the last object that has it.
+    */
     explicit DB(const char *name);
     ~DB();
 
@@ -38,12 +43,14 @@ public:
     bool get(const char *key, std::string &ret);
     bool del(const char *key);
     bool close();
+    /* Closes it and deletes its files : false, and nothing is deleted, while another object has it open */
     bool drop();
 
 protected:
     leveldb::DB *m_Database;
 
 private:
+    std::shared_ptr<leveldb::DB> m_Shared;
     bool m_Status;
     char *m_Name;
 };

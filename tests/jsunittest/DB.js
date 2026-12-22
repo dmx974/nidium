@@ -62,6 +62,21 @@ Tests.register("DB.delete", function() {
     db.close();
 });
 
+Tests.register("DB opened twice is the same database", function() {
+    var first = new DB("private://tests"), second = new DB("private://tests");
+
+    first.set("shared", "one");
+    Assert.strictEqual(second.get("shared"), "one", "what one writes the other reads");
+    first.close();
+    second.set("shared", "two");
+    Assert.strictEqual(second.get("shared"), "two", "still open for the second");
+    second.close();
+
+    var again = new DB("private://tests");
+    Assert.strictEqual(again.get("shared"), "two");
+    again.close();
+});
+
 Tests.register("DB.drop", function() {
     var db = new DB("private://tests");
 
