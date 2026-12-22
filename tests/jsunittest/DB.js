@@ -88,3 +88,15 @@ Tests.register("DB.drop", function() {
 
     db.close(); // noop
 });
+
+/* private:// is a scheme of the frontend, as this suite */
+Tests.register("File, a new directory of private://", function() {
+    const path = "private://made/by/a-test.txt", file = new File(path, { encoding: "utf-8" });
+
+    file.openSync("w+");
+    file.writeSync("here");
+    file.closeSync();
+    Assert.strictEqual(File.readSync(path, { encoding: "utf-8" }), "here");
+    new File("private://made").rmrf();
+    Assert.strictEqual(File.statSync(path), null);
+});

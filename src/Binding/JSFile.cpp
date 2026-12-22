@@ -433,6 +433,17 @@ bool JSFile::JS_close(v8::Isolate *cx, JSCallArgs &args)
     return true;
 }
 
+void JSFile::makeParentDirectory(const char *modes)
+{
+    if (!modes || !strpbrk(modes, "wa") || !m_Path.dir()) {
+        return;
+    }
+
+    if (strcmp(m_Path.GetScheme()->str, "private://") == 0) {
+        Path::Makedirs(m_Path.dir());
+    }
+}
+
 bool JSFile::JS_open(v8::Isolate *cx, JSCallArgs &args)
 {
     v8::Local<v8::String> modes;
@@ -452,6 +463,7 @@ bool JSFile::JS_open(v8::Isolate *cx, JSCallArgs &args)
     nidiumRootedThingRef *ref =
         NidiumLocalContext::RootNonHeapObjectUntilShutdown(JSUtils::ToObjectOrNull(args[1]));
 
+    this->makeParentDirectory(cmodes.ptr());
     this->getFile()->open(cmodes.ptr(), ref);
 
     this->root();
@@ -658,6 +670,8 @@ bool JSFile::JS_openSync(v8::Isolate *cx, JSCallArgs &args)
     int err = 0;
 
     File *file = this->getFile();
+
+    this->makeParentDirectory(mode.ptr());
 
     if (!file->openSync(mode.ptr(), &err) || err != 0) {
         JSUtils::ReportError(cx, "Failed to open file : %s (errno %d)\n",

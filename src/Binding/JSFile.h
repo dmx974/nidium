@@ -49,6 +49,9 @@ public:
         return m_Path.GetScheme()->AllowSyncStream();
     }
 
+    /* What private:// has is the application's : opening a file of it to write makes the directories it's in */
+    void makeParentDirectory(const char *modes);
+
     const char *getPath()
     {
         return m_Path.path();
