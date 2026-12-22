@@ -7,8 +7,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -19,15 +21,111 @@
 #include <dawn/native/DawnNative.h>
 #include <dawn/platform/DawnPlatform.h>
 
+#include "Core/CacheFiles.h"
+#include "Interface/SystemInterface.h"
+
 namespace Nidium {
 namespace Binding {
 
 namespace {
 
+/*
+    What Dawn compiled, from one run to the next : a shader in the language of
+    the system, a pipeline of the driver. Its key has everything they depend on
+    (the source, the version of Dawn, the GPU, its options), and it makes again
+    what a new driver refuses.
+
+    The threads that compile call it, and the main one.
+*/
+class ShaderFiles : public dawn::platform::CachingInterface
+{
+public:
+    explicit ShaderFiles(const std::string &dir) : m_Dir(dir) {}
+
+    /* Dawn asks for the size, then for the data : the file is read once */
+    size_t FindKey(std::span<const std::byte> key) override
+    {
+        Found &found = Last();
+
+        found.file = this->fileOf(key);
+        if (Core::CacheFiles::Read(found.file, &found.data, &found.length) != Core::CacheFiles::kRead_Done) {
+            found.length = 0;
+        }
+
+        return found.length;
+    }
+
+    size_t LoadData(std::span<const std::byte> key, std::span<std::byte> dest) override
+    {
+        Found &found = Last();
+
+        if (!found.data || found.length != dest.size() || found.file != this->fileOf(key)) {
+            return 0;
+        }
+
+        memcpy(dest.data(), found.data.get(), found.length);
+        found.data.reset();
+
+        return found.length;
+    }
+
+    void StoreData(std::span<const std::byte> key, std::span<const std::byte> src) override
+    {
+        Core::CacheFiles::Write(this->fileOf(key), src.data(), src.size());
+
+        /* Once per run, when it added to the directory */
+        if (!m_Trimmed.exchange(true)) {
+            std::thread([dir = m_Dir] { Core::CacheFiles::Trim(dir, kExtension, kMaxBytes); }).detach();
+        }
+    }
+
+private:
+    static constexpr const char *kExtension = ".gpu";
+    static constexpr uint64_t kMaxBytes     = 128 * 1024 * 1024;
+
+    struct Found
+    {
+        std::string file;
+        std::unique_ptr<uint8_t[]> data;
+        size_t length = 0;
+    };
+
+    static Found &Last()
+    {
+        static thread_local Found found;
+
+        return found;
+    }
+
+    std::string fileOf(std::span<const std::byte> key) const
+    {
+        return m_Dir + Core::CacheFiles::Name(key.data(), key.size(), std::string(), 'g', kExtension);
+    }
+
+    const std::string m_Dir;
+    std::atomic<bool> m_Trimmed{ false };
+};
+
 class GPUPlatform : public dawn::platform::Platform
 {
 public:
-    GPUPlatform() : m_Debug(getenv("NIDIUM_WEBGPU_DEBUG") != nullptr) {}
+    GPUPlatform() : m_Debug(getenv("NIDIUM_WEBGPU_DEBUG") != nullptr)
+    {
+        const char *cache = Interface::SystemInterface::GetInstance()->getCacheDirectory();
+
+        if (cache && !getenv("NIDIUM_NO_SHADER_CACHE")) {
+            const std::string dir = Core::CacheFiles::Directory((std::string(cache) + "webgpu/").c_str());
+
+            if (!dir.empty()) {
+                m_Files = std::make_unique<ShaderFiles>(dir);
+            }
+        }
+    }
+
+    dawn::platform::CachingInterface *GetCachingInterface() override
+    {
+        return m_Files.get();
+    }
 
     std::unique_ptr<dawn::platform::WorkerTaskPool> CreateWorkerTaskPool() override
     {
@@ -71,6 +169,7 @@ private:
     };
 
     const bool m_Debug;
+    std::unique_ptr<ShaderFiles> m_Files;
     std::mutex m_Lock;
     std::map<std::string, Sum> m_Sums;
 };

@@ -114,6 +114,7 @@ set(core_sources
     Binding/TypeScript.cpp
 
     Core/Context.cpp
+    Core/CacheFiles.cpp
     Core/DB.cpp
     Core/Messages.cpp
     Core/Path.cpp

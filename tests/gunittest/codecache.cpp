@@ -9,9 +9,12 @@
 #include <dirent.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "unittest.h"
@@ -22,6 +25,7 @@
 #include <Core/Path.h>
 #include <Binding/NidiumJS.h>
 #include <Binding/JSCodeCache.h>
+#include <Core/CacheFiles.h>
 
 using Nidium::Binding::JSCodeCache;
 using Nidium::Binding::NidiumJS;
@@ -530,6 +534,55 @@ TEST(CodeCache, TheDirectoryHasACap)
     /* Nothing more goes once it's under */
     JSCodeCache::Trim(dir, 6000);
     EXPECT_EQ(Files(dir).size(), 6u);
+
+    RemoveDir(dir);
+}
+
+/* The files the caches are made of : several threads make the same ones at the same time */
+TEST(CacheFiles, WrittenAndReadByThreads)
+{
+    namespace CacheFiles = Nidium::Core::CacheFiles;
+
+    std::string dir = TestDir("threads");
+    std::vector<std::thread> threads;
+    std::atomic<int> wrong{ 0 }, read{ 0 };
+
+    EXPECT_EQ(CacheFiles::Directory(dir.c_str()), dir);
+    EXPECT_NE(CacheFiles::Name("a", 1, "1", 'g', ".gpu"), CacheFiles::Name("a", 1, "2", 'g', ".gpu"));
+    EXPECT_NE(CacheFiles::Name("a", 1, "1", 'g', ".gpu"), CacheFiles::Name("a", 1, "1", 'h', ".gpu"));
+
+    for (int t = 0; t < 4; t++) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < 100; i++) {
+                const std::string key  = "key " + std::to_string(i % 10);
+                const std::string file = dir + CacheFiles::Name(key.data(), key.size(), "", 'g', ".gpu");
+                const std::string made = key + std::string(5000, 'x');
+                std::unique_ptr<uint8_t[]> data;
+                size_t length = 0;
+
+                switch (CacheFiles::Read(file, &data, &length)) {
+                    case CacheFiles::kRead_Bad:
+                        wrong++;
+                        break;
+                    case CacheFiles::kRead_Done:
+                        read++;
+                        wrong += std::string(reinterpret_cast<char *>(data.get()), length) != made;
+                        break;
+                    case CacheFiles::kRead_Missing:
+                        break;
+                }
+                CacheFiles::Write(file, made.data(), made.size());
+            }
+        });
+    }
+    for (std::thread &thread : threads) {
+        thread.join();
+    }
+
+    EXPECT_EQ(wrong, 0);
+    EXPECT_GT(read, 0);
+    /* Nothing is left of the writes */
+    EXPECT_EQ(Files(dir).size(), 10u);
 
     RemoveDir(dir);
 }

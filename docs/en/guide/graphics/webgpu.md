@@ -132,4 +132,4 @@ Its renderer uses WebGL 2 when WebGPU is missing, which nidium doesn't have: che
   `copyExternalImageToTexture()`.
 - The compatibility mode (`featureLevel: "compatibility"`), `compilationHints`.
 - Linux: WebGPU is only built on macOS and Windows.
-- On Windows the shaders are compiled by the compiler of the system (FXC): no `shader-f16`.
+- On Windows the shaders are compiled by the compiler of the system (FXC): no `shader-f16`. It can take tens of seconds for a long shader with loops. What was compiled is kept in the cache directory of the user, on every platform, so this is for the first run only (`NIDIUM_NO_SHADER_CACHE=1` compiles everything again).

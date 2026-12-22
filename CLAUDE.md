@@ -282,7 +282,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-22): the 243 server tests and the 964 frontend ones (63 suites) all
+Expected on Windows (release, OpenGL, 2026-12-22): the 246 server tests and the 964 frontend ones (63 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -1675,6 +1675,11 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   is the compiler of Metal: a count and a sum over all the threads). Metal keeps what it compiled in the caches of the
   application: `devicectl device copy to --remove-existing-content true` empties the whole container on a phone, what
   the user kept there too, and the next start is a first one.
+  What was compiled is kept from one run to the next (since 2026-12-22, `ShaderFiles`, on every platform: Dawn's
+  `CachingInterface`, whose keys have the source, the version of Dawn and the GPU): a file per shader and per
+  pipeline in `webgpu/` of the cache directory of the user, 128 MB in all. FXC takes tens of seconds for a long
+  shader on Windows, so it's for the first run only; `NIDIUM_NO_SHADER_CACHE=1` leaves it out, to time what
+  compiling costs. The files are the ones of `Core/CacheFiles`, which the code cache of V8 has too.
   An application asks for all its pipelines at the start, with `createRenderPipelineAsync()`, together: one asked after another waits
   for it, and one made by `createRenderPipeline()` stops everything meanwhile.
   An application that goes (`document.run()`, the back button, a reload) leaves requests Dawn answers later, while
@@ -2841,7 +2846,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-22): the 243 server tests, the C++ tests (191, and the 82 of `src/Loop`) and the 964
+- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-22): the 246 server tests, the C++ tests (192, and the 82 of `src/Loop`) and the 964
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
