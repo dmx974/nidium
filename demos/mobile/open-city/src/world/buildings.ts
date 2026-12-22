@@ -20,6 +20,9 @@ const NORMALS: Record<Side, readonly [number, number]> = {
 };
 
 const FOOT = PLAN.CURB;
+/* On which side of a slab the wall it stands out of is: the shader makes it darker there (ledge()) */
+const WALL = { east: 1, west: 2, south: 3, north: 4 };
+const BEHIND: Record<Side, number> = { [Side.West]: WALL.east, [Side.East]: WALL.west, [Side.North]: WALL.south, [Side.South]: WALL.north };
 
 /* A hotel of Ocean Row, whose front looks at the sea (west) */
 export function decoHotel(site: Site, lot: Lot, floors: number, name: number): void {
@@ -38,7 +41,7 @@ export function decoHotel(site: Site, lot: Lot, floors: number, name: number): v
     /* An eyebrow over each row of windows, around the corners when they are round */
     for (let f = 0; f < floors; f++) {
         const y = FOOT + DECO.ground + f * DECO.floor + DECO.lintel;
-        add.box(front - 0.02, y, lot.z, 1.15, 0.13, middle + (round ? 0 : 0.9), Look.Plain, TRIM);
+        add.box(front - 0.02, y, lot.z, 1.15, 0.13, middle + (round ? 0 : 0.9), Look.Plain, TRIM, [0, WALL.east]);
         if (!round) continue;
         for (const s of [-1, 1]) {
             add.add("cylinder", { at: [front + round, y + 0.065, lot.z + s * (lot.d / 2 - round)], size: [round * 2 + 1.12, 0.13, round * 2 + 1.12], look: Look.PlainRound, color: TRIM });
@@ -53,7 +56,7 @@ export function decoHotel(site: Site, lot: Lot, floors: number, name: number): v
     add.box(front - 0.62, FOOT + DECO.ground + (floors - 1) * DECO.floor + DECO.lintel + 0.02, lot.z, 0.07, 0.07, middle * 0.98, Look.Neon, neon);
     penthouse(site, lot, FOOT + height, color, seed);
     /* The canopy of the entrance, its name over it, and the same name up a sign that drivers read */
-    add.box(front - 1.5, FOOT + 3.55, lot.z, 3.2, 0.28, 6.4, Look.Plain, TRIM);
+    add.box(front - 1.5, FOOT + 3.55, lot.z, 3.2, 0.28, 6.4, Look.Plain, TRIM, [0, WALL.east]);
     add.box(front - 3.12, FOOT + 3.64, lot.z, 0.08, 0.08, 6.4, Look.Neon, neon);
     for (const s of [-1, 1]) add.add("cylinder", { at: [front - 2.7, FOOT + 1.78, lot.z + s * 2.9], size: [0.2, 3.56, 0.2], look: Look.PlainRound, color: TRIM });
     add.box(front - 2.6, FOOT + 3.86, lot.z, 0.24, 1.3, 5.2, Look.Sign, neon, [name]);
@@ -120,12 +123,21 @@ export function condo(site: Site, lot: Lot, floors: number): void {
         for (const s of [-1, 1]) {
             const slab = out + deep / 2, rail = out + deep;
             if (alongZ) {
-                add.box(lot.x + s * slab, y, lot.z, deep, 0.2, long, Look.Plain, TRIM);
+                add.box(lot.x + s * slab, y, lot.z, deep, 0.2, long, Look.Plain, TRIM, [0, s > 0 ? WALL.west : WALL.east]);
                 add.box(lot.x + s * rail, y + 0.2, lot.z, 0.05, 1.05, long, Look.Rail, TRIM);
             } else {
-                add.box(lot.x, y, lot.z + s * slab, long, 0.2, deep, Look.Plain, TRIM);
+                add.box(lot.x, y, lot.z + s * slab, long, 0.2, deep, Look.Plain, TRIM, [0, s > 0 ? WALL.north : WALL.south]);
                 add.box(lot.x, y + 0.2, lot.z + s * rail, long, 1.05, 0.05, Look.Rail, TRIM);
             }
+        }
+    }
+    /* The walls between two neighbours: one from the first balcony to the last */
+    const foot = FOOT + CONDO.ground, tall = (floors - 1) * CONDO.floor, flats = Math.round(long / 6.4), thin = 1.15;
+    for (let k = 0; k <= flats; k++) {
+        const at = (k / flats - 0.5) * (long - 0.2);
+        for (const s of [-1, 1]) {
+            if (alongZ) add.box(lot.x + s * (out + thin / 2), foot, lot.z + at, thin, tall, 0.14, Look.Plain, color);
+            else add.box(lot.x + at, foot, lot.z + s * (out + thin / 2), 0.14, tall, thin, Look.Plain, color);
         }
     }
     parapet(site, lot, FOOT + height, TRIM, 0);
@@ -137,15 +149,18 @@ export function condo(site: Site, lot: Lot, floors: number): void {
 export function house(site: Site, lot: Lot, floors: number, front: Side): void {
     const { random, instances: add } = site, color = random.chance(0.45) ? random.pick(PASTELS) : random.pick(EARTHS);
     const height = HOUSE.ground + floors * HOUSE.floor + 0.6, shop = random.chance(0.75);
-    add.box(lot.x, FOOT, lot.z, lot.w, height, lot.d, Look.House, color, [random.next(), shop ? 1 : 0]);
     parapet(site, lot, FOOT + height, TRIM, 0);
     add.box(lot.x, FOOT + HOUSE.ground - 0.1, lot.z, lot.w + 0.35, 0.25, lot.d + 0.35, Look.Plain, TRIM);
-    if (shop) shopFront(site, lot, front);
+    /* The shader makes the wall darker under the awning */
+    const own = random.next();
+    const awning = shop && shopFront(site, lot, front) ? front + 1 : 0;
+    add.box(lot.x, FOOT, lot.z, lot.w, height, lot.d, Look.House, color, [own, shop ? 1 : 0, awning]);
     roofs(site, lot, FOOT + height);
     occupy(site, lot, height);
 }
 
-function shopFront(site: Site, lot: Lot, front: Side): void {
+/* Gives whether it has an awning */
+function shopFront(site: Site, lot: Lot, front: Side): boolean {
     const { random, instances: add } = site, [nx, nz] = NORMALS[front], neon = random.pick(NEONS);
     const width = nx ? lot.d : lot.w, x = lot.x + nx * lot.w / 2, z = lot.z + nz * lot.d / 2;
     const name = HOTELS.length + random.int(0, SHOPS.length - 1), long = Math.min(5.6, width * 0.7);
@@ -153,12 +168,14 @@ function shopFront(site: Site, lot: Lot, front: Side): void {
     const put = (out: number, foot: number, thick: number, tall: number, wide: number, look: Look, color: Rgb, params?: readonly number[]): void =>
         add.box(x + nx * out, foot, z + nz * out, nx ? thick : wide, tall, nx ? wide : thick, look, color, params);
     put(0.16, FOOT + 4.35, 0.22, long / 4, long, Look.Sign, neon, [name]);
-    if (random.chance(0.7)) {
+    const awning = random.chance(0.7);
+    if (awning) {
         const dye = random.pick(PASTELS);
-        put(1.0, FOOT + 3.05, 1.9, 0.10, width - 0.8, Look.Awning, [dye[0] * 0.8, dye[1] * 0.6, dye[2] * 0.6]);
+        put(1.0, FOOT + 3.05, 1.9, 0.10, width - 0.8, Look.Awning, [dye[0] * 0.8, dye[1] * 0.6, dye[2] * 0.6], [0, BEHIND[front]]);
         put(1.93, FOOT + 2.72, 0.05, 0.36, width - 0.8, Look.Awning, [dye[0] * 0.8, dye[1] * 0.6, dye[2] * 0.6]);
     }
     site.lamps.neon(x + nx * 1.6, 4.6, z + nz * 1.6, neon, 10);
+    return awning;
 }
 
 function parapet(site: Site, lot: Lot, y: number, color: Rgb, round: number): void {

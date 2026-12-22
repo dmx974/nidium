@@ -46,7 +46,30 @@ fn drapes(g: vec2f, hw: vec2f, id: f32, close: f32) -> vec4f {
     if (kind < 0.78) { let low = hw.y - 2.0 * hw.y * (0.15 + 0.80 * h.x); return vec4f(white * (0.96 - 0.10 * step(abs(g.y - low - 0.03), 0.02)), step(low, g.y)); }
     let low = hw.y - 2.0 * hw.y * select(1.0, 0.35 + 0.5 * h.x, h.y < 0.5); let f = fract(g.y / 0.052); return vec4f(vec3f(0.56, 0.55, 0.52) * mix(0.75, 0.45 + 0.65 * f, close), step(low, g.y) * mix(0.8, step(0.24, f), close));
 }
+/*
+ * How much of the sky and of the street a wall still sees under what stands out of it: a ledge as deep as 'out', 'h'
+ * above. What is small stays light, the occlusion of the screen has it too.
+ */
+fn under(h: f32, out: f32) -> f32 { return select(1.0, 1.0 - 0.72 * (1.0 - h / sqrt(h * h + out * out)), h > 0.0); }
+fn covered(i: VOut, k: i32) -> f32 {
+    let st = styleOf(k); let y = i.lp.y + i.size.y * 0.5; let fl = floor((y - st.ground) / st.fh); let fy = y - st.ground - fl * st.fh; let floors = floor((i.size.y - st.ground - 0.5) / st.fh); let tl = vec3f(i.ln.z, 0.0, -i.ln.x); let across = abs(dot(i.lp, tl)); var o = 1.0;
+    if (k == 1 && (i.ln.x < -0.5 || i.kind.y > 0.5)) {                   // eyebrows, the canopy of the entrance
+        if (fl >= 0.0 && fl < floors) { o = max(under(2.46 - fy, 0.60), 0.75); } if (y < 3.55 && i.kind.y < 0.5) { o = mix(under(3.55 - y, 3.1), 1.0, smoothstep(2.6, 4.6, across)); }
+    }
+    if (k == 3 && (abs(i.ln.x) > 0.5) == (i.size.z > i.size.x)) {        // a balcony over each floor
+        let h = select(st.fh - 0.1 - fy, st.ground - 0.1 - y, y < st.ground); if (fl < floors - 1.0) { o = under(h, 1.8); }
+    }
+    if (k == 4) {                                                        // the ledge over the shops, their awning
+        if (y < st.ground) { o = max(under(st.ground - 0.1 - y, 0.18), 0.75); }
+        let side = select(select(4.0, 3.0, i.ln.z < 0.0), select(2.0, 1.0, i.ln.x < 0.0), abs(i.ln.x) > 0.5); if (abs(i.d.z - side) < 0.5 && y < 3.05) { o = under(3.05 - y, 1.9); }
+    }
+    return max(o, 0.45);
+}
 fn facade(i: VOut, v: vec3f) -> Surf {
+    var s = opened(i, v); if (abs(i.ln.y) > 0.5) { return s; }
+    let o = covered(i, i32(i.kind.x + 0.5)); s.ao = max(s.ao * o, 0.40); s.emit *= mix(0.4 + 0.6 * o, 1.0, fr.env.x); return s;
+}
+fn opened(i: VOut, v: vec3f) -> Surf {
     let k = i32(i.kind.x + 0.5); let st = styleOf(k); let seed = i.d.x; let base = i.ic.rgb; let trim = mix(vec3f(0.70, 0.68, 0.63), base, 0.15); let n = normalize(i.n);
     if (abs(i.ln.y) > 0.5) {                                             // a roof: gravel, puddles that dried, tar at its joints
         let g = groundGrain(${Stuffs.Concrete}, i.wp.xz / 2.0); let m = tnoise(i.wp.xz * 0.05); var s = surf(mix(vec3f(0.20, 0.19, 0.175), vec3f(0.40, 0.385, 0.35), m.r) * (0.5 + 0.9 * g.lum) * (1.0 - 0.35 * smoothstep(0.55, 0.7, m.g)), 0.92, normalize(n + vec3f(g.slope.x, 0.0, g.slope.y) * 0.8)); s.ao = 0.95; return s;

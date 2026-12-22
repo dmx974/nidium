@@ -55,6 +55,12 @@ fn solid(sIn: Surf, i: VOut, n: vec3f) -> Surf {
     s.albedo *= (0.74 + 0.42 * g.lum) * (0.84 + 0.28 * m.r); s.albedo *= 1.0 - 0.26 * smoothstep(0.45, 0.95, run.r) * step(a.y, 0.5) * m.g; s.albedo *= 1.0 - 0.32 * smoothstep(0.4, 0.75, m.g) * step(0.7, n.y); s.rough = 0.78 + 0.15 * g.rough;
     let b = g.slope * 0.5; s.n = normalize(n + select(select(vec3f(b.x, b.y, 0.0), vec3f(0.0, b.y, b.x), a.x > a.z), vec3f(b.x, 0.0, b.y), a.y > 0.7)); s.ao = mix(1.0, g.ao, 0.5) * select(1.0, 0.7, n.y < -0.5); return s;
 }
+/* What stands out of a wall (d.y: 1 to 4, the wall is towards +x, -x, +z, -z) sees less and less of the sky near it */
+fn ledge(i: VOut) -> f32 {
+    if (i.d.y < 0.5 || abs(i.ln.y) < 0.5) { return 1.0; }
+    let e = i.lp.xz; let h = i.size.xz * 0.5; let w = select(select(h.y + e.y, h.y - e.y, i.d.y < 3.5), select(h.x + e.x, h.x - e.x, i.d.y < 1.5), i.d.y < 2.5);
+    return 0.42 + 0.50 * w / sqrt(w * w + 2.2);
+}
 fn generic(i: VOut, v: vec3f, front: bool, px: vec2f) -> Surf {
     let k = i32(i.kind.x + 0.5); let m = select(i32(i.kind.y), 0, k == 14); var n = normalize(i.n);
     let night = fr.env.x;
@@ -81,7 +87,7 @@ fn generic(i: VOut, v: vec3f, front: bool, px: vec2f) -> Surf {
         return s;
     }
     if (k == 8) {                                                        // striped awnings
-        let st = fract((i.lp.x + i.lp.z) / 0.9); s.albedo = select(vec3f(0.80, 0.78, 0.74), i.ic.rgb, st < 0.5); s.leaf = 0.35;
+        let st = fract((i.lp.x + i.lp.z) / 0.9); s.albedo = select(vec3f(0.80, 0.78, 0.74), i.ic.rgb, st < 0.5); s.leaf = 0.35; if (i.ln.y < -0.5) { s.ao = ledge(i); }
         return s;
     }
     if (k == 10) { s.emit = i.ic.rgb * mix(0.4, 5.0, night); s.albedo = vec3f(0.6); return s; }                  // neon tubes
@@ -89,7 +95,7 @@ fn generic(i: VOut, v: vec3f, front: bool, px: vec2f) -> Surf {
         let b = fract((i.lp.x + i.lp.z * 0.2) / 0.22); s.albedo = i.ic.rgb * (0.75 + 0.4 * tnoise(i.lp.xz * vec2f(0.02, 0.4)).r) * step(0.06, b); return s;
     }
     if (k == 13) { s.albedo = i.ic.rgb; s.rough = 0.25; s.coat = 0.6; return s; }                               // boats
-    if (m == 0) { s = solid(s, i, n); }
+    if (m == 0) { s = solid(s, i, n); if (k == 0) { s.ao *= ledge(i); } }
     if (m == 1) { s.metal = 0.9; s.rough = 0.35; }
     if (m == 2) { s.rough = 0.06; s.albedo = vec3f(0.02); s.coat = 1.0; }
     if (m == 3) { s.emit = vec3f(1.0, 0.72, 0.42) * 60.0 * fr.more.z; s.albedo = vec3f(0.8); }
