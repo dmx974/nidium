@@ -1996,6 +1996,11 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   one, as `demos/starters/sheet` does), and a file of the kit declares nothing in the global scope.
   `nunjucks` is read when a template is first compiled, and `dom/standard.js` only for `dom="standard"`
   (`preload.js` requires it from `__nidiumPreload()`).
+- What a tag of the UI kit shows in an overlay (`<ui-sheet>`, `<ui-drawer>`, `<ui-dialog>`, `<ui-popover>`) is created in a
+  detached column it owns (`UI.bodyOf()`), whose bindings go on when it's taken out of the overlay and end with the
+  tag. A new overlay does the same in its `createTree()`: children moved out of their tag are disposed.
+- A `<template>` in the markup of a template groups elements (`<template n-if>`; an `n-for` one has a single element):
+  rapidxml gives its content as text and counts the ones inside (`patch/rapidxml_nested_template.patch`).
 - Inline `style=` and `on:` attributes are compiled once per text (`framework/core/inline.js`). An inherited
   style (`color`, `fontSize`...) is read by walking up the parents (`ElementStyle.accessors()`;
   `canvas.inherit` is what the canvas sets itself), and setting one paints the text under it again, not the
@@ -2215,6 +2220,7 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   (`command(options)`: `cd /d "..." && install.bat` on Windows, `cd "..." && sh install.sh` elsewhere; `OS.js`
   has it). `OS.platform` is `"windows"`, `"mac"`, `"linux"` or `"ios"` (`src/CMakeLists.txt`): the module
   compared it with `"win"` until 2026-12-21, and Windows got the command of a shell.
+- `DB` objects of one path share one database in a process (`Core/DB.cpp`); a second process can't open it.
 - `private://` is the directory of the application in the cache of the user (`IO::PrivateStream`): the one of its
   `<identifier>` (`com.example.app` → `com/example/app`), else `apps/<directory>-<hash of its path>`.
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the

@@ -226,6 +226,14 @@ The standard DOM targets React and Vue compatibility. It remains opt-in via `<ap
 - [ ] **Decision before each step** — revisit the 2026-12-10 migration sequence against the current NML 2 platform. First consider standard DOM as the default and migrate `default.nml`. Then port or retire affected frontend tests, `tests/bench` and demos. Only consider removing the old canvas-based framework, NSS and components once callers have a replacement.
 - [ ] **Later** — track remaining layout, scrolling, text, painting, canvas and text-field compatibility limits alongside the DOM sections of [CLAUDE.md](../../../CLAUDE.md). Preserve [[Wheel]] across both paths.
 
+### Found by the mobile demos (2026-12-22), still open
+
+- `Video.open("https://...")` isn't supported: only files are opened, or a server of the application on `127.0.0.1` (what `demos/mobile/feed` does). `Video::open()` in `src/AV/Video.cpp` would read through `AVStreamReader`, as a `source` node does.
+- `source.open(buffer)` detaches the buffer it's given: a sound played twice needs a copy (`buffer.slice(0)`). To keep, and to write in the guide, or to share the memory.
+- A node of the audio graph that was closed and is still wired is still processed: `disconnect()` first.
+- Borders of one side (`borderTopWidth`...) do nothing in the styles of the framework, only in the DOM: `CanvasHandler::setBox()` has one width.
+- `node tools/nidium-mcp/ctl.js launch` can't give arguments to the application (`core.js` takes `options.args`).
+
 ## Platform bring-up and distribution
 
 ### iOS (in progress since 2026-12-21)
