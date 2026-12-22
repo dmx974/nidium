@@ -82,7 +82,8 @@
         };
 
         (async () => {
-            for (let i = 0; i < 80 && !App.ready; i++) await wait(100);
+            // The interpreter alone (iOS) takes some 10 s to warm the model up
+            for (let i = 0; i < 300 && !App.ready; i++) await wait(100);
             if (!App.ready) { say("boot", false, Piano.error || "the model never answered"); console.log("[piano] selftest: 1 FAILED"); return window.quit(); }
             hook();
             const dsp = Piano.dsp, info = Piano.info, block = dsp.bufferSize / dsp.sampleRate * 1000;
