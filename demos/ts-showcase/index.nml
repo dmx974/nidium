@@ -4,6 +4,7 @@
     <meta>
         <title>Nidium Studio - TypeScript Showcase</title>
         <viewport>1160x760</viewport>
+        <minsize>1160x760</minsize>
         <identifier>com.nidium.ts-showcase</identifier>
         <resizable>true</resizable>
     </meta>
