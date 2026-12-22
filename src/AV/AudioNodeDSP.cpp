@@ -5,6 +5,7 @@
 */
 #include "AV/AudioNodeDSP.h"
 #include "AV/AudioNodeInput.h"
+#include "AV/dsp/Denormals.h"
 
 #include <string.h>
 
@@ -23,6 +24,8 @@ AudioNodeDSP::~AudioNodeDSP()
 
 bool AudioNodeDSP::process()
 {
+    const DSP::NoDenormals fast;
+
     return m_Kernel->process(m_Frames, m_Frames, m_Kernel->blockSize(), m_Audio->getSampleTime());
 }
 

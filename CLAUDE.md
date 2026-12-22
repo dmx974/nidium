@@ -932,6 +932,9 @@ Other tools:
   `JSAudioNodeDSP` its parameters and its meters in JS. The `"input"` node has its kernel with it
   (`InputKernel`, `AudioNodeInput.cpp`: it follows the clocks of the graph and of its output). A new effect is a
   class in `AV/dsp/Kernels.h` and a line of `kTypes` in `AV/dsp/Kernel.cpp`, with the channels it can have.
+  The graph runs a kernel under a `DSP::NoDenormals` (since 2026-12-22: numbers under 1e-38 are zero there; what
+  goes around in a filter or a reverb whose input is silent costs up to a hundred times more otherwise, and 256
+  tracks that ended together were a gap). Never around JS, nor `SoundEngine`, which is compared with its JS.
   What the main thread makes for a kernel (samples, tables) is given through a `DSP::Handover`: the audio thread
   takes it between two blocks and frees nothing. `"clip"` (since 2026-12-22) plays samples that are in memory, shared
   by any number of them, from an exact sample: a source without a thread, where `"source"` decodes a file. The spectra
@@ -2838,7 +2841,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-22): the 243 server tests, the C++ tests (190, and the 82 of `src/Loop`) and the 964
+- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-22): the 243 server tests, the C++ tests (191, and the 82 of `src/Loop`) and the 964
   frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

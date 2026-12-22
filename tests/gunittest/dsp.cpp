@@ -17,6 +17,7 @@
 
 #include "unittest.h"
 
+#include <AV/dsp/Denormals.h>
 #include <AV/dsp/DeviceClock.h>
 #include <AV/dsp/Kernels.h>
 #include <AV/dsp/Peaks.h>
@@ -154,6 +155,45 @@ TEST(DSP, InPlace)
             }
         }
     }
+}
+
+/*
+    Once its input is silent what an effect gives fades to nothing, and never
+    through the numbers that are too small to be computed quickly.
+*/
+TEST(DSP, SilenceHasNoDenormals)
+{
+    Signal input(2, std::vector<float>(48000 * 12, 0.f));
+    input[0][0] = input[1][0] = 1;
+    size_t without = 0;
+
+    for (const char *type : { "eq", "filter", "flanger", "phaser", "fdn-reverb", "stereo-delay" }) {
+        size_t count[2] = { 0, 0 };
+        for (int guarded = 0; guarded < 2; guarded++) {
+            auto kernel = Make(type, 2, 2);
+            if (kernel->params().find("b0.gain") >= 0) {
+                kernel->params().push(kernel->params().find("b0.on"), ParamSet::kEvent_Set, 1, 0, 0);
+                kernel->params().push(kernel->params().find("b0.gain"), ParamSet::kEvent_Set, 12, 0, 0);
+            }
+            Signal out;
+            if (guarded) {
+                const DSP::NoDenormals fast;
+                out = Through(kernel.get(), input, 2, { kBlock });
+            } else {
+                out = Through(kernel.get(), input, 2, { kBlock });
+            }
+            for (const auto &channel : out) {
+                count[guarded] += std::count_if(channel.begin(), channel.end(), [](float x) { return std::fpclassify(x) == FP_SUBNORMAL; });
+            }
+        }
+        EXPECT_EQ(0u, count[1]) << type;
+        without += count[0];
+    }
+
+    /* There are some otherwise, and the guard only lasts as long as it lives */
+    EXPECT_GT(without, 0u);
+    volatile float tiny = 1e-30f;
+    EXPECT_EQ(FP_SUBNORMAL, std::fpclassify(tiny * 1e-10f));
 }
 
 /* What a kernel gives doesn't depend on how its input is cut, but for the ones that need whole blocks */
