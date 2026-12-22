@@ -3270,5 +3270,27 @@ Tests.registerAsync("UIKit a finger that lifted leaves nothing hovered, the mous
 }, 4000);
 
 // }}}
+// {{{ QR code
+
+// What decoders read back (the ones of macOS, when it was written) : a number per matrix
+function modules(text) {
+    const m = UI.qrMatrix(text);
+    let hash = 0x811c9dc5;
+    for (let y = 0; y < m.size; y++) {
+        for (let x = 0; x < m.size; x++) {
+            hash = Math.imul(hash ^ (m.get(x, y) ? 1 : 0), 0x01000193) >>> 0;
+        }
+    }
+    return m.size + ":" + hash.toString(16);
+}
+
+Tests.register("UIKit a QR code has the modules decoders read", function() {
+    Assert.equal(modules("nidium"), "21:f7bd8325", "version 1");
+    Assert.equal(modules("https://example.com/?q=\u00e9\u20ac"), "29:2bc282f9", "UTF-8");
+    Assert.equal(modules("0123456789abcdef".repeat(20)), "69:b215a23b", "with the number of its version, and blocks of two lengths");
+    Assert.throws(() => UI.qrMatrix("x".repeat(2332)), "more than a code holds");
+});
+
+// }}}
 
 })();
