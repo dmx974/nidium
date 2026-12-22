@@ -7,6 +7,8 @@
  * native APIs, reactive UI framework, and built-in modules.
  */
 
+/// <reference path="./webgpu.d.ts" />
+
 // ============================================================================
 // Core Utility & Event Types
 // ============================================================================
@@ -386,7 +388,11 @@ interface NidiumInfo {
     readonly version: string;
     readonly build: string;
     readonly revision: string;
+    /** WebGPU, where nidium is built with it (macOS, iOS, Windows). */
+    readonly gpu?: GPU;
 }
+
+declare const __nidium__: NidiumInfo;
 
 type NidiumCursor =
     | "default"
@@ -410,6 +416,27 @@ type NidiumCursor =
 
 type NidiumBackdrop = "acrylic" | "mica" | "blur" | "transparent" | "none";
 
+/** What the system covers of the window: a status bar, a notch, the home indicator. */
+interface NidiumInsets {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+
+/** The `finger` event of the window: each finger of a touch screen, at once. */
+interface NidiumFingerEvent extends NidiumEvent {
+    readonly phase: "start" | "move" | "end" | "cancel";
+    /** From 1: the smallest number that is free */
+    readonly id: number;
+    readonly x: number;
+    readonly y: number;
+    /** Set at the start: the axis along which this finger may scroll */
+    pan?: "x" | "y" | "none";
+    /** The application keeps the finger: it scrolls nothing */
+    preventDefault(): void;
+}
+
 interface NidiumWindow extends NidiumEventEmitter {
     left: number;
     top: number;
@@ -427,6 +454,12 @@ interface NidiumWindow extends NidiumEventEmitter {
     readonly customTitleBar: boolean;
     backdrop: NidiumBackdrop;
     cornerRadius: number;
+    /** `safeareachange` tells when they change. All zero where nothing is covered. */
+    readonly safeAreaInsets: NidiumInsets;
+    /** Where the keyboard of the screen is, all zero without one. `keyboardchange` tells when it changes. */
+    readonly keyboardRect: NidiumRect;
+    /** The appearance of the system. `colorschemechange` tells when it changes. */
+    readonly colorScheme: "light" | "dark";
     /** Locked content aspect ratio (width / contentHeight), or 0 for free resize. */
     aspectRatio: number;
     /** Vertical system wheel per window. By default wheel down moves page content up. */
@@ -441,6 +474,14 @@ interface NidiumWindow extends NidiumEventEmitter {
     fontShapes?: Record<string, string>;
 
     setSize(width: number, height: number): void;
+    /** A finger, as the system gives one: for tests. */
+    touch(phase: "start" | "move" | "end" | "cancel", id: number, x: number, y: number): void;
+    /** The feedback of the system, `intensity` from 0 to 1 for an impact. False without haptics. */
+    haptic(
+        kind: "light" | "medium" | "heavy" | "soft" | "rigid" | "success" | "warning" | "error" | "selection",
+        intensity?: number
+    ): boolean;
+    haptic(pattern: Array<{ time?: number; duration?: number; intensity?: number; sharpness?: number }>): boolean;
     /** Lock window content aspect ratio (width / contentHeight). Pass 0 to unlock. */
     setAspectRatio(ratio: number): void;
     setPosition?(x: number, y: number): void;
@@ -591,7 +632,11 @@ interface NidiumDocument {
     getPasteBuffer(): string;
     setPasteBuffer(text: string): string;
     showFPS(show?: boolean): void;
-    run(): void;
+    /** Another application in this window, by its path from this one. */
+    run(path?: string): void;
+    /** Back to the application that ran this one, which starts again. False when there is none. */
+    back(): boolean;
+    canGoBack(): boolean;
     loadFont(path: string, family?: string): boolean;
 }
 
@@ -1021,24 +1066,6 @@ declare class WebGL2RenderingContext extends WebGLRenderingContext {
         dstX0: number, dstY0: number, dstX1: number, dstY1: number,
         mask: number, filter: number
     ): void;
-    [key: string]: any;
-}
-
-declare class GPU {
-    requestAdapter(options?: Record<string, any>): Promise<any>;
-    getPreferredCanvasFormat(): string;
-}
-
-declare class GPUCanvasContext {
-    readonly canvas: Canvas;
-    configure(configuration: Record<string, any>): void;
-    unconfigure(): void;
-    getConfiguration(): Record<string, any> | null;
-    getCurrentTexture(): any;
-}
-
-declare class GPUQueue {
-    copyExternalImageToTexture(source: any, destination: any, copySize: any): void;
     [key: string]: any;
 }
 
@@ -2776,6 +2803,17 @@ interface NidiumElementsModule {
     Exists(tag: string): boolean;
     Loader(attributes: { src?: string }): string | undefined;
     [tag: string]: any;
+}
+
+declare module "BackButton" {
+    /** A round button that goes back to the application that ran this one; null when there is none. */
+    export function show(options?: {
+        left?: number;
+        top?: number;
+        color?: string;
+        background?: string;
+        onBack?: () => boolean | void;
+    }): { readonly canvas: Canvas; remove(): void } | null;
 }
 
 declare module "Elements" {

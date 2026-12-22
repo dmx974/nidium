@@ -1576,6 +1576,8 @@ See the [WebGPU milestones and remaining work](obsidian/Nidium/Roadmap/MasterRoa
   - `JSWebGPU.cpp` has what is written by hand: a method listed in `CUSTOM` is declared by the generator and
     implemented there (`JSGPUBuffer::JS_mapAsync()`). `JSWebGPUScript.h` is JS: the error classes and
     `GPUUncapturedErrorEvent`, which are plain classes of the specification with nothing native.
+  - `types/webgpu.d.ts`, the TypeScript declarations, is written from the same IDL and the same rules by
+    `python3 tools/webgpu/declarations.py`: run it after an update of Dawn, and commit what it writes.
   - To add what the IDL has and the binding doesn't: remove its rule and see what the generator says; write it
     by hand only if it can't be deduced.
 - Promises: a method that returns one gives Dawn a `Request` (the promise as a root) with a callback in
