@@ -869,6 +869,7 @@ elseif(WIN32)
     # Video::open() gives FFmpeg the path or the URL: the protocols the others have
     # (http without TLS, which FFmpeg has no library for on any platform).
     string(JOIN "," ffmpeg_windows_decoders ${ffmpeg_decoders}
+        adpcm_ima_wav adpcm_ms adpcm_ima_qt alac eac3 mp2 mjpeg pcm_s16be
         mp3float opus flac theora vp3 hevc vp8 vp9 av1 pcm_f32le pcm_f32be pcm_f64le pcm_f64be pcm_alaw pcm_mulaw)
     set(ffmpeg_windows_hwaccels h264_d3d11va h264_d3d11va2 hevc_d3d11va hevc_d3d11va2
         vp9_d3d11va vp9_d3d11va2 av1_d3d11va av1_d3d11va2)
@@ -881,7 +882,7 @@ elseif(WIN32)
         "--enable-d3d11va --enable-hwaccel=${ffmpeg_windows_hwaccels}"
         "--enable-decoder=${ffmpeg_windows_decoders}"
         "--enable-parser=${ffmpeg_parsers},opus,flac,vp3,hevc,vp9,av1"
-        "--enable-demuxer=${ffmpeg_demuxers},flac,hevc,ivf"
+        "--enable-demuxer=${ffmpeg_demuxers},flac,hevc,ivf,aiff,caf,ac3,eac3"
         "--enable-protocol=file,http,tcp")
 else()
     # Nothing of the system it would find by itself (libdrm, xlib, ALSA...)
