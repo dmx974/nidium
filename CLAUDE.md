@@ -227,7 +227,16 @@ cmake --build --preset release    # desktop and server in bin/
     else `embed://default.nml`. `-DNIDIUM_APP=<dir>` makes the bundle of an application: its files in `app/`,
     the `<identifier>` and the `<title>` of its NML (`NIDIUM_APP_NML`, `index.nml`), its `icon.png` (`actool`),
     its native modules (`<dir>/native/*/CMakeLists.txt`, linked as the ones of `NIDIUM_MODULES`). A device needs
-    `NIDIUM_IOS_PROFILE`, `NIDIUM_IOS_TEAM` and `NIDIUM_IOS_SIGN_IDENTITY`. `third-party/nidium-ts` is built by
+    `NIDIUM_IOS_PROFILE`, `NIDIUM_IOS_TEAM` and `NIDIUM_IOS_SIGN_IDENTITY`. A phone (since 2026-12-22, an iPhone
+    15 Pro Max) has to trust the Mac and have its developer mode on (`xcrun devicectl list devices
+    --json-output <file>`: `pairingState` paired, `developerModeStatus` enabled; `unsupported` is a cable to plug
+    again with the phone unlocked). The profile is made by building any small Xcode project for it with
+    `xcodebuild -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM=<team>`, which
+    registers the phone with the account of the user: ask first. It's then in
+    `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; never commit it, nor the team. `xcrun devicectl
+    device install app`, then `device process launch --console [--environment-variables '{...}'] <identifier>
+    <nml> <flags>`: a path is in `Documents` (`device copy to --domain-type appDataContainer`) or absolute, in
+    the bundle. Ending that command ends the application too. `third-party/nidium-ts` is built by
     cargo for the target of Rust (`NIDIUM_RUST_TARGET`).
   - A change of `cmake/`, `patch/` or `tools/v8/` for iOS must leave the commands and the environment of the
     desktop as they are (they are the keys of its dependencies): what is for iOS is added in a variable that
@@ -815,7 +824,7 @@ Other tools:
   ends; a platform where a process that ends looks like a crash (a phone) overrides it to show the reason.
   `displayRefresh(time)` is `displayTick()` for a display link that is on the thread of the loop (a platform
   whose system owns that thread): the frame runs at once, the loop isn't woken up for it.
-  **iOS runs in the simulator** (2026-12-21; never on a device): `Interface/ios` (`UIKitUIInterface`,
+  **iOS runs in the simulator** (2026-12-21) and on an iPhone (2026-12-22, the demos of `demos/mobile` only): `Interface/ios` (`UIKitUIInterface`,
   `NidiumView`, `NidiumTextInput`, `System`), `Frontend/app/ios/main.mm`, `AV/AudioUnit.mm` and `resources/ios`
   are upstream's platform written with the names of this fork (the loop, `createWindowNow()`,
   `applicationFailed(reason, told)`, the audio output and input of this tree), built by the `ios-sim` and `ios`
@@ -825,9 +834,8 @@ Other tools:
   area, `env()`, `<orientation>`, `<minsize>`), and the tests pass (2026-12-22): `tests/dom` `interact` 103,
   `display` 214 and the four targets (three.js on WebGPU is one), and the 892 of the frontend suite, on an
   iPhone held upright (402 by 874 points) and on an iPhone Duo half open (951 by 669, its status bar on the
-  right side; `Tests of the simulator`, below). What a device has and the simulator doesn't was never run: the
-  preset of devices is signed without identity, which no device runs, and haptics, the microphone and a
-  network that only has IPv6 are what the roadmap lists (steps H4 and H6).
+  right side; `Tests of the simulator`, below). What a device has and the simulator doesn't was hardly run: haptics, the
+    microphone and a network that only has IPv6 are what the roadmap lists (steps H4 and H6).
   - Tests of the simulator: an application there only reads its own files, so the suites are copied in the
     documents of the application and given as its arguments (`xcrun simctl install <device>
     bin-ios-sim/nidium.app`, `tests/jsunittest`, `tests/testrunner.js` and `tests/assert.js` copied to
