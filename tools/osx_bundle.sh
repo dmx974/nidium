@@ -7,13 +7,14 @@
 # Finish the nidium.app made by cmake (the executable, Info.plist and the resources
 # that are files) : compile the interface, then sign the bundle.
 #
-# usage: osx_bundle.sh BUNDLE.app RESOURCES_DIR DEPLOYMENT_TARGET
+# usage: osx_bundle.sh BUNDLE.app RESOURCES_DIR DEPLOYMENT_TARGET [SIGN_IDENTITY]
 
 set -e
 
 APP=$1
 RESOURCES=$2
 DEPLOYMENT_TARGET=$3
+SIGN_IDENTITY=${4:--}
 
 printf "APPL????" > "$APP/Contents/PkgInfo"
 plutil -lint -s "$APP/Contents/Info.plist"
@@ -25,7 +26,7 @@ xcrun ibtool --errors --output-format human-readable-text \
 
 # arm64 macs only run signed code ("-" : ad hoc signature). The linker signs the
 # executable, not the bundle.
-if ! OUTPUT=$(codesign --force --sign - "$APP" 2>&1); then
+if ! OUTPUT=$(codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP" 2>&1); then
     echo "$OUTPUT" >&2
     exit 1
 fi

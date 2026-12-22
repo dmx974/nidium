@@ -78,7 +78,7 @@ cmake --build --preset release    # desktop and server in bin/
   `bin-debug/`; not built on Windows yet), `server` (no frontend, so no graphical dependency), `sanitize` and
   `sanitize-frontend` (see Tests), `ios-sim` and `ios` (see iOS, below). The builds are independent, all can be built at any time.
 - Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`; `wasapi` on Windows, `audiounit` on iOS), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
-  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_MODULES`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`.
+  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_MODULES`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`, `NIDIUM_SIGN_IDENTITY`.
 - The targets are in `src/CMakeLists.txt` (and `src/Loop/CMakeLists.txt`, the loop: `nidiumloop`). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
   some of its files depend on `NIDIUM_PRODUCT_FRONTEND`.
 - The dependencies are described in `cmake/Dependencies.cmake` with `nidium_dependency()` (`cmake/NidiumDependency.cmake`):
@@ -123,6 +123,13 @@ cmake --build --preset release    # desktop and server in bin/
   Until then a standard application didn't start in such a build: `require()` read every file of `embed://`
   as CommonJS, and `preload.js` requires `dom/standard.js`, a module (`JSModules.cpp`: a file that has the
   syntax of a module is one wherever it's read from). Not built so on Linux nor macOS since the merge of V8.
+- macOS: `-DNIDIUM_SIGN_IDENTITY="Apple Development"` signs `nidium.app` with a certificate at each build (since
+  2026-12-22; also when only the `nidium` target is built). macOS keeps what the user allowed an application (the
+  files of the Desktop, the microphone) with its signature: without identity, the default and what the CI has, that
+  is the hash of the executable, and each build is another application that asks again. Not the hardened runtime of
+  a package. `0 valid identities found` for a certificate Xcode made: the intermediate authority of Apple that
+  issued it isn't in the keychain (`openssl x509 -noout -issuer` names it, "G3"; the one a Mac came with can be the
+  first, expired in 2023), <https://www.apple.com/certificateauthority/> has it.
 - macOS: the loop runs in a callback of AppKit, whose frames swallow what is thrown under it and go on with
   a window nothing runs anymore (buttons dead, Cmd+Q quits). Since 2026-12-21 what an event of the system
   throws is caught where SDL has AppKit dispatch it (`UICocoaInterface::pollEvents()`) and the next event is

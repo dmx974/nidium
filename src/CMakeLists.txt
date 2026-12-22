@@ -707,12 +707,26 @@ if(APPLE)
     endif()
     target_link_options(nidium PRIVATE -Wl,-dead_strip)
 
+    # macOS keeps what the user allowed an application (the files of the Desktop, the microphone) with its
+    # signature : without identity that is the hash of the executable, and each build is another application
+    set(NIDIUM_SIGN_IDENTITY "" CACHE STRING
+        "macOS : the certificate nidium.app is signed with (\"Apple Development\"...), none by default")
+    set(sign_identity -)
+    if(NIDIUM_SIGN_IDENTITY)
+        set(sign_identity ${NIDIUM_SIGN_IDENTITY})
+        # Also when only this target is built
+        add_custom_command(TARGET nidium POST_BUILD
+            COMMAND codesign --force --sign ${sign_identity} --timestamp=none $<TARGET_BUNDLE_DIR:nidium>
+            COMMENT "Signing nidium.app (${sign_identity})"
+            VERBATIM)
+    endif()
+
     # The rest of the bundle : the interface (a directory once compiled) and the
     # signature, which must be done last
     add_custom_command(
         OUTPUT nidium.app.stamp
         COMMAND ${CMAKE_SOURCE_DIR}/tools/osx_bundle.sh
-                $<TARGET_BUNDLE_DIR:nidium> ${resources} ${CMAKE_OSX_DEPLOYMENT_TARGET}
+                $<TARGET_BUNDLE_DIR:nidium> ${resources} ${CMAKE_OSX_DEPLOYMENT_TARGET} ${sign_identity}
         COMMAND ${CMAKE_COMMAND} -E touch nidium.app.stamp
         DEPENDS nidium ${CMAKE_SOURCE_DIR}/tools/osx_bundle.sh
                 ${resources}/en.lproj/MainMenu.xib ${resources}/Info.plist
