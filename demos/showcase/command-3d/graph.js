@@ -98,7 +98,7 @@ uniform sampler2D u_pos;
 uniform mat4 u_viewProj;
 uniform vec3 u_center;
 uniform float u_heat[16];
-uniform float u_scale, u_time;
+uniform float u_scale, u_time, u_ratio;
 varying vec3 v_col;
 varying float v_hub, v_heat;
 ` + GRAPH_PALETTE + `
@@ -111,7 +111,7 @@ void main() {
     v_col = mix(clusterColor(a_node.z), vec3(1.0, 0.85, 0.6), heat * 0.45);
     gl_Position = u_viewProj * vec4(p, 1.0);
     float tw = 0.85 + 0.3 * sin(u_time * 3.0 + a_node.x * 400.0 + a_node.y * 170.0);
-    gl_PointSize = clamp(u_scale * (0.15 + 0.06 * sqrt(a_node.w) + hub * 0.28) * (1.0 + heat * 0.35) * tw / gl_Position.w, 1.5, 48.0);
+    gl_PointSize = clamp(u_scale * (0.15 + 0.06 * sqrt(a_node.w) + hub * 0.28) * (1.0 + heat * 0.35) * tw / gl_Position.w, 1.5, 48.0) * u_ratio;
 }
 `;
 
@@ -150,6 +150,32 @@ void main() {
 }
 `;
 
+// The same where a point has several pixels (see LINE.WIDE): an instance has the two ends
+const LINK_WIDE_VS = `
+attribute vec2 a_pos;
+attribute vec4 a_link, b_link;
+attribute vec2 a_ends, b_ends;
+uniform sampler2D u_pos;
+uniform mat4 u_viewProj;
+uniform vec3 u_center;
+uniform vec2 u_res;
+uniform float u_heat[16];
+varying float v_t, v_seed, v_heat, v_cross;
+varying vec3 v_col;
+` + GRAPH_PALETTE + LINE.WIDE + `
+void main() {
+    float t;
+    gl_Position = wideLine(u_viewProj * vec4(texture2D(u_pos, a_link.xy).xyz + u_center, 1.0),
+        u_viewProj * vec4(texture2D(u_pos, b_link.xy).xyz + u_center, 1.0), a_pos, u_res, t);
+    vec2 ends = a_pos.x < 0.0 ? a_ends : b_ends;
+    v_t = mix(a_link.z, b_link.z, t);
+    v_seed = a_link.w;
+    v_cross = abs(ends.x - ends.y) > 0.5 ? 1.0 : 0.0;
+    v_heat = max(u_heat[int(ends.x)], u_heat[int(ends.y)]);
+    v_col = v_cross > 0.5 ? vec3(1.0, 0.66, 0.22) : clusterColor(ends.x);
+}
+`;
+
 const LINK_FS = `
 precision highp float;
 uniform float u_time;
@@ -180,7 +206,7 @@ class Graph {
             velocity: GX.program(gl, SIM_VS, VELOCITY_FS, "velocity"),
             position: GX.program(gl, SIM_VS, POSITION_FS, "position"),
             node: GX.program(gl, NODE_VS, NODE_FS, "node"),
-            link: GX.program(gl, LINK_VS, LINK_FS, "link")
+            link: GX.ratio > 1 && GX.instancing ? GX.program(gl, LINK_WIDE_VS, LINK_FS, "wide link") : GX.program(gl, LINK_VS, LINK_FS, "link")
         };
         this.quad = GX.buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
         this.build();
@@ -383,9 +409,10 @@ class Graph {
         this.cage.draw(f, 2.2, 1);
 
         gl.useProgram(P.link.p);
-        GX.set(gl, P.link, { u_viewProj: cam.viewProj, u_center: this.center, u_time: f.time, "u_heat:1": this.heat });
+        GX.set(gl, P.link, { u_viewProj: cam.viewProj, u_res: f.res, u_center: this.center, u_time: f.time, "u_heat:1": this.heat });
         GX.tex(gl, P.link, "u_pos", 0, this.pos[0].tex);
-        GX.draw(gl, P.link, this.lineBuf, [["a_link", 4], ["a_ends", 2]], gl.LINES, this.edgeCount * 2);
+        if (P.link.name == "link") GX.draw(gl, P.link, this.lineBuf, [["a_link", 4], ["a_ends", 2]], gl.LINES, this.edgeCount * 2);
+        else GX.drawInstanced(gl, P.link, this.quad, [["a_pos", 2]], [[this.lineBuf, [["a_link", 4], ["a_ends", 2], ["b_link", 4], ["b_ends", 2]]]], gl.TRIANGLE_STRIP, 4, this.edgeCount);
 
         gl.useProgram(P.node.p);
         GX.set(gl, P.node, { u_viewProj: cam.viewProj, u_center: this.center, u_time: f.time, u_scale: f.res[1], "u_heat:1": this.heat });

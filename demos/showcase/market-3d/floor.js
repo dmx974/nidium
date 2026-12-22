@@ -57,10 +57,9 @@ window.addEventListener("ready", () => {
     function resize() {
         canvas.width = W;
         canvas.height = H;
-        gl.viewport(0, 0, W, H);
-        const vp = gl.getParameter(gl.VIEWPORT);
-        frame.res = [vp[2] || W, vp[3] || H];
-        post.resize(frame.res[0], frame.res[1]);
+        // In points: what is a size on the screen has the same one whatever the pixels of the display (GX.ratio)
+        frame.res = [W, H];
+        post.resize(gl.drawingBufferWidth, gl.drawingBufferHeight);
         cam.w = W;
         cam.h = H;
         cam.aspect = W / H;
@@ -87,7 +86,7 @@ window.addEventListener("ready", () => {
         const button = (i) => click(desk.bar.buttons[i].x + 40, desk.bar.buttons[i].y + 20);
         const on = (pos) => { const p = cam.project(pos); click(Math.round(p[0]), Math.round(p[1])); };
         const sizes = () => [["scene", canvas.width, canvas.height], ["overlay", desk.overlay.canvas.width, desk.overlay.canvas.height],
-            ["camera", cam.w, cam.h], ["post", Math.round(post.w * W / frame.res[0]), Math.round(post.h * H / frame.res[1])]];
+            ["camera", cam.w, cam.h], ["post", Math.round(post.w / GX.ratio), Math.round(post.h / GX.ratio)]];
         const steps = [[1500, () => rig.exercise("market", sizes)], [5500, () => button(1)], [9500, () => on(candles.world(40, market.candles[40].c, 0))],
             [11000, () => button(2)], [15000, () => click(Math.round(W / 2 + 20), Math.round(H / 2))], [17000, () => button(3)],
             [21000, () => on(DESKS[0].at)], [25500, () => console.log("[market] selftest done on " + rig.station.id + ", focus " + market.focus.sym)]];

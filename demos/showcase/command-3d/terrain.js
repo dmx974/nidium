@@ -38,13 +38,13 @@ const TERRAIN_FS = `
 #extension GL_OES_standard_derivatives : enable
 precision highp float;
 uniform sampler2D u_fog;
-uniform float u_time;
+uniform float u_time, u_ratio;
 uniform vec3 u_eye;
 varying vec2 v_uv;
 varying vec3 v_world;
 varying float v_skirt;
 ` + TERRAIN_GLSL + NOISE_GLSL + `
-float lineOf(float c, float w) { return 1.0 - smoothstep(0.0, w, abs(fract(c - 0.5) - 0.5) / fwidth(c)); }
+float lineOf(float c, float w) { return 1.0 - smoothstep(0.0, w, abs(fract(c - 0.5) - 0.5) / (fwidth(c) * u_ratio)); }
 void main() {
     vec3 cyan = vec3(0.10, 0.78, 1.0);
     if (v_skirt > 0.002) {
@@ -236,14 +236,14 @@ void main() {
 const UNIT_VS = `
 attribute vec3 a_pos, a_unit;
 uniform mat4 u_viewProj;
-uniform float u_scale, u_sel;
+uniform float u_scale, u_sel, u_ratio;
 varying vec3 v_unit;
 varying float v_sel;
 void main() {
     v_unit = a_unit;
     v_sel = abs(a_unit.z - u_sel) < 0.5 ? 1.0 : 0.0;
     gl_Position = u_viewProj * vec4(a_pos, 1.0);
-    gl_PointSize = clamp(u_scale * (1.0 + v_sel * 0.3) / gl_Position.w, 10.0, 96.0);
+    gl_PointSize = clamp(u_scale * (1.0 + v_sel * 0.3) / gl_Position.w, 10.0, 96.0) * u_ratio;
 }
 `;
 

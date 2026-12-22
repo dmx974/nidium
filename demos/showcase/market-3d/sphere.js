@@ -85,7 +85,7 @@ const CORE_FS = `
 #extension GL_OES_standard_derivatives : enable
 precision highp float;
 uniform vec3 u_eye;
-uniform float u_halo, u_time;
+uniform float u_halo, u_time, u_ratio;
 varying vec3 v_n, v_world, v_local;
 void main() {
     vec3 n = normalize(v_n), v = normalize(u_eye - v_world);
@@ -96,7 +96,7 @@ void main() {
         return;
     }
     float lat = asin(clamp(v_local.y, -1.0, 1.0)) * 11.459, lon = atan(v_local.z, v_local.x) * 11.459;
-    float g = max(1.0 - smoothstep(0.0, 1.5, abs(fract(lat) - 0.5) / fwidth(lat)), 1.0 - smoothstep(0.0, 1.5, abs(fract(lon) - 0.5) / max(fwidth(lon), 0.0001)) * step(fwidth(lon), 1.0));
+    float g = max(1.0 - smoothstep(0.0, 1.5, abs(fract(lat) - 0.5) / (fwidth(lat) * u_ratio)), 1.0 - smoothstep(0.0, 1.5, abs(fract(lon) - 0.5) / (max(fwidth(lon), 0.0001) * u_ratio)) * step(fwidth(lon), 1.0));
     vec3 col = vec3(0.004, 0.012, 0.02) + vec3(0.05, 0.35, 0.6) * (g * 0.12 + pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.5);
     gl_FragColor = vec4(col, 1.0);
 }

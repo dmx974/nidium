@@ -103,7 +103,7 @@ const POST_COMPOSITE = `
 precision highp float;
 uniform sampler2D u_scene, u_bloom, u_dof;
 uniform vec2 u_res;
-uniform float u_time, u_bloomGain, u_warp, u_exposure, u_flash;
+uniform float u_time, u_bloomGain, u_warp, u_exposure, u_flash, u_ratio;
 uniform vec3 u_tint;
 varying vec2 v_uv;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -138,7 +138,8 @@ void main() {
     col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
     col = pow(col, vec3(1.0 / 2.2));
     col *= 1.0 - smoothstep(0.18, 0.95, r2) * 0.75;
-    col += (hash(gl_FragCoord.xy + fract(u_time) * 91.7) - 0.5) * 0.022;
+    // The grain: one per point
+    col += (hash(floor(gl_FragCoord.xy / u_ratio) + 0.5 + fract(u_time) * 91.7) - 0.5) * 0.022;
     gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -166,6 +167,8 @@ class Post {
         this.tint = [0.3, 0.9, 1.0];
     }
 
+    // The pixels of the drawing buffer. Only the scene has them all: the blurs are made from the points, so that they are
+    // as wide on every display (and cost the same)
     resize(w, h) {
         const gl = this.gl;
         GX.free(gl, this.scene);
@@ -174,9 +177,10 @@ class Post {
         this.w = w;
         this.h = h;
         this.scene = GX.target(gl, w, h, { float: true, depth: true, samples: GX.samples });
-        this.half = GX.target(gl, Math.max(1, w >> 1), Math.max(1, h >> 1), { float: true });
+        const pw = this.pw = Math.round(w / GX.ratio), ph = this.ph = Math.round(h / GX.ratio);
+        this.half = GX.target(gl, Math.max(1, pw >> 1), Math.max(1, ph >> 1), { float: true });
         this.levels = [];
-        let lw = w >> 1, lh = h >> 1;
+        let lw = pw >> 1, lh = ph >> 1;
         for (let i = 0; i < 6 && lw > 8 && lh > 8; i++) {
             this.levels.push(GX.target(gl, lw, lh, { float: true }));
             lw >>= 1;
@@ -220,11 +224,11 @@ class Post {
         gl.depthMask(false);
 
         this.pass(this.dof, this.half, {
-            u_px: [1 / this.w, 1 / this.h], u_radius: this.dofRadius, u_near: cam.near, u_far: cam.far,
+            u_px: [1 / this.pw, 1 / this.ph], u_radius: this.dofRadius, u_near: cam.near, u_far: cam.far,
             u_focus: this.focus, u_range: this.range, u_fall: this.fall, u_sky: 0.12
         }, { u_tex: this.scene.tex, u_depth: this.scene.depth });
 
-        this.pass(this.bright, L[0], { u_px: [1 / this.w, 1 / this.h], u_threshold: this.threshold }, { u_tex: this.scene.tex });
+        this.pass(this.bright, L[0], { u_px: [1 / this.pw, 1 / this.ph], u_threshold: this.threshold }, { u_tex: this.scene.tex });
         for (let i = 1; i < L.length; i++) {
             this.pass(this.down, L[i], { u_px: [1 / L[i - 1].w, 1 / L[i - 1].h] }, { u_tex: L[i - 1].tex });
         }

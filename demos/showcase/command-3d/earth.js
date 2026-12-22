@@ -184,13 +184,13 @@ void main() {
 
 const SATPOINT_VS = SAT_GLSL + `
 uniform mat4 u_viewProj;
-uniform float u_sel, u_scale;
+uniform float u_sel, u_scale, u_ratio;
 varying float v_sel, v_id;
 void main() {
     v_sel = abs(a_orbit.w - u_sel) < 0.5 ? 1.0 : 0.0;
     v_id = a_orbit.w;
     gl_Position = u_viewProj * vec4(orbit(0.0), 1.0);
-    gl_PointSize = clamp(u_scale * (0.55 + v_sel * 0.35) / gl_Position.w, 6.0, 64.0);
+    gl_PointSize = clamp(u_scale * (0.55 + v_sel * 0.35) / gl_Position.w, 6.0, 64.0) * u_ratio;
 }
 `;
 
@@ -260,7 +260,7 @@ attribute vec3 a_pos;
 attribute vec3 a_city;
 uniform mat4 u_viewProj;
 uniform vec3 u_center, u_eye;
-uniform float u_spin, u_scale, u_sel;
+uniform float u_spin, u_scale, u_sel, u_ratio;
 varying vec3 v_city;
 varying float v_sel;
 void main() {
@@ -269,7 +269,7 @@ void main() {
     v_city = a_city;
     v_sel = abs(a_city.z - u_sel) < 0.5 ? 1.0 : 0.0;
     gl_Position = u_viewProj * vec4(p, 1.0);
-    gl_PointSize = clamp(u_scale * (0.35 + a_city.y * 0.35 + v_sel * 0.5) / gl_Position.w, 3.0, 80.0);
+    gl_PointSize = clamp(u_scale * (0.35 + a_city.y * 0.35 + v_sel * 0.5) / gl_Position.w, 3.0, 80.0) * u_ratio;
 }
 `;
 

@@ -16,7 +16,7 @@ attribute vec4 a_orbit, a_drift, a_more;
 uniform mat4 u_viewProj;
 uniform vec3 u_eye;
 uniform vec4 u_show;
-uniform float u_t, u_now, u_km, u_height, u_gain, u_low, u_size;
+uniform float u_t, u_now, u_km, u_height, u_gain, u_low, u_size, u_ratio;
 varying vec4 v_col;
 varying float v_core;
 void main() {
@@ -39,10 +39,10 @@ void main() {
     vec3 col = kind < 0.5 ? vec3(0.25, 0.85, 1.0) : kind < 1.5 ? vec3(1.0, 0.72, 0.25) : kind < 2.5 ? vec3(0.95, 0.30, 0.34) : vec3(1.0, 0.42, 0.12);
     col = mix(col, vec3(1.0, 0.9, 0.7), hot);
     float base = kind < 0.5 ? 1.0 : kind < 1.5 ? 1.25 : 0.72;
-    // Points have a size in pixels, which grows slowly when they come near (a crowd of discs otherwise); far away
+    // Points have a size on the screen, which grows slowly when they come near (a crowd of discs otherwise); far away
     // they would cover each other, so they fade instead of shrinking under 1.6
     float size = base * u_size * pow(u_height / d, 0.6) * (1.0 + hot * 1.5);
-    gl_PointSize = clamp(size, 1.6, 22.0);
+    gl_PointSize = clamp(size, 1.6, 22.0) * u_ratio;
     float twinkle = 0.8 + 0.2 * sin(u_now * (1.0 + a_more.w * 3.0) + a_more.w * 40.0);
     float faint = min(1.0, size / 1.6);
     // From far away the low orbits are thousands of points on a few pixels: u_low dims them, not the high ones
@@ -81,7 +81,7 @@ const GLOBE_FS = `
 precision highp float;
 uniform sampler2D u_map;
 uniform vec3 u_eye, u_sun;
-uniform float u_turn, u_halo, u_time, u_radius;
+uniform float u_turn, u_halo, u_time, u_radius, u_ratio;
 varying vec3 v_n;
 void main() {
     vec3 n = normalize(v_n), v = normalize(u_eye - n * u_radius);
@@ -102,14 +102,14 @@ void main() {
     vec2 uv = vec2(fwidth(ua) <= fwidth(ub) ? ua : ub, 0.5 - lat / 3.1415927);
     vec4 m = texture2D(u_map, uv);
     float land = smoothstep(0.42, 0.58, m.r), day = smoothstep(-0.12, 0.22, dot(n, u_sun));
-    // Dots on a grid of 0.75 degree, bigger on the land; they fade where the grid gets finer than the pixels
+    // Dots on a grid of 0.75 degree, bigger on the land; they fade where the grid gets finer than the points of the screen
     vec2 cell = vec2(lon, lat) * 76.4;
     vec2 f = fract(cell) - 0.5;
-    float fine = max(fwidth(cell.x), fwidth(cell.y));
+    float fine = max(fwidth(cell.x), fwidth(cell.y)) * u_ratio;
     float dots = (1.0 - smoothstep(0.16, 0.34, length(f) + (1.0 - land) * 0.5)) * (1.0 - smoothstep(0.35, 0.9, fine));
     float coast = (1.0 - smoothstep(0.0, 0.16, abs(m.r - 0.5))) * 0.8;
-    float lines = max(1.0 - smoothstep(0.0, 1.5, abs(fract(lat * 1.9099 + 0.5) - 0.5) / max(fwidth(lat * 1.9099), 1e-5)),
-        (1.0 - smoothstep(0.0, 1.5, abs(fract(lon * 1.9099 + 0.5) - 0.5) / max(fwidth(lon * 1.9099), 1e-5))) * step(fwidth(lon), 0.5));
+    float lines = max(1.0 - smoothstep(0.0, 1.5, abs(fract(lat * 1.9099 + 0.5) - 0.5) / (max(fwidth(lat * 1.9099), 1e-5) * u_ratio)),
+        (1.0 - smoothstep(0.0, 1.5, abs(fract(lon * 1.9099 + 0.5) - 0.5) / (max(fwidth(lon * 1.9099), 1e-5) * u_ratio))) * step(fwidth(lon), 0.5));
     vec3 col = vec3(0.004, 0.012, 0.026) + vec3(0.0, 0.02, 0.045) * m.b;
     col += mix(vec3(0.015, 0.07, 0.11), vec3(0.06, 0.34, 0.42), day) * (dots * 0.9 + land * 0.10 + coast * 0.45 * land);
     col += vec3(0.05, 0.30, 0.45) * coast * (1.0 - land) * (0.25 + 0.75 * day);

@@ -48,11 +48,11 @@ const BOOK_FS = `
 precision highp float;
 uniform sampler2D u_book;
 uniform vec3 u_eye, u_center;
-uniform float u_time, u_phase, u_flash;
+uniform float u_time, u_phase, u_flash, u_ratio;
 varying vec3 v_world, v_n;
 varying vec2 v_cell;
 varying float v_fade;
-float gridLine(float x) { return 1.0 - smoothstep(0.0, 1.3, abs(fract(x - 0.5) - 0.5) / fwidth(x)); }
+float gridLine(float x) { return 1.0 - smoothstep(0.0, 1.3, abs(fract(x - 0.5) - 0.5) / (fwidth(x) * u_ratio)); }
 void main() {
     vec4 d = texture2D(u_book, (v_cell + 0.5) / vec2(128.0, 160.0));
     vec3 bid = vec3(0.06, 0.95, 0.60), ask = vec3(1.0, 0.27, 0.20);

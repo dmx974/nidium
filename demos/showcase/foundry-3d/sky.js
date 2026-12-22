@@ -29,7 +29,7 @@ const SKY_FS = `
 #extension GL_OES_standard_derivatives : enable
 precision highp float;
 uniform vec3 u_pc, u_axis, u_east, u_sun;
-uniform float u_pr, u_time, u_pano;
+uniform float u_pr, u_time, u_pano, u_ratio;
 varying vec3 v_dir;
 varying vec2 v_uv;
 ` + NOISE_GLSL + `
@@ -143,7 +143,7 @@ void main() {
         vec3 q = d * tr - u_pc;
         float x = length(q) / u_pr;
         float fine = 1.0 - smoothstep(0.004, 0.02, fwidth(x));
-        float dens = ringDensity(x, fine) * (1.0 - smoothstep(0.02, 0.2, fwidth(x)));
+        float dens = ringDensity(x, fine) * (1.0 - smoothstep(0.02, 0.2, fwidth(x) * u_ratio));
         // Seen from the side the sun lights, or through
         float same = step(0.0, dot(u_sun, u_axis) * -dot(d, u_axis));
         float light = mix(0.30 * (1.0 - dens * 0.6), 1.0, same) * planetShadow(q);
@@ -232,7 +232,7 @@ class Sky {
 
 /*
  * The light of the sun in the dust: what is bright in the sky (the sun, the arc of the limb) is smeared away from
- * the sun over the picture, at half size. What stands in front of the sky isn't in the mask, so the hull and the
+ * the sun over the picture, at half size (of the points). What stands in front of the sky isn't in the mask, so the hull and the
  * truss cut dark rays in it. Added to the scene before the bloom.
  */
 const SHAFT_MASK = `

@@ -158,14 +158,19 @@ const GX = {
     // What the context of the application is and can do (there is one context): set by context()
     gl2: false,
     samples: 0,
+    // Pixels per point of its drawing buffer. A shader that has a "u_ratio" uniform gets it when it's linked: what is
+    // counted in pixels (a point sprite, a line made with fwidth()) is multiplied by it, and looks the same on every display
+    ratio: 1,
     instancing: null,
 
     // The context of a canvas: WebGL 2, or WebGL 1 when there is none (or with --webgl1), with what the helpers need.
     // The canvas itself isn't multisampled: the scene is drawn in a target (see target()), then post-processed
     context(canvas) {
-        let gl = process.argv.indexOf("--webgl1") == -1 ? canvas.getContext("webgl2", { antialias: false }) : null;
+        const pixelRatio = window.devicePixelRatio || 1;
+        let gl = process.argv.indexOf("--webgl1") == -1 ? canvas.getContext("webgl2", { antialias: false, pixelRatio }) : null;
         GX.gl2 = !!gl;
-        if (!gl) gl = canvas.getContext("webgl");
+        if (!gl) gl = canvas.getContext("webgl", { pixelRatio });
+        GX.ratio = gl.drawingBufferWidth / canvas.width;
         GX.caps(gl);
         return gl;
     },
@@ -229,6 +234,7 @@ const GX = {
             const n = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, "");
             u[n] = gl.getUniformLocation(p, n);
         }
+        if (u.u_ratio) { gl.useProgram(p); gl.uniform1f(u.u_ratio, GX.ratio); }
         const na = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES);
         for (let i = 0; i < na; i++) {
             const n = gl.getActiveAttrib(p, i).name;
@@ -429,7 +435,7 @@ const LINE = {
             }
         }
     },
-    // GLSL: the clip position of a vertex of a ribbon of `width` pixels. v_edge has to be set to a_side by the caller
+    // GLSL: the clip position of a vertex of a ribbon of `width` points (u_res is in points). v_edge has to be set to a_side by the caller
     GLSL: `
 uniform vec2 u_res;
 vec4 ribbon(mat4 vp, vec3 pos, vec3 other, float side, float width) {
@@ -441,6 +447,21 @@ vec4 ribbon(mat4 vp, vec3 pos, vec3 other, float side, float width) {
     vec2 n = vec2(-d.y, d.x);
     a.xy += n * side * width / u_res * 2.0 * a.w;
     return a;
+}
+`,
+    // GLSL: gl.LINES are one pixel wide whatever the display has, thinner and dimmer where a point has several. There a
+    // line is a strip of 4 vertices, one point wide: the clip position of its corner (x the end, y the side, -1 or 1)
+    // between the clip positions p and q, cut at the near plane. t is where that end is from p (0) to q (1)
+    WIDE: `
+vec4 wideLine(vec4 p, vec4 q, vec2 corner, vec2 res, out float t) {
+    float np = p.z + p.w, nq = q.z + q.w, ta = 0.0, tb = 1.0;
+    if (np < 0.0 && nq > 0.0) ta = np / (np - nq);
+    else if (nq < 0.0 && np > 0.0) tb = np / (np - nq);
+    vec4 a = mix(p, q, ta), b = mix(p, q, tb), o = corner.x < 0.0 ? a : b;
+    vec2 d = (b.xy / b.w - a.xy / a.w) * res;
+    t = corner.x < 0.0 ? ta : tb;
+    o.xy += vec2(-d.y, d.x) / max(length(d), 0.00001) * corner.y / res * o.w;
+    return o;
 }
 `
 };

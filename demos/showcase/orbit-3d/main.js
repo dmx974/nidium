@@ -38,10 +38,9 @@ window.addEventListener("ready", () => {
     function resize() {
         canvas.width = W;
         canvas.height = H;
-        gl.viewport(0, 0, W, H);
-        const vp = gl.getParameter(gl.VIEWPORT);
-        frame.res = [vp[2] || W, vp[3] || H];
-        post.resize(frame.res[0], frame.res[1]);
+        // In points: what is a size on the screen has the same one whatever the pixels of the display (GX.ratio)
+        frame.res = [W, H];
+        post.resize(gl.drawingBufferWidth, gl.drawingBufferHeight);
         cam.w = W;
         cam.h = H;
         cam.aspect = W / H;
@@ -69,7 +68,7 @@ window.addEventListener("ready", () => {
         const button = (name) => { const b = watch.buttons.find((q) => q.name == name), P = watch.controls.canvas; click(P.left + b.x + 10, P.top + b.y + 10); };
         const station = (i) => click(watch.bar.buttons[i].x + 40, watch.bar.buttons[i].y + 20);
         const sizes = () => [["scene", canvas.width, canvas.height], ["overlay", watch.overlay.canvas.width, watch.overlay.canvas.height],
-            ["camera", cam.w, cam.h], ["post", Math.round(post.w * W / frame.res[0]), Math.round(post.h * H / frame.res[1])]];
+            ["camera", cam.w, cam.h], ["post", Math.round(post.w / GX.ratio), Math.round(post.h / GX.ratio)]];
         let picked = -1, before = 0, row = null;
         const steps = [
             [1500, () => rig.exercise("kessler", sizes)],

@@ -54,14 +54,13 @@ window.addEventListener("ready", () => {
     function resize() {
         canvas.width = W;
         canvas.height = H;
-        gl.viewport(0, 0, W, H);
-        const vp = gl.getParameter(gl.VIEWPORT);
-        frame.res = [vp[2] || W, vp[3] || H];
-        post.resize(frame.res[0], frame.res[1]);
+        // In points: what is a size on the screen has the same one whatever the pixels of the display (GX.ratio)
+        frame.res = [W, H];
+        post.resize(gl.drawingBufferWidth, gl.drawingBufferHeight);
         cam.w = W;
         cam.h = H;
         cam.aspect = W / H;
-        shafts.resize(frame.res[0], frame.res[1]);
+        shafts.resize(W, H);
         board.layout(W, H);
     }
     resize();
