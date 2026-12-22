@@ -873,6 +873,11 @@ pub struct Doc {
     has: Has,
     /// A stylesheet came or went since the last flush
     sheets_changed: bool,
+    /// What the system covers at the edges of the window : top, right, bottom, left
+    safe_area: [f32; 4],
+    /// Something that was read has an env() of the safe area : the root declares it, in a sheet of its own
+    uses_safe_area: bool,
+    safe_area_sheet: Option<DocumentStyleSheet>,
 }
 
 /// A property whose value is asked
@@ -904,13 +909,58 @@ const RENAMED: [(&str, &str); 6] = [
     ("-moz-appearance", "appearance"),
 ];
 
+/// What the system covers at the edges of the window, in the order of Doc::safe_area : env(safe-area-inset-top)
+/// is var(--nidium-safe-area-inset-top) for Stylo, whose devices answer zero to it (outside of Firefox). The two
+/// are replaced the same way, fallback included ; the root declares the values (Doc::declare_safe_area()).
+const SAFE_AREA: &str = "safe-area-inset-";
+const SAFE_AREA_SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+
+/// A part of a name of CSS
+fn name_part(c: char) -> bool {
+    c.is_alphanumeric() || c == '-' || c == '_'
+}
+
+/// The env() of the safe area as the custom properties that have its values. Null when there is none.
+fn with_safe_area(css: &str) -> Option<String> {
+    if !css.contains(SAFE_AREA) {
+        return None;
+    }
+
+    let mut out = String::with_capacity(css.len() + 32);
+    let mut rest = css;
+    let mut found = false;
+
+    while let Some(at) = rest.find("env(") {
+        let (before, call) = rest.split_at(at);
+        let argument = call["env(".len()..].trim_start();
+        let known = argument.strip_prefix(SAFE_AREA).is_some_and(|side| {
+            SAFE_AREA_SIDES.iter().any(|name| side.strip_prefix(name).is_some_and(|after| !after.starts_with(name_part)))
+        });
+
+        out.push_str(before);
+
+        if known && !before.ends_with(name_part) {
+            out.push_str("var(--nidium-");
+            rest = argument;
+            found = true;
+        } else {
+            out.push_str("env(");
+            rest = &call["env(".len()..];
+        }
+    }
+
+    out.push_str(rest);
+
+    found.then_some(out)
+}
+
 /// A stylesheet, or the style of an element, with the names of RENAMED as Stylo knows them
 fn known(css: &str) -> std::borrow::Cow<'_, str> {
     if !css.contains("app-region") && !css.contains("-webkit-") && !css.contains("-moz-") {
         return std::borrow::Cow::Borrowed(css);
     }
 
-    let part = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    let part = name_part;
     let mut text = std::borrow::Cow::Borrowed(css);
 
     for (name, replacement) in RENAMED {
@@ -1022,18 +1072,57 @@ impl Doc {
             properties: Vec::new(),
             has: Has::default(),
             sheets_changed: false,
+            safe_area: [0.0; 4],
+            uses_safe_area: false,
+            safe_area_sheet: None,
         });
         let pointer: *const Doc = &*doc;
 
         doc.nodes.push(Node::new(pointer, 0, false, "#document"));
 
+        /* A document that doesn't say it has dark colors is a light one, whatever the system prefers : Stylo would
+           give it the dark system colors (the text of a field...) over its own backgrounds */
+        let light = doc.parse_sheet(":root{color-scheme:light}", true);
+
+        doc.stylist.append_stylesheet(light, &doc.guard.read());
+        doc.sheets_changed = true;
+
         doc
+    }
+
+    /// A text of CSS as Stylo knows it, see known() and with_safe_area()
+    fn read(&mut self, css: &str) -> String {
+        let css = known(css);
+
+        match with_safe_area(&css) {
+            Some(text) => {
+                if !self.uses_safe_area {
+                    self.uses_safe_area = true;
+                    self.declare_safe_area();
+                }
+
+                text
+            },
+            None => css.into_owned(),
+        }
     }
 
     /// A stylesheet, from its text : of the user agent, or of the author
     pub fn add_sheet(&mut self, css: &str, user_agent: bool) {
+        let css = self.read(css);
+        let sheet = self.parse_sheet(&css, user_agent);
+
+        if !user_agent {
+            self.author.push(sheet.clone());
+        }
+
+        self.stylist.append_stylesheet(sheet, &self.guard.read());
+        self.sheets_changed = true;
+    }
+
+    fn parse_sheet(&self, css: &str, user_agent: bool) -> DocumentStyleSheet {
         let sheet = Stylesheet::from_str(
-            &known(css),
+            css,
             self.url.clone(),
             if user_agent { Origin::UserAgent } else { Origin::Author },
             Arc::new(self.guard.wrap(MediaList::empty())),
@@ -1044,34 +1133,80 @@ impl Doc {
             AllowImportRules::Yes,
         );
 
-        let sheet = DocumentStyleSheet(Arc::new(sheet));
+        DocumentStyleSheet(Arc::new(sheet))
+    }
 
-        if !user_agent {
-            self.author.push(sheet.clone());
+    /// The root has the values of env(safe-area-inset-*), which everything inherits : in the place of the ones before
+    fn declare_safe_area(&mut self) {
+        let mut css = String::from(":root{");
+
+        for (side, value) in SAFE_AREA_SIDES.iter().zip(self.safe_area) {
+            css.push_str(&format!("--nidium-{SAFE_AREA}{side}:{value}px;"));
+        }
+
+        css.push('}');
+
+        let sheet = self.parse_sheet(&css, true);
+
+        if let Some(before) = self.safe_area_sheet.replace(sheet.clone()) {
+            self.stylist.remove_stylesheet(before, &self.guard.read());
         }
 
         self.stylist.append_stylesheet(sheet, &self.guard.read());
         self.sheets_changed = true;
     }
 
-    /// The window has another size : the media queries are asked again, and what has a length of the viewport
-    /// is styled again
-    pub fn set_viewport(&mut self, width: f32, height: f32, ratio: f32) {
-        let used = self.stylist.device().used_viewport_size();
+    /// What the system says of the window : dark or light (prefers-color-scheme, light-dark()), and what it covers
+    /// at its edges (env(safe-area-inset-*) : top, right, bottom, left)
+    pub fn set_environment(&mut self, dark: bool, safe_area: [f32; 4]) {
+        let scheme = if dark { PrefersColorScheme::Dark } else { PrefersColorScheme::Light };
+
+        if self.stylist.device().color_scheme() != scheme {
+            self.stylist.device_mut().set_color_scheme(scheme);
+            self.device_changed(true);
+        }
+
+        if self.safe_area != safe_area {
+            self.safe_area = safe_area;
+
+            if self.uses_safe_area {
+                self.declare_safe_area();
+            }
+        }
+    }
+
+    /// The media queries are asked again, and every value is computed again when some depend on what changed
+    fn device_changed(&mut self, values: bool) {
         let guard = self.guard.clone();
         let origins = {
             let guards = StylesheetGuards { author: &guard.read(), ua_or_user: &guard.read() };
 
-            self.stylist.set_device(device(width, height, ratio), &guards)
+            self.stylist.media_features_change_changed_style(&guards, self.stylist.device())
         };
 
         self.stylist.force_stylesheet_origins_dirty(origins);
 
         let root = self.nodes[0].first;
 
-        if used && root != NONE {
+        if values && root != NONE {
             self.hint(root, RestyleHint::recascade_subtree());
         }
+    }
+
+    /// The window has another size : the media queries are asked again, and what has a length of the viewport
+    /// is styled again
+    pub fn set_viewport(&mut self, width: f32, height: f32, ratio: f32) {
+        let used = self.stylist.device().used_viewport_size();
+        let size = Size2D::new(width, height);
+        let ratio = Scale::new(ratio);
+        /* The same device : it knows the appearance of the system, and the size of the font of the root (rem) */
+        let device = self.stylist.device_mut();
+
+        device.set_viewport_size(size);
+        device.set_device_size(size * ratio);
+        device.set_device_pixel_ratio(ratio);
+
+        self.device_changed(used);
     }
 
     /// The sheets of the author are forgotten : the ones of a document whose sheets changed are given again
@@ -1630,9 +1765,10 @@ impl Doc {
     pub fn set_attribute(&mut self, index: u32, name: &str, value: Option<&str>) {
         if name == "style" {
             /* What the element declares itself */
-            let block = value.filter(|text| !text.is_empty()).map(|text| {
+            let value = value.filter(|text| !text.is_empty()).map(|text| self.read(text));
+            let block = value.map(|text| {
                 Arc::new(self.guard.wrap(style::properties::parse_style_attribute(
-                    &known(text),
+                    &text,
                     &self.url,
                     None,
                     QuirksMode::NoQuirks,
@@ -1990,6 +2126,82 @@ mod tests {
     fn color(doc: &mut Doc, index: u32) -> String {
         doc.flush();
         doc.computed(index, "color")
+    }
+
+    #[test]
+    fn the_safe_area_is_read_and_followed() {
+        let mut doc = doc("p { padding: env(safe-area-inset-top, 9px) 0 calc(env( safe-area-inset-bottom) + 1px); \
+                           margin-left: env(unknown, 3px); --mine: env(safe-area-inset-left) } i { margin-top: var(--mine) }");
+        let root = add(&mut doc, 0, "html", "");
+        let p = add(&mut doc, root, "p", "");
+        let i = add(&mut doc, p, "i", "");
+        let values = |doc: &mut Doc| {
+            doc.flush();
+            [doc.computed(p, "padding-top"), doc.computed(p, "padding-bottom"), doc.computed(p, "margin-left"),
+             doc.computed(p, "padding-right"), doc.computed(i, "margin-top")].join(" ")
+        };
+
+        assert_eq!(values(&mut doc), "0px 1px 3px 0px 0px");
+        doc.set_environment(false, [47.0, 5.0, 34.0, 2.5]);
+        assert_eq!(values(&mut doc), "47px 35px 3px 0px 2.5px");
+        doc.set_attribute(p, "style", Some("padding-right: env(safe-area-inset-right, 3px)"));
+        assert_eq!(values(&mut doc), "47px 35px 3px 5px 2.5px");
+        /* The sheets of the author go and come : the values stay */
+        doc.clear_author_sheets();
+        assert_eq!(values(&mut doc), "0px 0px 0px 5px 0px");
+        doc.set_environment(false, [0.0; 4]);
+        assert_eq!(values(&mut doc), "0px 0px 0px 0px 0px");
+    }
+
+    #[test]
+    fn only_the_env_of_the_safe_area_is_another_name() {
+        assert_eq!(with_safe_area("a{top:env(safe-area-inset-top)}").unwrap(), "a{top:var(--nidium-safe-area-inset-top)}");
+        assert_eq!(with_safe_area("a{top:env(safe-area-inset-topmost, 1px)}"), None);
+        assert_eq!(with_safe_area("a{top:my-env(safe-area-inset-top)}"), None);
+        assert_eq!(with_safe_area(".safe-area-inset-top{top:env(x)}"), None);
+    }
+
+    #[test]
+    fn the_appearance_of_the_system_is_followed() {
+        let mut doc = doc("p { color: red } @media (prefers-color-scheme: dark) { p { color: black } }");
+        let root = add(&mut doc, 0, "html", "");
+        let p = add(&mut doc, root, "p", "");
+
+        assert_eq!(color(&mut doc, p), RED);
+        doc.set_environment(true, [0.0; 4]);
+        assert_eq!(color(&mut doc, p), BLACK);
+        /* Another size of the window doesn't forget it */
+        doc.set_viewport(400.0, 300.0, 2.0);
+        assert_eq!(color(&mut doc, p), BLACK);
+        doc.set_environment(false, [0.0; 4]);
+        assert_eq!(color(&mut doc, p), RED);
+    }
+
+    #[test]
+    fn the_system_colors_are_dark_for_who_asks() {
+        for (scheme, expected) in [("", BLACK), (":root { color-scheme: light dark }", "rgb(240, 240, 240)"),
+                                   (":root { color-scheme: dark }", "rgb(240, 240, 240)")] {
+            let mut doc = doc(&format!("p {{ color: fieldtext }} {scheme}"));
+            let root = add(&mut doc, 0, "html", "");
+            let p = add(&mut doc, root, "p", "");
+
+            doc.set_environment(true, [0.0; 4]);
+            assert_eq!(color(&mut doc, p), expected, "{scheme}");
+        }
+    }
+
+    #[test]
+    fn another_size_of_the_window_keeps_the_font_of_the_root() {
+        let mut doc = doc("html { font-size: 20px } p { margin-top: 1rem } @media (max-width: 500px) { p { color: red } }");
+        let root = add(&mut doc, 0, "html", "");
+
+        doc.flush();
+        doc.set_viewport(400.0, 300.0, 1.0);
+
+        let p = add(&mut doc, root, "p", "");
+
+        assert_eq!(color(&mut doc, p), RED);
+        assert_eq!(doc.computed(p, "margin-top"), "20px");
     }
 
     #[test]

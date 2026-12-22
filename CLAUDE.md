@@ -484,6 +484,13 @@ Other tools:
   `StyloNode` classes of `Binding/JSStylo.cpp`, which only exist then), where it styles next to the JS, whose
   styles stay the ones displayed: to measure and compare (`NIDIUM_STYLO_COMPARE`), not to run applications on.
   Stylo has no stable interface: `Cargo.toml` pins the commit the host was written against.
+  What the system says of the window is given to the host as its size is (`nstylo_set_environment()`, from
+  `DisplayTree::styleFlush()`, since 2026-12-22): dark or light, and the safe area. Stylo always answers zero to
+  `env(safe-area-inset-*)` outside of Firefox: the host reads it as `var(--nidium-safe-area-inset-*)`, which a
+  sheet of its own declares on the root (`with_safe_area()`, `declare_safe_area()`). A document is
+  `color-scheme: light` unless it says otherwise: without that Stylo gives a dark system the dark system colors
+  (the text of a field) over light backgrounds. The host has tests: `cargo test --locked --lib` in
+  `tools/stylo-host`, with a `--target-dir` out of the tree.
   The host is a dependency (`NIDIUM_STYLO`, on by default on macOS, off on Linux where it wasn't tried):
   cargo builds `tools/stylo-host` as a static library when cmake configures (the crates of its `Cargo.lock`
   are downloaded then), again when its sources change, and the frontend links it. It's built as one unit (fat

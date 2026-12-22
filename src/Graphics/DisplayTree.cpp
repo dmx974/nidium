@@ -984,6 +984,9 @@ struct DisplayTree::Styler
     uint32_t bits[ComputedValues::kCount] = {};
     /* The size of the window the document was last told */
     float width = 0, height = 0;
+    /* The appearance of the system and what it covers of the window (top, right, bottom, left) : the same */
+    bool dark         = false;
+    float safeArea[4] = { 0, 0, 0, 0 };
 };
 
 bool DisplayTree::CanStyle()
@@ -1140,6 +1143,16 @@ bool DisplayTree::styleFlush()
             styler.height = height;
             styler.library->setViewport(styler.document, width, height,
                                         Interface::SystemInterface::GetInstance()->backingStorePixelRatio());
+        }
+
+        /* The top is out of the application once it's kept free, as window.safeAreaInsets says it */
+        const float *covered = ui->getSafeArea();
+        const float area[4]  = { m_Context->keepsSafeArea() ? 0 : covered[0], covered[1], covered[2], covered[3] };
+
+        if (ui->isDark() != styler.dark || !std::equal(area, area + 4, styler.safeArea)) {
+            styler.dark = ui->isDark();
+            std::copy(area, area + 4, styler.safeArea);
+            styler.library->setEnvironment(styler.document, styler.dark, area[0], area[1], area[2], area[3]);
         }
     }
 

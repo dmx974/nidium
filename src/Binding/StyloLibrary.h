@@ -38,6 +38,8 @@ namespace Binding {
                      element has : every bit when it can't tell
     setViewport      the size of the window and the pixels of a unit, when they change : media queries,
                      vw and vh
+    setEnvironment   what the system says of the window, when it changes : dark (prefers-color-scheme), and
+                     what it covers at the top, right, bottom and left (env(safe-area-inset-*))
 */
 #define NIDIUM_STYLO_FUNCTIONS(X)                                                                          \
     X(create, nstylo_new, void *, (float, float, float))                                                   \
@@ -68,7 +70,8 @@ namespace Binding {
     X(setProperties, nstylo_set_properties, size_t, (void *, const char *, size_t, uint32_t *, size_t))    \
     X(computedList, nstylo_computed_list, size_t, (void *, uint32_t, uint32_t, char *, size_t))            \
     X(styleChanges, nstylo_style_changes, uint32_t, (void *, uint64_t, uint32_t))                          \
-    X(setViewport, nstylo_set_viewport, void, (void *, float, float, float))
+    X(setViewport, nstylo_set_viewport, void, (void *, float, float, float))                               \
+    X(setEnvironment, nstylo_set_environment, void, (void *, int, float, float, float, float))
 
 struct StyloLibrary
 {

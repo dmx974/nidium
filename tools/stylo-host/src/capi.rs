@@ -158,6 +158,14 @@ pub unsafe extern "C" fn nstylo_set_viewport(pointer: *mut c_void, width: f32, h
     unsafe { doc(pointer).set_viewport(width, height, ratio) };
 }
 
+/// What the system says of the window, when it changes : dark or light, and what it covers at its edges
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nstylo_set_environment(
+    pointer: *mut c_void, dark: i32, top: f32, right: f32, bottom: f32, left: f32,
+) {
+    unsafe { doc(pointer).set_environment(dark != 0, [top, right, bottom, left]) };
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nstylo_clear_author_sheets(pointer: *mut c_void) {
     unsafe { doc(pointer).clear_author_sheets() };
