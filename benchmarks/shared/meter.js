@@ -17,7 +17,7 @@
     forever         the application goes on once it was measured
 
     The interval between two frames is the one between two requestAnimationFrame() callbacks, the time
-    of the script the one from the callback to the end of the update.
+    of the script the one from the callback to the end of the update and of its microtasks.
 
     What run.js is told: "ready" (the first picture is out), "start" and "result" (the measure).
     With the option freeze=<frame> the application shows this frame and stops there. With profile=1 (nidium)
@@ -148,12 +148,8 @@ export async function run(update, show, { count = 0, more = () => ({}), forever 
         }
 
         const slot = measured;
-        const updated = update(++frame);
-        if (updated) {
-            updated.then(() => { scripts[slot] = performance.now() - start; });
-        } else {
-            scripts[slot] = performance.now() - start;
-        }
+        /* What an update leaves for the end of its turn (a microtask) is a part of it: nidium gives its elements their boxes there */
+        (update(++frame) || Promise.resolve()).then(() => { scripts[slot] = performance.now() - start; });
 
         requestAnimationFrame(tick);
     }
