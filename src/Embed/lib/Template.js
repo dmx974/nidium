@@ -508,6 +508,43 @@ globalThis.__str = function(v) {
 /* }}} */
 /* {{{ <script setup> */
 
+/* The names a pattern declares, in |names| : { a, b: c, d = 1, ...rest }, [a, , b], one in another */
+function patternNames(pattern, names) {
+    const inside = pattern.slice(1, -1), isObject = pattern[0] == "{";
+    let depth = 0, from = 0;
+
+    const add = (text) => {
+        let part = text.trim().replace(/^\.\.\./, "").trim();
+        if (isObject) {
+            /* key: target, where the key can be a string or [computed] */
+            const key = /^(?:[\w$]+|"[^"]*"|\[[^\]]*\])\s*:\s*/.exec(part);
+            if (key) part = part.slice(key[0].length);
+        }
+        if (part[0] == "{" || part[0] == "[") {
+            let end = 0, open = 0;
+            do {
+                if ("{[(".includes(part[end])) open++;
+                else if ("}])".includes(part[end])) open--;
+                end++;
+            } while (open > 0 && end < part.length);
+            patternNames(part.slice(0, end), names);
+            return;
+        }
+        const name = /^[A-Za-z_$][\w$]*/.exec(part);
+        if (name) names.add(name[0]);
+    };
+
+    for (let i = 0; i < inside.length; i++) {
+        if ("{[(".includes(inside[i])) depth++;
+        else if ("}])".includes(inside[i])) depth--;
+        else if (inside[i] == "," && depth == 0) {
+            add(inside.slice(from, i));
+            from = i + 1;
+        }
+    }
+    add(inside.slice(from));
+}
+
 /* The names declared at the top level of |code| (not in blocks nor functions) */
 function topLevelNames(code) {
     const names = new Set();
@@ -516,19 +553,28 @@ function topLevelNames(code) {
         /`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
         (m) => (m[0] == "/" ? " " : "\"\"")
     );
-    let flat = "", depth = 0;
-    for (const c of s) {
+    let flat = "", depth = 0, pattern = -1;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
         if (c == "{" || c == "(" || c == "[") {
-            if (depth == 0) flat += c;
+            if (depth == 0) {
+                /* const { a, b } = ..., or the one after a comma */
+                if (c != "(" && /\b(?:const|let|var)\s+(?:[^;=]*=[^;]*,\s*)?$/.test(flat)) pattern = i;
+                flat += c;
+            }
             depth++;
         } else if (c == "}" || c == ")" || c == "]") {
             depth--;
-            if (depth == 0) flat += c;
+            if (depth == 0) {
+                flat += c;
+                if (pattern >= 0) patternNames(s.slice(pattern, i + 1), names);
+                pattern = -1;
+            }
         } else if (depth == 0) {
             flat += c;
         }
     }
-    /* const a = ..., b = ...; let { x, y } = ... (the braces were emptied : destructuring is skipped) */
+    /* const a = ..., b = ...; (the braces were emptied : what a destructuring declares is there already) */
     const decl = /\b(const|let|var)\s+([^;]*)/g;
     let m;
     while ((m = decl.exec(flat))) {

@@ -301,6 +301,25 @@ Tests.registerAsync("Template <script setup> gives its names to the template", f
     });
 }, 2000);
 
+Tests.registerAsync("Template <script setup> gives what it destructures", function(next) {
+    var names = (code) => TPL.topLevelNames(code).sort().join(" ");
+
+    Assert.equal(names("const { a, b: c, d = f(1, 2), e: { g, h: [i] }, ...j } = o, k = { l: 1 };"), "a c d g i j k", "an object");
+    Assert.equal(names("let [m, , n = [1, 2], ...o] = list; const p = 1, { q } = r;"), "m n o p q", "a list, and after a comma");
+    Assert.equal(names("const s = { t, u }; f({ v }); [w] = x; if (y) { const { z } = y; }"), "s", "what declares nothing");
+
+    var box = TplMount('<script setup>\n    const { title, note } = { title: "one", note: "two" };\n</script><span>{{ title }} {{ note }}</span>', {});
+
+    TplLater(function() {
+        try {
+            Assert.equal(box.firstChild.innerText || box.getChildren()[0].getChildren()[0].nodeValue, "one two", "in the template");
+        } finally {
+            box.removeFromParent();
+        }
+        next();
+    });
+});
+
 Tests.registerAsync("Template <script setup> sees the enclosing scope, the globals and what it shadows", function(next) {
     var base = TR.ref(10);
     var box = TplMount(
