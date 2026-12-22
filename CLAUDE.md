@@ -55,6 +55,11 @@ This repository is a fork of nidium/Nidium (the `upstream` remote). What it has 
   in demo commands. See [runtime setup](docs/en/guide/getting-started/installing.md).
   Run `node tools/check-demo-docs.cjs` from the repository root to verify the demo guides.
 
+- **An application or a demo is written as `demos/boilerplate` is**: TypeScript, a typed store, `.nts` components,
+  reactive state, one role per file, never everything in one script; and with the controls that exist (the knobs
+  and faders of `demos/audio/lib/plugin-ui.js`, the UI kit) before any drawn by hand. Read
+  [the conventions](obsidian/Nidium/Design/App-Conventions.md) before making one.
+
 - **Scrolling invariant**. Wheel down → page content moves up → scrollbar thumb moves down. This must work
   with a plain `<ui-scroll-area>` and zero options. Nidium inverts SDL Y once. Keep `invert` off by default.
   See [the wheel contract and regression tests](obsidian/Nidium/Architecture/Wheel.md).
@@ -835,6 +840,12 @@ Other tools:
     within 400 points of width, and counts from the top of the application (`window.contentTop`).
     JS that computes the sound isn't fast enough there without a JIT: the piano demo takes 16 to 25 ms for a
     block of 5.3.
+  - A rotation is animated by UIKit, which gives the view its last size at once: `NidiumView` tells the window
+    the size (and the safe area) the view is shown with at each frame (`startTurn`, `turnStep`, since
+    2026-12-22), the layer nidium draws in has the animation of the view, and the images the size of the step
+    (`MetalContext::setImageSize()`). The page is laid out at each step, as when an edge is dragged on a
+    desktop; until then it had its last size at once, in a view that was mostly white for half a second. An
+    iPhone without a home button isn't turned upside down by the system: the application keeps its side.
   - What the simulator isn't: its Metal resolves no samples into an IOSurface (a WebGL context has one sample
     per pixel there, `ANGLEContext::Antialiases()`), has no texture over 8192 (`ANGLEContext::MaxSize()`), no
     `OES_texture_float_linear`, and VideoToolbox decodes nothing (the CPU does). The process runs as the user
@@ -2205,7 +2216,14 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `<identifier>` (`com.example.app` → `com/example/app`), else `apps/<directory>-<hash of its path>`.
 - `window.openApplication(path)` starts another nidium (its own process and window) on an NML, relative to the
   application (`SystemInterface::launchApplication()`, Windows only so far); `document.run(path)` replaces the
-  current application in the same window.
+  current application in the same window, `path` being relative to the application that asks (since 2026-12-22:
+  it was relative to the directory the process was started in, and nothing was found on iOS), and
+  `document.back()` goes back to the one that ran it, which starts again (false when there is none,
+  `document.canGoBack()`; `UIInterface::replaceApplication()`, `backToApplication()`). The control channel
+  doesn't survive either. `require("BackButton").show()` (`src/Embed/lib/BackButton.js`) is a round button for
+  it at the top left, out of the safe area, which isn't there when nothing ran the application.
+- What is open in the UI kit (sheet, drawer, dialog, palette, popover) follows the window (`onResize` of
+  `O.open()`, called at its `resize` and `safeareachange`): an overlay that computes a size or a place gives one.
 - `<resizable>true</resizable>` in `<meta>` lets the user resize the window (the default is a fixed size), down to
   320 by 240 points, or to what `<minsize>900x600</minsize>` says: what the layout of the application needs (under
   it flex items shrink below their content). `minWidth` and `minHeight` in the Vite plugin, which also has `orientation` and `statusBar` for a phone. `<titlebar>hidden</titlebar>` (macOS; `titleBar: "hidden"` in the
