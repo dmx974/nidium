@@ -25,8 +25,6 @@ interface NidiumEvent {
 
 interface NidiumEventEmitter {
     on(event: string, listener: (event: any) => any): this;
-    off?(event: string, listener?: (event: any) => any): this;
-    once?(event: string, listener: (event: any) => any): this;
     addEventListener(event: string, listener: (event: any) => any): void;
     removeEventListener?(event: string, listener: (event: any) => any): void;
     emit(event: string, payload?: any): any;
@@ -754,7 +752,7 @@ declare class Path2D {
         anticlockwise?: boolean
     ): void;
     rect(x: number, y: number, width: number, height: number): void;
-    roundRect(x: number, y: number, width: number, height: number, radii?: number | number[]): void;
+    roundRect(x: number, y: number, width: number, height: number, radii?: number | { x: number; y: number } | (number | { x: number; y: number })[]): void;
     closePath(): void;
     addPath(path: Path2D, matrix?: NidiumMatrix2D): void;
     op(other: Path2D, operation: Path2DBoolOp): Path2D;
@@ -836,7 +834,7 @@ declare class CanvasRenderingContext2D {
     fillRect(x: number, y: number, w: number, h: number, radius?: number | number[]): void;
     strokeRect(x: number, y: number, w: number, h: number, radius?: number | number[]): void;
     strokRect(x: number, y: number, w: number, h: number, radius?: number | number[]): void;
-    roundRect(x: number, y: number, w: number, h: number, radii?: number | number[]): void;
+    roundRect(x: number, y: number, w: number, h: number, radius?: number): void;
     boxShadow(x: number, y: number, w: number, h: number, radius?: number | number[], blur?: number, color?: string, offsetX?: number, offsetY?: number): void;
     boxBorders(x: number, y: number, w: number, h: number, ...args: any[]): void;
     shadow(blur: number, offsetX: number, offsetY: number, color: string): void;
@@ -1214,7 +1212,6 @@ declare class Canvas implements NidiumEventEmitter {
     setContext(ctx: any): void;
 
     on(event: string, listener: (event: any) => any): this;
-    off?(event: string, listener?: (event: any) => any): this;
     addEventListener(event: string, listener: (event: any) => any): void;
     removeEventListener?(event: string, listener: (event: any) => any): void;
     emit(event: string, payload?: any): any;
@@ -1249,6 +1246,8 @@ interface NidiumElementStyle {
     bottom?: NidiumLength;
     visible?: boolean;
     pointerEvents?: boolean;
+    /** 1 (grows from nothing), "2 0 100" (grow, shrink, basis), "auto" or "none", as in CSS */
+    flex?: number | string;
     margin?: NidiumLength | number[];
     marginLeft?: NidiumLength;
     marginRight?: NidiumLength;
@@ -1616,8 +1615,8 @@ declare class File {
     openSync(mode: string): boolean;
     read(bytes: number, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     readSync(bytes?: number): string | ArrayBuffer;
-    write(buffer: string | ArrayBuffer | ArrayBufferView, callback?: (err: string | null) => void): void;
-    writeSync(buffer: string | ArrayBuffer | ArrayBufferView): number;
+    write(buffer: string | ArrayBuffer, callback: (err: string | null) => void): void;
+    writeSync(buffer: string | ArrayBuffer): number;
     seek(offset: number, callback?: (err: string | null) => void): void;
     seekSync(offset: number): void;
     close(callback?: (err: string | null) => void): void;
@@ -1626,17 +1625,17 @@ declare class File {
     static read(path: string, options: FileReadOptions, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     static read(path: string, callback: (err: string | null, buffer: string | ArrayBuffer) => void): void;
     static readSync(path: string, options?: FileReadOptions): string;
-    static write(path: string, buffer: string | ArrayBuffer | ArrayBufferView, callback?: (err: string | null) => void): void;
-    static writeSync(path: string, buffer: string | ArrayBuffer | ArrayBufferView): void;
     static statSync(path: string): FileStat | null;
     isDir(): boolean;
-    static rm(path: string): boolean;
-    static rmrf(path: string): boolean;
-    static listFiles(path: string): string[];
+    rm(): void;
+    /* A directory and all it has */
+    rmrf(): void;
+    listFiles(callback: (err: string | null, entries: FSDirEntry[]) => void): void;
 }
 
 interface FSDirEntry {
     name: string;
+    type?: "dir" | "file" | "link" | "socket" | "unknown";
     isDir?: boolean;
     size?: number;
 }
