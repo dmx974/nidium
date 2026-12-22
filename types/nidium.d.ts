@@ -1169,7 +1169,7 @@ declare class Canvas implements NidiumEventEmitter {
     isVisible?(): boolean;
     clear(): void;
     requestPaint(): void;
-    setBox?(
+    setBox(
         background: string,
         borderColor: string,
         borderWidth: number,
@@ -1179,13 +1179,21 @@ declare class Canvas implements NidiumEventEmitter {
         shadowOffsetX: number,
         shadowOffsetY: number
     ): void;
+    /** What a box of CSS paints: no context, no paint event. Null for both: it isn't a box anymore */
+    setBox(style: BoxStyle | null, paragraph?: Paragraph | null): void;
+    /** The whole style of the layout, with the names and the meanings of CSS, or the one of another canvas */
+    setLayout(style: NidiumBoxLayout | Canvas): void;
+    /** One length of that style: 0 top, 1 right, 2 bottom, 3 left, 4 width, 5 height, 6 minWidth, 7 minHeight, 8 maxWidth, 9 maxHeight */
+    setLayoutLength(which: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9, value: NidiumLength | null | undefined): void;
+    setLayoutPosition(left: number, top: number): void;
     clearBox?(): void;
     applyTailwind?(classes: string): number;
     setTransformFast?(tx: number, ty: number, sx: number, sy: number, rot: number, opacity: number): void;
     tailwindStats?(): { l1Hits: number; l1Misses: number; l1Entries: number; tokensCompiled: number };
     tailwindClearCache?(): void;
     setTransformsBatch?(data: Float32Array, stride?: 2 | 6): number;
-    setMeasure?(fn: (width: number, widthMode: number, height: number, heightMode: number) => { width: number; height: number }): void;
+    /** The size of a canvas without children is the one of this text */
+    setMeasure(paragraph: Paragraph | null): void;
     setZoom(zoom: number): void;
     setScale(x: number, y?: number): void;
     setSize(width: number, height: number): void;
@@ -1211,7 +1219,8 @@ declare class Canvas implements NidiumEventEmitter {
     inject(nml: string | NMLASTNode[]): void;
     empty(): Canvas[];
     replaceWith(nml: string | NMLASTNode[]): Canvas[];
-    cursor(name: NidiumCursor): void;
+    /** The one of its closest parent that has one, without it */
+    cursor: NidiumCursor;
     getContext(type: "2d", options?: Record<string, any>): CanvasRenderingContext2D;
     getContext(type: "webgl" | "experimental-webgl", options?: NidiumWebGLContextOptions): WebGLRenderingContext;
     getContext(type: "webgl2", options?: NidiumWebGLContextOptions): WebGL2RenderingContext;
@@ -1357,27 +1366,135 @@ declare class NidiumElement extends NidiumNode {
 // TextLayout & Paragraph
 // ============================================================================
 
+interface NidiumTextStyleOptions {
+    family?: string | string[];
+    size?: number;
+    /** 1 to 1000, 400 by default */
+    weight?: number;
+    italic?: boolean;
+    color?: NidiumColor | number;
+    /** In points */
+    lineHeight?: number;
+    letterSpacing?: number;
+    wordSpacing?: number;
+    baselineShift?: number;
+    /** 1 under, 2 over, 4 through, or a sum */
+    decoration?: number;
+    decorationColor?: NidiumColor | number;
+    decorationStyle?: "solid" | "double" | "dotted" | "dashed" | "wavy";
+    decorationThickness?: number;
+    background?: NidiumColor | number;
+    /** Four entries per shadow: x, y, blur, color */
+    shadows?: (number | NidiumColor)[];
+}
+
+/** The style of a text: it can't be changed, share it between paragraphs */
 declare class TextStyle {
-    constructor(options?: Record<string, any>);
-    [key: string]: any;
+    constructor(options?: NidiumTextStyleOptions);
+}
+
+interface NidiumParagraphOptions {
+    align?: "left" | "right" | "center" | "justify" | "start" | "end";
+    rtl?: boolean;
+    /** False: only at the line feeds of the text */
+    wrap?: boolean;
+    maxLines?: number;
+    /** What ends the last line when text was left out */
+    ellipsis?: string;
 }
 
 declare class Paragraph {
-    constructor(style?: TextStyle | Record<string, any>);
-    begin(): this;
-    text(str: string): this;
-    push(style: TextStyle | Record<string, any>): this;
-    pop(): this;
-    placeholder(width: number, height: number, align?: string, baseline?: string, offset?: number): this;
-    layout(maxWidth: number): void;
-    lines(): any[];
-    rects(start: number, end: number): NidiumRect[];
-    placeholders(): NidiumRect[];
-    caret(offset: number): NidiumRect;
-    cluster(offset: number): { start: number; end: number };
+    constructor();
+    /** Starts the content: what it had is dropped */
+    begin(style: TextStyle, options?: NidiumParagraphOptions): void;
+    text(text: string): void;
+    push(style: TextStyle): void;
+    pop(): void;
+    placeholder(width: number, height: number, baseline?: number, align?: number): void;
+    /** Its height for this width */
+    layout(width: number): number;
+    /** Seven numbers per line: start, end, left, top, width, height, baseline */
+    lines(): any;
+    rects(start: number, end: number): any;
+    placeholders(): any;
+    caret(offset: number): any;
+    cluster(offset: number): any;
     offsetAt(x: number, y: number): number;
     readonly width: number;
     readonly height: number;
+    /** maxLines left lines out */
+    readonly truncated: boolean;
+}
+
+interface NidiumBoxShadow {
+    x?: number;
+    y?: number;
+    blur?: number;
+    spread?: number;
+    color?: NidiumColor;
+    inset?: boolean;
+}
+
+interface NidiumBoxStyleOptions {
+    background?: NidiumColor;
+    /** Points, or "50%" of the smallest side */
+    radius?: number | string;
+    /** One, or top, right, bottom, left */
+    borderWidth?: number | readonly number[];
+    borderColor?: NidiumColor | readonly NidiumColor[];
+    /** Or six numbers per shadow: x, y, blur, spread, BoxStyle.color(...), 1 when it's inside */
+    shadows?: readonly NidiumBoxShadow[] | Float64Array;
+    outline?: { width?: number; offset?: number; color?: NidiumColor } | null;
+    effect?: BackgroundEffect | null;
+}
+
+/** What a box paints: it can't be changed, share it between canvases */
+declare class BoxStyle {
+    constructor(options: NidiumBoxStyleOptions);
+    /** The number of a color, 0xAARRGGBB */
+    static color(text: string): number;
+}
+
+/** A layout with the names and the meanings of CSS. What isn't given has its initial value */
+interface NidiumBoxLayout {
+    position?: "static" | "relative" | "absolute" | "fixed" | "sticky";
+    display?: "flex" | "none" | "contents";
+    boxSizing?: "border-box" | "content-box";
+    overflow?: "visible" | "hidden" | "scroll";
+    flexDirection?: "row" | "column" | "row-reverse" | "column-reverse";
+    flexWrap?: "nowrap" | "wrap" | "wrap-reverse";
+    justifyContent?: string;
+    alignItems?: string;
+    alignSelf?: string;
+    alignContent?: string;
+    flexGrow?: number;
+    flexShrink?: number;
+    flexBasis?: NidiumLength;
+    aspectRatio?: number;
+    width?: NidiumLength;
+    height?: NidiumLength;
+    minWidth?: NidiumLength;
+    minHeight?: NidiumLength;
+    maxWidth?: NidiumLength;
+    maxHeight?: NidiumLength;
+    rowGap?: NidiumLength;
+    columnGap?: NidiumLength;
+    top?: NidiumLength;
+    right?: NidiumLength;
+    bottom?: NidiumLength;
+    left?: NidiumLength;
+    marginTop?: NidiumLength;
+    marginRight?: NidiumLength;
+    marginBottom?: NidiumLength;
+    marginLeft?: NidiumLength;
+    paddingTop?: NidiumLength;
+    paddingRight?: NidiumLength;
+    paddingBottom?: NidiumLength;
+    paddingLeft?: NidiumLength;
+    borderTopWidth?: number;
+    borderRightWidth?: number;
+    borderBottomWidth?: number;
+    borderLeftWidth?: number;
 }
 
 declare class TextLayout {
