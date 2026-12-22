@@ -542,10 +542,25 @@ TestsRunner.prototype = {
         }
     },
 
+    // "2/3" : one test in three, from the second. A long suite is run as several processes at once
+    setPart: function(text) {
+        const [index, count] = text.split("/").map(Number);
+
+        if (!(index >= 1 && index <= count)) {
+            throw new Error(`--part=${text} : a part is 1/3, 2/3 or 3/3`);
+        }
+        this.part = { index: index - 1, count };
+    },
+
     run: function(callback) {
         this.initDebugger();
 
         this.completionCallback = callback;
+
+        if (this.part) {
+            this.tests = this.tests.filter((test, i) => i % this.part.count == this.part.index);
+            this.counters.total = this.tests.length;
+        }
 
         this._nextTest();
     },
