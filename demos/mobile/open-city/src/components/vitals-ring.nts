@@ -1,0 +1,45 @@
+<template>
+    <section ref="face" class="face" :style="place"></section>
+</template>
+
+<script setup lang="ts">
+    import { useGame } from "../store.ts";
+
+    /* Around the minimap: health on its left, armor on its right, and the breath under it while some is missing */
+    const store = useGame();
+    const face = ref<NidiumElement | null>(null);
+    const OUT = 8, WIDE = 5, GAP = 0.16;
+    const place = computed(() => {
+        const { x, y, r } = store.hud.minimap, reach = r + OUT;
+        return { left: x - reach, top: y - reach, width: 2 * reach, height: 2 * reach };
+    });
+
+    function paint(ctx: CanvasRenderingContext2D, w: number): void {
+        const c = w / 2, r = c - WIDE / 2 - 0.5, down = Math.PI / 2;
+        const arc = (from: number, to: number, color: string, wide = WIDE): void => {
+            ctx.strokeStyle = color; ctx.lineWidth = wide;
+            ctx.beginPath(); ctx.arc(c, c, r, Math.min(from, to), Math.max(from, to), false); ctx.stroke();
+        };
+        const low = store.health < 30, length = Math.PI - 2 * GAP - 0.5, left = down + 0.25 + GAP, right = down - 0.25 - GAP;
+        ctx.lineCap = "round";
+        arc(left, left + length, "rgba(12, 16, 24, 0.55)");
+        if (store.health > 0) arc(left, left + length * store.health / 100, low ? "#ff5a46" : "#7fe3b0");
+        arc(right - length, right, "rgba(12, 16, 24, 0.55)");
+        if (store.armor > 0) arc(right - length * store.armor / 100, right, "#7fd8ff");
+        if (store.breath < 100) arc(down - 0.24 * store.breath / 100, down + 0.24 * store.breath / 100, "#ffd166");
+    }
+
+    onMounted(() => {
+        const el = face.value;
+        if (!el) return;
+        el.paint = paint;
+        watchEffect(() => {
+            void [store.health, store.armor, store.breath, store.width];
+            el.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    face: { position: "relative" }
+</style>

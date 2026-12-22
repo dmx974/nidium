@@ -1,0 +1,160 @@
+/*
+ * The cars, parked and moving, culled by the GPU as the city is: a draw per type and level of detail, then the glass of
+ * the near ones over the picture.
+ */
+import { CAR_TYPES } from "../physics/car-types.ts";
+import type { Gpu } from "./gpu.ts";
+import { LEVELS, makeCars } from "./car-library.ts";
+import type { CarLibrary } from "./car-library.ts";
+import { INSTANCE } from "./city-pass.ts";
+import { CAR_FLOATS, MAX_CARS, MOVING_CARS } from "./limits.ts";
+import { Target, scenePipeline } from "./pipelines.ts";
+import type { Scene } from "./scene.ts";
+import type { SceneGroup } from "./scene-group.ts";
+import { WGSL_CARS, WGSL_CARS_DEPTH } from "./shaders/cars.ts";
+import { WGSL_CULL_CARS } from "./shaders/cull.ts";
+import { SOLID_VERTEX } from "./solid/mesher.ts";
+import { CULL_BYTES, EYE, ENVIRONMENT, VIEWS } from "./views.ts";
+import type { Views } from "./views.ts";
+
+const ARGS = 5, TYPES = CAR_TYPES.length, LISTS = TYPES * LEVELS;
+/* The levels that have all of their parts: their glass is drawn apart, and the sun goes through it */
+const WHOLE = 2, GLASS = TYPES * WHOLE;
+/* Cars of one type a view shows at most at a level; storage buffers are bound by steps of 256 bytes */
+const ROOM = 256;
+/* For each view: until where a car is as fine as it gets, has all of its parts, has wheels, is there, and how softly they change */
+type Limits = readonly [number, number, number, number, number];
+const SHADOWS: readonly Limits[] = [[0, 7, 30, 60, 0], [0, 0, 45, 130, 0], [0, 0, 0, 280, 0]];
+/* What the eye asks, by how much detail the quality wants */
+const DETAILS: readonly Limits[] = [[0, 7, 40, 260, 0.15], [3.5, 14, 75, 420, 0.15], [6, 26, 130, 600, 0.15]];
+
+/* The vertices of the people */
+export const ACTOR: GPUVertexBufferLayout = {
+    arrayStride: 24, attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "snorm8x4" },
+        { shaderLocation: 2, offset: 16, format: "float32x2" }
+    ]
+};
+
+interface Drawn { readonly eye: GPURenderPipeline; readonly shadow: GPURenderPipeline; readonly nearShadow: GPURenderPipeline; readonly glass: GPURenderPipeline; readonly cull: GPUComputePipeline }
+
+export class CarPass {
+    readonly cars: GPUBuffer;
+    private readonly args: GPUBuffer;
+    private readonly emptyArgs: GPUBuffer;
+    private readonly visible: GPUBuffer;
+    private readonly views: GPUBuffer;
+    private readonly limits: GPUBuffer;
+    private readonly cullLayout: GPUBindGroupLayout;
+    private readonly culling: GPUBindGroup;
+    private readonly layout: GPUBindGroupLayout;
+    private group!: GPUBindGroup;
+    private library!: CarLibrary;
+    private pipelines!: Drawn;
+
+    private detail = -1;
+
+    constructor(private readonly gpu: Gpu) {
+        const storage = GPUBufferUsage.STORAGE, bytes = VIEWS * (LISTS + GLASS) * ARGS * 4;
+        this.cars = gpu.buffer("cars", MAX_CARS * CAR_FLOATS * 4, storage);
+        this.emptyArgs = gpu.buffer("no cars", bytes, GPUBufferUsage.COPY_SRC);
+        this.args = gpu.buffer("car draws", bytes, storage | GPUBufferUsage.INDIRECT);
+        this.visible = gpu.buffer("visible cars", VIEWS * LISTS * ROOM * 4, storage | GPUBufferUsage.VERTEX);
+        this.views = gpu.uniform("culling of the cars", VIEWS * CULL_BYTES / 4);
+        this.limits = gpu.uniform("limits of the cars", VIEWS * 64);
+        this.cullLayout = gpu.layout("culling of the cars", GPUShaderStage.COMPUTE, ["read", "write", "write", "view", "view"]);
+        this.culling = gpu.group("culling of the cars", this.cullLayout, [
+            { buffer: this.cars }, { buffer: this.args }, { buffer: this.visible }, { buffer: this.views, size: CULL_BYTES }, { buffer: this.limits, size: 32 }
+        ]);
+        this.layout = gpu.layout("cars", GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ["read", "read"]);
+        this.setDetail(1);
+    }
+
+    async prepare(scene: SceneGroup): Promise<void> {
+        const { gpu, layout } = this, buffers = [SOLID_VERTEX, INSTANCE];
+        const [library, eye, shadow, nearShadow, glass, cull] = await Promise.all([
+            makeCars(gpu, 1),
+            scenePipeline(gpu, { label: "cars", code: WGSL_CARS, target: Target.Eye, layouts: [scene.layout, layout], buffers }),
+            scenePipeline(gpu, { label: "shadows of the cars", code: WGSL_CARS_DEPTH, target: Target.Shadow, layouts: [scene.depthLayout, layout], buffers }),
+            scenePipeline(gpu, { label: "shadows of the near cars", code: WGSL_CARS_DEPTH, target: Target.Shadow, layouts: [scene.depthLayout, layout], buffers, fragment: "fsNear" }),
+            scenePipeline(gpu, { label: "glass of the cars", code: WGSL_CARS, target: Target.Blend, layouts: [scene.layout, layout], buffers, fragment: "fsGlass" }),
+            gpu.compute("culling of the cars", WGSL_CULL_CARS, this.cullLayout)
+        ]);
+        this.library = library;
+        this.group = gpu.group("cars", layout, [{ buffer: this.cars }, { buffer: library.shapes }]);
+        this.pipelines = { eye, shadow, nearShadow, glass, cull };
+        const empty = new Uint32Array(VIEWS * (LISTS + GLASS) * ARGS);
+        for (let v = 0; v < VIEWS; v++) {
+            library.meshes.forEach(({ ranges }, type) => {
+                ranges.forEach((r, level) => empty.set([r.count, 0, r.first], (v * LISTS + type * LEVELS + level) * ARGS));
+                /* The glass follows what is opaque; it's drawn as often as its level */
+                for (let k = 0; k < WHOLE; k++) empty.set([ranges[k].glass, 0, ranges[k].first + ranges[k].count], (VIEWS * LISTS + v * GLASS + type * WHOLE + k) * ARGS);
+            });
+        }
+        gpu.device.queue.writeBuffer(this.emptyArgs, 0, empty);
+    }
+
+    /* 0 for a phone, 2 for a machine that can do more */
+    setDetail(detail: number): void {
+        if (detail == this.detail) return;
+        this.detail = detail;
+        const limits = new Float32Array(VIEWS * 64), eye = DETAILS[detail];
+        for (let v = 0; v < VIEWS; v++) limits.set(v == EYE ? eye : SHADOWS[v - 1] || SHADOWS[0], v * 64);
+        this.gpu.device.queue.writeBuffer(this.limits, 0, limits);
+    }
+
+    send(scene: Scene): void {
+        const { queue } = this.gpu.device;
+        if (scene.movingCars) queue.writeBuffer(this.cars, 0, scene.cars, 0, scene.movingCars * CAR_FLOATS);
+        if (!scene.parkedChanged) return;
+        scene.parkedChanged = false;
+        const from = MOVING_CARS * CAR_FLOATS;
+        if (scene.carCount > MOVING_CARS) queue.writeBuffer(this.cars, from * 4, scene.cars, from, scene.carCount * CAR_FLOATS - from);
+    }
+
+    findVisible(encoder: GPUCommandEncoder, views: Views, count: number, wanted: (view: number) => boolean): void {
+        views.sendCulling(this.views, count, TYPES, ROOM);
+        encoder.copyBufferToBuffer(this.emptyArgs, 0, this.args, 0, this.args.size);
+        const pass = encoder.beginComputePass({ label: "culling of the cars" });
+        pass.setPipeline(this.pipelines.cull);
+        for (let v = 0; v < VIEWS; v++) {
+            if (v == ENVIRONMENT || !wanted(v)) continue;
+            pass.setBindGroup(0, this.culling, [v * CULL_BYTES, v * 256]);
+            pass.dispatchWorkgroups(Math.ceil(count / 64));
+        }
+        pass.end();
+    }
+
+    draw(pass: GPURenderPassEncoder, view: number): void {
+        const eye = view == EYE, first = eye ? 0 : (SHADOWS[view - 1] || SHADOWS[0])[1] > 0 ? 1 : 2, { pipelines } = this;
+        pass.setBindGroup(1, this.group);
+        for (let level = first; level < LEVELS; level++) {
+            pass.setPipeline(eye ? pipelines.eye : level < WHOLE ? pipelines.nearShadow : pipelines.shadow);
+            for (let type = 0; type < TYPES; type++) {
+                this.bind(pass, type);
+                this.drawList(pass, view, type * LEVELS + level, view * LISTS + type * LEVELS + level);
+            }
+        }
+    }
+
+    /* Over the picture: the windows and the lenses of the near ones */
+    drawGlass(pass: GPURenderPassEncoder): void {
+        pass.setBindGroup(1, this.group);
+        pass.setPipeline(this.pipelines.glass);
+        for (let type = 0; type < TYPES; type++) {
+            this.bind(pass, type);
+            for (let k = 0; k < WHOLE; k++) this.drawList(pass, EYE, type * LEVELS + k, VIEWS * LISTS + EYE * GLASS + type * WHOLE + k);
+        }
+    }
+
+    private bind(pass: GPURenderPassEncoder, type: number): void {
+        const mesh = this.library.meshes[type];
+        pass.setVertexBuffer(0, mesh.vertices);
+        pass.setIndexBuffer(mesh.indices, "uint32");
+    }
+
+    private drawList(pass: GPURenderPassEncoder, view: number, list: number, args: number): void {
+        pass.setVertexBuffer(1, this.visible, (view * LISTS + list) * ROOM * 4, ROOM * 4);
+        pass.drawIndexedIndirect(this.args, args * ARGS * 4);
+    }
+}

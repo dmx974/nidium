@@ -1,0 +1,77 @@
+<template>
+    <section class="top" :style="{ left: left, top: store.insets.top + 8, width: across }">
+        <section class="pill"><span class="title" width="170">{{ store.photos ? shown.where : "Drag to look around" }}</span></section>
+        <ui-button variant="secondary" size="icon" icon="ion-close-round" style="width: 44, height: 44" @press="leave()"></ui-button>
+    </section>
+    <section class="bottom" :style="panel">
+        <section class="looks">
+            <section n-for="(name, k) in LOOKS" :key="name" class="look" :style="{ backgroundColor: store.look === k ? '#ffb27a' : 'rgba(255, 255, 255, 0.10)' }" @click="session.setLook(k)">
+                <span class="name" :style="{ color: store.look === k ? '#1b120c' : '#ffffff' }">{{ name }}</span>
+            </section>
+        </section>
+        <section class="row" :style="{ gap: short ? 12 : 0 }">
+            <section ref="last" class="last" @click="open = store.photos > 0"></section>
+            <section class="shutter" @click="session.photos.take()"><section class="inside"></section></section>
+            <span n-if="!short" class="count">{{ store.photos ? store.photos + " kept" : "" }}</span>
+        </section>
+    </section>
+    <section n-if="open" ref="sheet" class="sheet" :style="{ width: store.width, height: store.height }" @click="open = false"></section>
+</template>
+
+<script setup lang="ts">
+    import { LOOKS } from "../game/photo.ts";
+    import { useSession } from "../session.ts";
+    import { Page, useGame } from "../store.ts";
+
+    /* The camera of the phone: the city waits, a finger turns the view, the last picture opens large */
+    const store = useGame(), session = useSession();
+    const last = ref<NidiumElement | null>(null), sheet = ref<NidiumElement | null>(null), open = ref(false);
+    const across = computed((): number => Math.min(store.width - store.insets.left - store.insets.right - 16, 560));
+    const left = computed((): number => store.insets.left + 8 + (store.width - store.insets.left - store.insets.right - 16 - across.value) / 2);
+    /* On a phone that is turned, one line under the picture */
+    const short = computed((): boolean => store.height < 500);
+    const panel = computed(() => {
+        const height = short.value ? 82 : 142;
+        return { left: left.value, top: store.height - Math.max(store.insets.bottom, 12) - height, width: across.value, height, flexDirection: short.value ? "row" : "column", alignItems: short.value ? "center" : "stretch" };
+    });
+    const shown = computed(() => { void store.photos; return session.photos.all[0] ?? { where: "" }; });
+
+    /* The whole picture, or its middle in a square */
+    function draw(ctx: CanvasRenderingContext2D, w: number, h: number, whole: boolean): void {
+        const photo = session.photos.all[0];
+        ctx.fillStyle = whole ? "#000000" : "rgba(255, 255, 255, 0.12)";
+        ctx.fillRect(0, 0, w, h);
+        if (!photo) return;
+        const scale = (whole ? Math.min : Math.max)(w / photo.width, h / photo.height), pw = photo.width * scale, ph = photo.height * scale;
+        ctx.drawImage(photo.canvas, (w - pw) / 2, (h - ph) / 2, pw, ph);
+    }
+
+    function leave(): void { session.show(Page.None); }
+
+    onMounted(() => {
+        const el = last.value;
+        if (el) el.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => { ctx.save(); ctx.beginPath(); ctx.roundRect(0, 0, w, h, 12); ctx.clip(); draw(ctx, w, h, false); ctx.restore(); };
+        watch(() => store.photos, () => el?.requestPaint());
+        watch(() => sheet.value, (big: NidiumElement | null) => {
+            if (!big) return;
+            big.paint = (ctx: CanvasRenderingContext2D, w: number, h: number) => draw(ctx, w, h, true);
+            big.requestPaint();
+        });
+    });
+</script>
+
+<style>
+    top: { position: "relative", flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 44 },
+    pill: { width: 194, height: 34, paddingLeft: 12, justifyContent: "center", radius: 17, backgroundColor: "rgba(12, 16, 24, 0.62)" },
+    title: { width: 170, height: 20, lineHeight: 20, fontSize: 14, fontWeight: 700, color: "#ffffff" },
+    bottom: { position: "relative", flexDirection: "column", padding: 10, gap: 10, radius: 22, backgroundColor: "rgba(12, 16, 24, 0.62)" },
+    looks: { flexDirection: "row", gap: 5, height: 44, flexGrow: 1 },
+    look: { flexGrow: 1, flexBasis: 0, radius: 12, alignItems: "center", justifyContent: "center" },
+    name: { width: "100%", height: 15, lineHeight: 15, fontSize: 11, fontWeight: 700, textAlign: "center" },
+    row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 66, padding: "0 6" },
+    last: { width: 52, height: 52 },
+    shutter: { width: 62, height: 62, radius: 31, borderWidth: 3, borderColor: "#ffffff", alignItems: "center", justifyContent: "center" },
+    inside: { width: 48, height: 48, radius: 24, backgroundColor: "#ffffff" },
+    count: { width: 52, height: 16, lineHeight: 16, fontSize: 12, textAlign: "right", color: "#c6cbdb" },
+    sheet: { position: "relative", left: 0, top: 0 }
+</style>

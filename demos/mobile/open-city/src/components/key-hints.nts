@@ -1,0 +1,31 @@
+<template>
+    <section class="hints" :style="{ left: store.insets.left + 18, top: store.height - store.insets.bottom - 40 }">
+        <section n-for="hint in hints" :key="hint.what" class="hint">
+            <ui-kbd>{{ hint.key }}</ui-kbd>
+            <span class="what" :width="UI.measureText(hint.what, { fontSize: 12, fontFamily: UI.theme.fontFamily }) + 4">{{ hint.what }}</span>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { Shape } from "../physics/car-types.ts";
+    import { useGame } from "../store.ts";
+
+    /* On a desktop there are keys in the place of the buttons */
+    const store = useGame();
+    const PHONE = { key: "M", what: "phone" };
+    const hints = computed((): { key: string; what: string }[] => {
+        if (store.driving && store.craft == Shape.Heli) return [{ key: "W A S D", what: "lean and turn" }, { key: "Space", what: "up" }, { key: "Shift", what: "down" }, { key: "R", what: "radio" }, { key: "E", what: "get out, once landed" }, PHONE];
+        if (store.driving && store.craft == Shape.Boat) return [{ key: "W A S D", what: "steer" }, { key: "H", what: "horn" }, { key: "R", what: "radio" }, { key: "E", what: "get out" }, PHONE];
+        if (store.driving) return [{ key: "W A S D", what: "drive" }, { key: "Space", what: "drift" }, { key: "H", what: "horn" }, { key: "R", what: "radio" }, { key: "E", what: "get out" }, PHONE];
+        const near = [...(store.canEnter ? [{ key: "E", what: "get in" }] : []), ...(store.service ? [{ key: "U", what: store.service.action.toLowerCase() }] : [])];
+        if (store.carries && (store.aiming || store.stars > 0)) return [{ key: "F", what: store.weapon.rounds < 0 ? "strike" : `fire, ${store.weapon.rounds} left` }, { key: "V", what: "lock on" }, { key: "X", what: "weapon" }, { key: "C", what: "crouch" }, ...near, PHONE];
+        return [{ key: "W A S D", what: "walk" }, { key: "Shift", what: "run" }, { key: "Space", what: "jump" }, { key: "F", what: "strike" }, { key: "Drag", what: "look" }, ...near, PHONE];
+    });
+</script>
+
+<style>
+    hints: { position: "relative", flexDirection: "row", gap: 14, height: 24 },
+    hint: { flexDirection: "row", alignItems: "center", gap: 6 },
+    what: { height: 17, lineHeight: 17, fontSize: 12, fontWeight: 600, color: "#ffffff" }
+</style>

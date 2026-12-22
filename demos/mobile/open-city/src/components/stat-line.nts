@@ -1,0 +1,27 @@
+<template>
+    <section class="stats" :style="place">
+        <span class="street">{{ street }}</span>
+        <span class="cash">{{ cash }}</span>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGame } from "../store.ts";
+
+    /* Where one is, and the money: a column that ends at the left of the phone button */
+    const store = useGame();
+    const street = computed((): string => `${store.street}  ${store.clock}`);
+    const cash = computed((): string => "$" + String(store.cash).replace(/\B(?=(\d{3})+$)/g, ","));
+    const wide = (text: string, fontSize: number): number => Math.ceil(UI.measureText(text, { fontSize, fontWeight: 800, fontFamily: UI.theme.fontFamily }));
+    const place = computed(() => {
+        const { x, y, r } = store.hud.buttons.menu;
+        const width = Math.max(wide(street.value, 12), wide(cash.value, 24)) + 22;
+        return { left: x - r - 8 - width, top: y - r - 1, width };
+    });
+</script>
+
+<style>
+    stats: { position: "relative", flexDirection: "column", alignItems: "stretch", padding: "4 10 3 10", radius: 13, backgroundColor: "rgba(12, 16, 24, 0.40)" },
+    street: { height: 16, lineHeight: 16, fontSize: 12, fontWeight: 600, color: "rgba(255, 255, 255, 0.92)", textAlign: "right" },
+    cash: { height: 29, lineHeight: 29, fontSize: 24, fontWeight: 800, color: "#ffffff", textAlign: "right" }
+</style>

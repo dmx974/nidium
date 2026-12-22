@@ -1,0 +1,14 @@
+{
+  "name": "open-city",
+  "version": "1.0.0",
+  "description": "Santa Coralina: an open city by the sea, drawn with WebGPU",
+  "identifier": "org.nidium.mobile.open-city",
+  "entry": "index.nml",
+  "scripts": {
+    "dev": "nidium-cli run dev --port 3650",
+    "check": "nidium-cli check",
+    "test": "nidium-cli test"
+  },
+  "targets": ["win64", "macos", "linux", "ios"],
+  "dependencies": {}
+}

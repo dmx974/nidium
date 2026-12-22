@@ -1,0 +1,81 @@
+<template>
+    <ui-scroll-area class="list">
+        <section class="block">
+            <section class="line">
+                <span class="name">Time of day</span>
+                <pk-display theme="glass" color="#ffb27a" :value="store.clock" :digits="5" :size="20"></pk-display>
+            </section>
+            <ui-slider :track-width="roomWidth - 28" :min="0" :max="24" :step="0.05" :value="store.hour" @input="session.setHour(Math.min($event.value, 23.99))"></ui-slider>
+            <section class="line">
+                <span class="name">Time runs</span>
+                <ui-switch :checked="store.timeRuns" @input="session.setTimeRuns($event.checked)"></ui-switch>
+            </section>
+        </section>
+        <section class="block">
+            <pk-selector theme="glass" accent="#ffb27a" label="Weather" options="Clear|Cloudy|Rain" :index="store.weather" :w="roomWidth - 28" :size="44" @input="session.setWeather($event.value)"></pk-selector>
+            <pk-selector theme="glass" accent="#ffb27a" :label="'Picture, now ' + store.resolution" options="Automatic|Phone|High|Cinema" :index="store.settings.quality" :w="roomWidth - 28" :size="44" @input="session.setQuality($event.value)"></pk-selector>
+            <pk-selector theme="glass" accent="#ffb27a" label="Reconstruction" :options="RECONSTRUCTIONS" :index="reconstruction" :w="roomWidth - 28" :size="44" @input="session.setReconstruction($event.value)"></pk-selector>
+            <section class="line">
+                <section class="names">
+                    <span class="name">Before and after</span>
+                    <span class="hint">A line to slide over the picture</span>
+                </section>
+                <ui-switch :checked="store.split >= 0" @input="compare($event.checked)"></ui-switch>
+            </section>
+        </section>
+        <section class="block line">
+            <section class="names">
+                <span class="name">Look around</span>
+                <span class="hint">How far a finger turns the view</span>
+            </section>
+            <pk-knob theme="glass" accent="#ff8a5c" unit="%" :decimals="0" :min="40" :max="200" :default-value="100" :size="46" :value="store.settings.sensitivity * 100" @input="session.set({ sensitivity: $event.value / 100 })"></pk-knob>
+        </section>
+        <section class="block line">
+            <section class="names">
+                <span class="name">Haptics</span>
+                <span class="hint">On a phone: curbs, bumps, doors</span>
+            </section>
+            <ui-switch :checked="store.settings.haptics" @input="session.set({ haptics: $event.checked })"></ui-switch>
+        </section>
+        <section class="block line">
+            <section class="names">
+                <span class="name">The story from the start</span>
+                <span class="hint">Money, clothes and weapons stay</span>
+            </section>
+            <ui-button :variant="sure ? 'destructive' : 'secondary'" style="height: 44" @press="startOver()">{{ sure ? "Sure?" : "Start over" }}</ui-button>
+        </section>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { RECONSTRUCTIONS } from "../../gpu/quality.ts";
+    import { useSession } from "../../session.ts";
+    import { Page, useGame } from "../../store.ts";
+
+    /* The sun and the weather change behind this page as they are set */
+    defineProps({ roomWidth: { type: Number, default: 300 } });
+    const store = useGame(), session = useSession();
+    const sure = ref(false);
+    /* A choice this version can't offer shows as the last one, and stays what was chosen */
+    const reconstruction = computed(() => Math.min(store.settings.reconstruction, RECONSTRUCTIONS.split("|").length - 1));
+
+    function compare(on: boolean): void {
+        session.setSplit(on ? 0.5 : -1);
+        if (on) session.show(Page.None);
+    }
+
+    function startOver(): void {
+        if (sure.value) session.startOver();
+        sure.value = !sure.value;
+    }
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    list: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    block: { flexDirection: "column", padding: 14, gap: 10, marginBottom: 10, radius: 16, backgroundColor: "rgba(255, 255, 255, 0.06)" },
+    line: { flexDirection: "row", alignItems: "center", minHeight: 34 },
+    names: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    name: { flexGrow: 1, height: 20, lineHeight: 20, fontSize: 15, fontWeight: 700, color: "#ffffff" },
+    hint: { height: 17, lineHeight: 17, fontSize: 12, color: "#9aa1b5" }
+</style>

@@ -1,0 +1,64 @@
+<!-- Santa Coralina: an island to drive and walk in, drawn with WebGPU. nidium index.nml -->
+<application safearea="manual">
+    <meta>
+        <title>Santa Coralina</title>
+        <viewport>402x874</viewport>
+        <identifier>org.nidium.mobile.open-city</identifier>
+        <resizable>true</resizable>
+        <minsize>320x320</minsize>
+        <statusbar>light</statusbar>
+        <access>../../audio/lib</access>
+    </meta>
+
+    <assets>
+        <script src="../../audio/lib/plugin-ui.js"></script>
+        <script lang="ts" src="src/main.ts"></script>
+    </assets>
+
+    <component src="src/components/game-view.nts" />
+    <component src="src/components/loading-cover.nts" />
+    <component src="src/components/action-button.nts" />
+    <component src="src/components/thumb-stick.nts" />
+    <component src="src/components/speed-dial.nts" />
+    <component src="src/components/stat-line.nts" />
+    <component src="src/components/heat-line.nts" />
+    <component src="src/components/job-card.nts" />
+    <component src="src/components/key-hints.nts" />
+    <component src="src/components/wheel-pads.nts" />
+    <component src="src/components/foot-pads.nts" />
+    <component src="src/components/vitals-ring.nts" />
+    <component src="src/components/aim-mark.nts" />
+    <component src="src/components/said-line.nts" />
+    <component src="src/components/scene-bars.nts" />
+    <component src="src/components/hud.nts" />
+    <component src="src/components/split-handle.nts" />
+    <component src="src/components/camera-view.nts" />
+    <component src="src/components/phone/phone-tabs.nts" />
+    <component src="src/components/phone/map-page.nts" />
+    <component src="src/components/phone/work-page.nts" />
+    <component src="src/components/phone/people-page.nts" />
+    <component src="src/components/phone/radio-page.nts" />
+    <component src="src/components/phone/shop-page.nts" />
+    <component src="src/components/phone/settings-page.nts" />
+    <component src="src/components/phone/phone.nts" />
+
+    <script setup lang="ts">
+        import { Page, Phase, useGame } from "./src/store.ts";
+
+        const store = useGame();
+        const playing = computed((): boolean => store.phase === Phase.Playing && store.page === Page.None);
+        const inPhone = computed((): boolean => store.page !== Page.None && store.page !== Page.Camera);
+        const comparing = computed((): boolean => playing.value && store.split >= 0);
+    </script>
+
+    <layout>
+        <view style="backgroundColor: '#170d26'">
+            <game-view />
+            <hud n-if="playing" />
+            <split-handle n-if="comparing" />
+            <camera-view n-if="store.page === Page.Camera" />
+            <phone n-if="inPhone" />
+            <loading-cover n-if="store.phase !== Phase.Playing" />
+        </view>
+    </layout>
+</application>

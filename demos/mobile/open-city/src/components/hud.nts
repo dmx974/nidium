@@ -1,0 +1,51 @@
+<template>
+    <section ref="root" class="layer">
+        <scene-bars n-if="store.scene" />
+        <section n-else class="layer">
+            <vitals-ring />
+            <stat-line />
+            <heat-line n-if="store.stars > 0" />
+            <job-card />
+            <aim-mark />
+            <action-button action="menu" icon="ion-iphone" />
+            <action-button n-if="store.service" action="use" :icon="store.service.icon" :label="store.service.action" tint="rgba(214, 104, 52, 0.88)" />
+            <speed-dial n-if="store.driving" />
+            <section n-if="store.showsPads" class="layer">
+                <thumb-stick />
+                <wheel-pads n-if="store.driving" />
+                <foot-pads n-else />
+            </section>
+            <key-hints n-else />
+        </section>
+        <said-line n-if="store.line" />
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { useGame } from "../store.ts";
+
+    /* What lies over the game. The fingers go through it to the picture, whose touch pad knows where the buttons are */
+    const store = useGame();
+    const root = ref<NidiumElement | null>(null);
+
+    function passThrough(el: NidiumElement): void {
+        el.pointerEvents = false;
+        for (const child of el.getChildren() as NidiumElement[]) passThrough(child);
+    }
+
+    /* What appears later is of this layer too */
+    onMounted(() => {
+        watchEffect(() => {
+            void [store.driving, store.craft, store.canEnter, store.job, store.message, store.showsPads, store.stars, store.service, store.carries, store.scene, store.line];
+            void nextTick(() => {
+                const host = root.value?.getParent() as NidiumElement | null;
+                if (host) passThrough(host);
+            });
+        });
+    });
+</script>
+
+<style>
+    ":host": { position: "relative", left: 0, top: 0, width: "100%", height: "100%" },
+    layer: { position: "relative", left: 0, top: 0, width: "100%", height: "100%" }
+</style>

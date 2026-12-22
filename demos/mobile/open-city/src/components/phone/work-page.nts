@@ -1,0 +1,84 @@
+<template>
+    <ui-scroll-area class="list">
+        <section class="job story">
+            <section class="line">
+                <span class="title">{{ story.title }}</span>
+                <span class="pay">{{ story.pay }}</span>
+            </section>
+            <span class="from">{{ story.from }}</span>
+            <span class="brief" :width="roomWidth - 40" :style="{ height: story.lines * 18 }">{{ story.brief }}</span>
+            <section class="track"><section class="fill" :style="{ width: story.share + '%' }"></section></section>
+            <section class="line foot">
+                <span class="state">{{ story.state }}</span>
+                <ui-button n-if="story.runs" variant="destructive" style="height: 44" @press="session.giveUp()">Give up</ui-button>
+                <ui-button n-else-if="story.next" style="height: 44" @press="session.guideTo(story.next.title, story.next.start.x, story.next.start.z)">Show the way</ui-button>
+            </section>
+        </section>
+        <section class="tiles">
+            <section class="tile"><span class="number">{{ store.finds + " / 20" }}</span><span class="what">Letters in bottles</span></section>
+            <section class="tile"><span class="number">{{ store.fares }}</span><span class="what">Guests in your cab</span></section>
+            <section class="tile"><span class="number">{{ store.done.length + " / " + JOBS.length }}</span><span class="what">Jobs done</span></section>
+        </section>
+        <section n-for="job in jobs" :key="job.id" class="job">
+            <section class="line">
+                <span class="title">{{ job.title }}</span>
+                <span class="pay">{{ job.pay }}</span>
+            </section>
+            <span class="from">{{ job.from }}</span>
+            <span class="brief" :width="roomWidth - 40" :style="{ height: job.lines * 18 }">{{ job.brief }}</span>
+            <section class="line foot">
+                <span class="state" :style="{ color: job.done ? '#7fe3b0' : '#9aa1b5' }">{{ job.done ? "Done, can be done again" : job.where }}</span>
+                <ui-button n-if="job.runs" variant="destructive" style="height: 44" @press="session.giveUp()">Give up</ui-button>
+                <ui-button n-else variant="secondary" style="height: 44" @press="session.guideTo(job.title, job.x, job.z)">Show the way</ui-button>
+            </section>
+        </section>
+        <span class="note" :width="roomWidth - 8">Get in a yellow cab and tap Shift: somebody always needs to be somewhere.</span>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { JOBS } from "../../game/jobs.ts";
+    import { PEOPLE } from "../../game/story/cast.ts";
+    import { MISSIONS } from "../../game/story/story.ts";
+    import { useSession } from "../../session.ts";
+    import { money, useGame } from "../../store.ts";
+    import { placeName } from "../../world/names.ts";
+
+    /* The story, what was found, and who has work. A job starts at its amber light, in a car; the story at the coral one, on foot */
+    const props = defineProps({ roomWidth: { type: Number, default: 300 } });
+    const store = useGame(), session = useSession();
+    const linesOf = (text: string): number => Math.ceil(UI.measureText(text, { fontSize: 13, fontFamily: UI.theme.fontFamily }) * 1.06 / (props.roomWidth - 40));
+    const jobs = computed(() => JOBS.map(({ id, title, from, brief, pay, start }) => ({
+        id, title, from, brief, pay: money(pay), done: store.done.includes(id), runs: store.job?.title === title, x: start.x, z: start.z,
+        where: `${start.name}, ${placeName(start.x, start.z)}`, lines: linesOf(brief)
+    })));
+    const story = computed(() => {
+        const done = store.story.length, all = MISSIONS.length, next = MISSIONS.find(({ id }) => !store.story.includes(id)) ?? null, runs = next != null && session.game?.story.mission === next && store.page > 0;
+        const brief = next ? next.brief : "The wall holds, the doors are open, and the Strand is still yours to drive.";
+        return {
+            next, runs, brief, lines: linesOf(brief), title: next ? next.title : "Santa Coralina", from: next ? PEOPLE[next.from].name : "Everybody", pay: next ? money(next.pay) : "",
+            share: Math.round(done / all * 100), state: next ? `Part ${done + 1} of ${all}, ${runs ? "running" : next.start.name}` : `All ${all} parts told`
+        };
+    });
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    list: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    job: { flexDirection: "column", padding: 14, gap: 3, marginBottom: 10, radius: 16, backgroundColor: "rgba(255, 255, 255, 0.06)" },
+    story: { backgroundColor: "rgba(255, 138, 92, 0.14)", borderWidth: 1, borderColor: "rgba(255, 178, 122, 0.45)" },
+    line: { flexDirection: "row", alignItems: "center" },
+    title: { flexGrow: 1, height: 23, lineHeight: 23, fontSize: 17, fontWeight: 800, color: "#ffffff" },
+    pay: { width: 70, height: 23, lineHeight: 23, fontSize: 17, fontWeight: 800, color: "#ffb27a", textAlign: "right" },
+    from: { height: 17, lineHeight: 17, fontSize: 12, fontWeight: 600, color: "#c6cbdb" },
+    brief: { fontSize: 13, lineHeight: 18, color: "#e8eaf2" },
+    track: { height: 5, radius: 3, marginTop: 6, backgroundColor: "rgba(255, 255, 255, 0.16)" },
+    fill: { height: 5, radius: 3, backgroundColor: "#ff8a5c" },
+    foot: { height: 46, marginTop: 5 },
+    state: { flexGrow: 1, height: 17, lineHeight: 17, fontSize: 12, color: "#c6cbdb" },
+    tiles: { flexDirection: "row", gap: 8, marginBottom: 10 },
+    tile: { flexGrow: 1, flexBasis: 0, flexDirection: "column", alignItems: "stretch", padding: "10 6", gap: 2, radius: 14, backgroundColor: "rgba(255, 255, 255, 0.06)" },
+    number: { height: 22, lineHeight: 22, fontSize: 17, fontWeight: 800, color: "#ffb27a", textAlign: "center" },
+    what: { height: 15, lineHeight: 15, fontSize: 10, color: "#c6cbdb", textAlign: "center" },
+    note: { height: 36, lineHeight: 18, fontSize: 12, color: "#9aa1b5" }
+</style>

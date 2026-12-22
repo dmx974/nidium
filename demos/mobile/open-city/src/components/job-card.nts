@@ -1,0 +1,53 @@
+<template>
+    <section class="column" :style="place">
+        <section n-if="store.job" class="card">
+            <section class="line">
+                <span class="title">{{ store.job.title }}</span>
+                <span n-if="store.job.seconds >= 0" class="time" :style="{ color: store.job.seconds < 11 ? '#ff6a54' : '#ffffff' }">{{ time }}</span>
+            </section>
+            <span class="objective" :style="{ height: objectiveLines * 18 }">{{ store.job.objective }}</span>
+            <section n-if="store.job.progress >= 0" class="track"><section class="fill" :style="{ width: Math.round(store.job.progress * 100) + '%' }"></section></section>
+            <span n-if="more" class="more">{{ more }}</span>
+        </section>
+        <section n-if="store.message" class="card" :style="{ borderColor: tone }">
+            <span class="from" :style="{ color: tone }">{{ store.message.from }}</span>
+            <span class="text" :style="{ height: lines * 18 }">{{ store.message.text }}</span>
+        </section>
+    </section>
+</template>
+
+<script setup lang="ts">
+    import { clockText, useGame } from "../store.ts";
+
+    /* The job that runs, then what somebody just said */
+    const store = useGame();
+    const ORDER = ["", "1st", "2nd", "3rd"];
+    const place = computed(() => ({ left: store.hud.card.x, top: store.hud.card.y, width: store.hud.card.width }));
+    const time = computed((): string => {
+        const s = store.job ? store.job.seconds : 0;
+        return `${Math.floor(s / 60)}:${s % 60 < 10 ? "0" : ""}${s % 60}`;
+    });
+    const more = computed((): string => {
+        const { job } = store;
+        return job ? (job.place ? `${ORDER[job.place]} of 3, ` : "") + (job.meters >= 0 ? `${job.meters} m away` : "") : "";
+    });
+    const linesOf = (text: string): number => Math.max(1, Math.ceil(UI.measureText(text, { fontSize: 13, fontWeight: 600, fontFamily: UI.theme.fontFamily }) * 1.03 / (store.hud.card.width - 26)));
+    const objectiveLines = computed((): number => linesOf(store.job?.objective ?? ""));
+    const tone = computed((): string => ({ plain: "#ffb27a", good: "#7fe3b0", bad: "#ff7a66" })[store.message ? store.message.tone : "plain"]);
+    /* A text has the height one gives it: the lines it will take */
+    const lines = computed((): number => linesOf(store.message?.text ?? ""));
+</script>
+
+<style>
+    column: { position: "relative", flexDirection: "column", gap: 8 },
+    card: { flexDirection: "column", padding: "9 12 10 12", gap: 2, radius: 14, backgroundColor: "rgba(12, 16, 24, 0.62)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" },
+    line: { flexDirection: "row", height: 20 },
+    title: { flexGrow: 1, height: 20, lineHeight: 20, fontSize: 15, fontWeight: 800, color: "#ffb27a" },
+    time: { width: 48, height: 20, lineHeight: 20, fontSize: 15, fontWeight: 800, textAlign: "right" },
+    objective: { lineHeight: 18, fontSize: 13, fontWeight: 600, color: "#ffffff" },
+    more: { height: 16, lineHeight: 16, fontSize: 11, color: "rgba(255, 255, 255, 0.72)" },
+    track: { height: 5, radius: 3, marginTop: 4, marginBottom: 2, backgroundColor: "rgba(255, 255, 255, 0.18)" },
+    fill: { height: 5, radius: 3, backgroundColor: "#4fd6c0" },
+    from: { height: 17, lineHeight: 17, fontSize: 12, fontWeight: 800 },
+    text: { fontSize: 13, lineHeight: 18, color: "#ffffff" }
+</style>

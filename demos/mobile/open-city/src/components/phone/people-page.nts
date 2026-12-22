@@ -1,0 +1,45 @@
+<template>
+    <ui-scroll-area class="list">
+        <section n-for="one in people" :key="one.name" class="one">
+            <section class="face" :style="{ backgroundColor: one.known ? one.color : 'rgba(255, 255, 255, 0.10)' }">
+                <span class="letter">{{ one.letter }}</span>
+            </section>
+            <section class="names">
+                <span class="name">{{ one.name }}</span>
+                <span class="role" :width="roomWidth - 200">{{ one.role }}</span>
+            </section>
+            <ui-button n-if="one.known" variant="secondary" style="height: 44" @press="session.call(one.contact)">{{ one.offers }}</ui-button>
+        </section>
+        <span class="note" :width="roomWidth - 8">Who you help picks up when you call.</span>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import { CONTACTS, isKnown } from "../../game/contacts.ts";
+    import { PEOPLE } from "../../game/story/cast.ts";
+    import { useSession } from "../../session.ts";
+    import { money, useGame } from "../../store.ts";
+
+    /* Who one knows on the island, and what they do for you */
+    defineProps({ roomWidth: { type: Number, default: 300 } });
+    const store = useGame(), session = useSession();
+    const people = computed(() => {
+        const done = new Set(store.story), { game } = session;
+        return CONTACTS.map((contact) => {
+            const { name, role, color } = PEOPLE[contact.who], known = isKnown(contact, done), price = game && (store.stars >= 0) ? contact.price(game) : 0;
+            return { contact, known, color, name: known ? name : "Somebody", role: known ? `${contact.offers}${price ? ", " + money(price) : ""}` : "You haven't met yet", letter: known ? name.replace("Captain ", "")[0] : "?", offers: "Call", about: role };
+        });
+    });
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    list: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    one: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, marginBottom: 8, radius: 16, backgroundColor: "rgba(255, 255, 255, 0.06)" },
+    face: { width: 44, height: 44, radius: 22, alignItems: "center", justifyContent: "center" },
+    letter: { width: 44, height: 24, lineHeight: 24, fontSize: 19, fontWeight: 800, color: "#1b120c", textAlign: "center" },
+    names: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    name: { height: 21, lineHeight: 21, fontSize: 16, fontWeight: 800, color: "#ffffff" },
+    role: { height: 18, lineHeight: 18, fontSize: 12, color: "#c6cbdb" },
+    note: { height: 18, lineHeight: 18, fontSize: 12, color: "#9aa1b5" }
+</style>

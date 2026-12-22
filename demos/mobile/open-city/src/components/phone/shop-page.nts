@@ -1,0 +1,37 @@
+<template>
+    <span class="motto" :width="roomWidth">{{ store.shop ? store.shop.motto : "" }}</span>
+    <ui-scroll-area class="list">
+        <section n-for="offer in offers" :key="offer.id" class="offer" :style="{ opacity: offer.able ? 1 : 0.55 }">
+            <section class="mark" :style="{ backgroundColor: offer.color || 'rgba(255, 255, 255, 0.10)' }">
+                <ui-icon n-if="!offer.color" :name="offer.icon" :size="20" color="#ffb27a"></ui-icon>
+            </section>
+            <section class="names">
+                <span class="name">{{ offer.name }}</span>
+                <span class="hint">{{ offer.hint }}</span>
+            </section>
+            <ui-button n-if="offer.able" :variant="offer.price > store.cash ? 'outline' : 'default'" style="height: 44" @press="session.buy(offer.id)">{{ offer.price ? money(offer.price) : "Take" }}</ui-button>
+        </section>
+    </ui-scroll-area>
+</template>
+
+<script setup lang="ts">
+    import type { Offer } from "../../game/services.ts";
+    import { useSession } from "../../session.ts";
+    import { money, useGame } from "../../store.ts";
+
+    /* The counter of a shop: what it has, and what it costs */
+    defineProps({ roomWidth: { type: Number, default: 300 } });
+    const store = useGame(), session = useSession();
+    const offers = computed((): Offer[] => store.shop?.offers ?? []);
+</script>
+
+<style>
+    ":host": { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column", gap: 8 },
+    motto: { height: 18, lineHeight: 18, fontSize: 13, color: "#c6cbdb" },
+    list: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    offer: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, padding: "8 12", marginBottom: 8, radius: 16, backgroundColor: "rgba(255, 255, 255, 0.06)" },
+    mark: { width: 40, height: 40, radius: 12, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
+    names: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: "column" },
+    name: { height: 21, lineHeight: 21, fontSize: 15, fontWeight: 700, color: "#ffffff" },
+    hint: { height: 17, lineHeight: 17, fontSize: 12, color: "#9aa1b5" }
+</style>
