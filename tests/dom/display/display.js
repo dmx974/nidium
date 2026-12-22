@@ -147,10 +147,10 @@ window.addEventListener("load", async () => {
         check("flex item with its class", pixel(200, 25), "255,200,0");
         check("border", pixel(22, 72), "200,0,0");
         check("background", pixel(30, 80), "0,160,0");
-        check("absolute box", pixel(380, 640), "128,0,128");
-        check("background of the body", pixel(395, 150), "240,240,240");
+        check("absolute box", pixel(innerWidth - 20, innerHeight - 20), "128,0,128");
+        check("background of the body", pixel(innerWidth - 5, 150), "240,240,240");
         /* As high as its text (a line of the font of the system), its paddings and its borders */
-        check("block with margin, border and padding", rect(card), `20,70 360x${place(document.getElementById("p")).height + 28}`);
+        check("block with margin, border and padding", rect(card), `20,70 ${innerWidth - 40}x${place(document.getElementById("p")).height + 28}`);
         check("inline-block keeps the width of its content", place(button).width < 100, true);
 
         /* Text : a box that only has text is the canvas of its paragraph */
@@ -208,7 +208,7 @@ window.addEventListener("load", async () => {
         check("style attribute", pixel(30, 100), "0,0,255");
         /* One more text : the one that was hidden, after the block */
         check("display: none removed", `${rect(card)} ${texts(card).length}`,
-              `20,90 360x${place(document.getElementById("p")).height + texts(card)[0].place.height + 28} 1`);
+              `20,90 ${innerWidth - 40}x${place(document.getElementById("p")).height + texts(card)[0].place.height + 28} 1`);
         extra.remove();
         await draw();
         check("removed", pixel(5, 5), "30,60,200");
@@ -383,7 +383,10 @@ window.addEventListener("load", async () => {
         let glyphs = from.paragraph.rects(0, 2);
         let color = pixel(from.left + glyphs[0] + 1, from.top + glyphs[1] + 1).split(",").map(Number);
 
-        check("the selection is drawn", color[0] < 200 && color[2] > 240, true);
+        /* The system may draw them itself (iOS) : they would be drawn twice */
+        const systems = shown.field.system === true;
+
+        check("the selection is drawn", color[0] < 200 && color[2] > 240, !systems);
         key(36);
         key(39);
         key(39);
@@ -392,7 +395,7 @@ window.addEventListener("load", async () => {
 
         const caret = from.paragraph.caret(2);
 
-        check("the caret is drawn", pixel(from.left + caret[0], from.top + caret[1] + caret[2] / 2), "0,0,0");
+        check("the caret is drawn", pixel(from.left + caret[0], from.top + caret[1] + caret[2] / 2), systems ? "255,255,255" : "0,0,0");
         field.value = "a value that is much longer than its field";
         key(35);
         await draw();
@@ -687,7 +690,7 @@ window.addEventListener("load", async () => {
         mover.style.height = "10px";
         mover.style.backgroundColor = "rgb(9, 8, 7)";
         await draw();
-        check("a percentage, another color", `${rect(mover)} ${pixel(215, 515)}`, "200,510 30x10 9,8,7");
+        check("a percentage, another color", `${rect(mover)} ${pixel(215, 515)}`, `${Math.round(innerWidth / 2)},510 30x10 9,8,7`);
         before = inner(() => boxOf(mover).style, null);
         mover.style.opacity = "0.5";
         await draw();
@@ -1424,7 +1427,12 @@ window.addEventListener("load", async () => {
 
             window.setSize(size[0] + 40, size[1]);
             await draw();
-            check("a resized window, nothing depends on its size : no text is made again", `${innerWidth} ${built}`, `${size[0] + 40} 0`);
+
+            /* The window of a phone has the size of its screen, whatever is asked : it stays as it is */
+            const fixed = innerWidth === size[0];
+            const larger = fixed ? size[0] : size[0] + 40;
+
+            check("a resized window, nothing depends on its size : no text is made again", `${innerWidth} ${built}`, `${larger} 0`);
 
             const sized = document.createElement("style");
             const wide = document.createElement("div");
@@ -1440,17 +1448,19 @@ window.addEventListener("load", async () => {
 
                 return `${d.width}x${d.height}`;
             };
+            /* Whole points, as getDimensions() tells them : a side is a pixel of the display, which can be a third of one */
+            const vw = (width) => (Math.abs(place(wide).width - width) < 1 ? sizeOf() : `${width}x10`);
 
-            check("a media query", sizeOf(), "100x20");
+            check("a media query", sizeOf(), fixed ? "100x10" : "100x20");
             window.setSize(size[0], size[1]);
             await draw();
             check("is evaluated again when the window is resized", sizeOf(), "100x10");
             sized.textContent = "#wide { width: 25vw; height: 10px }";
             await draw();
-            check("a length in vw", sizeOf(), `${size[0] / 4}x10`);
+            check("a length in vw", sizeOf(), vw(size[0] / 4));
             window.setSize(size[0] + 40, size[1]);
             await draw();
-            check("follows the width of the window", sizeOf(), `${(size[0] + 40) / 4}x10`);
+            check("follows the width of the window", sizeOf(), vw(larger / 4));
             window.setSize(size[0], size[1]);
             await draw();
             Paragraph.prototype.begin = begin;

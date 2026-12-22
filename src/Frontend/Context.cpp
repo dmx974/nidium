@@ -377,27 +377,32 @@ void Context::setWindowSize(int w, int h)
 {
     assert(m_UI != NULL);
 
+    if (m_UI->hasFixedSize()) {
+        /* The one of the display : nothing changes (a size left dirty would ask for a frame at each refresh) */
+        return;
+    }
+
     m_SizeDirty = true;
     /* OS window */
     m_UI->setWindowSize((int)w, (int)h);
     /* Root canvases */
-    if (!m_UI->hasFixedSize()) {
-        this->sizeChanged(w, h);
-    }
+    this->sizeChanged(w, h);
 }
 
 void Context::setWindowFrame(int x, int y, int w, int h)
 {
     assert(m_UI != NULL);
 
+    if (m_UI->hasFixedSize()) {
+        return;
+    }
+
     m_SizeDirty = true;
     /* OS window */
     m_UI->setWindowFrame(static_cast<int>(x), static_cast<int>(y),
                          static_cast<int>(w), static_cast<int>(h));
     /* Root canvases */
-    if (!m_UI->hasFixedSize()) {
-        this->sizeChanged(w, h);
-    }
+    this->sizeChanged(w, h);
 }
 
 void Context::sizeChanged(int w, int h)
