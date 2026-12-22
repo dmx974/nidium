@@ -4,6 +4,8 @@
  */
 import type { Session } from "../src/session.ts";
 import { Phase } from "../src/store.ts";
+import { checkAccidents } from "./accidents.ts";
+import { checkArrest } from "./arrest.ts";
 import { checkGame } from "./game.ts";
 import { checkInterface } from "./interface.ts";
 import { checkLiving } from "./living.ts";
@@ -23,9 +25,11 @@ export async function selftest(session: Session): Promise<void> {
             checkModules(report);
             checkPlaces(session.game!, report);
             checkGame(session.game!, report);
+            checkAccidents(session.game!, report);
             checkLiving(session.game!, report);
             checkStory(session.game!, report);
             await checkInterface(session, report);
+            await checkArrest(session, report);
         }
     } catch (error) {
         report("nothing throws", false, (error as Error).stack || String(error));

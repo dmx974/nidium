@@ -15,6 +15,7 @@ import type { Game } from "./game.ts";
 import { JOBS, JobKind } from "./jobs.ts";
 import type { Job, Place } from "./jobs.ts";
 import type { Player } from "./player/player.ts";
+import { DROWNS } from "./roads.ts";
 
 export enum Outcome { None, Started, Step, Won, Lost }
 
@@ -216,6 +217,10 @@ export class Missions {
     private chase(target: Rival, dt: number, player: Player): Outcome {
         const { car, pilot } = target, d = Math.hypot(car.x - player.x, car.z - player.z);
         if (car.driver == Driver.Player) return this.finish(Outcome.Won);
+        if (car.burnt > 0) return this.abandon("The ledger burned with the car.");
+        if (car.y < DROWNS) return this.abandon("The ledger is at the bottom of the bay.");
+        /* Somebody is at its door: it doesn't leave */
+        if (car.driver != Driver.Rival) return Outcome.None;
         if (Math.hypot(pilot.goalX - car.x, pilot.goalZ - car.z) < 40) this.flee(target);
         pilot.pace = clamp(27 - d * 0.07, 15, 25) * (1 - this.nerve * 0.25);
         pilot.step(dt);

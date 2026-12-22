@@ -19,7 +19,7 @@ import type { Player } from "./player/player.ts";
 /* Seconds a car burns before it bursts */
 const FUSE = 5;
 /* The height of a car whose engine is under water */
-const DROWNS = PLAN.SEA - 0.75;
+export const DROWNS = PLAN.SEA - 0.75;
 
 /* m/s a helicopter comes down at without a scratch */
 const HARD_LANDING = 5;
@@ -92,6 +92,8 @@ export class Roads {
         car.fire += dt;
         if (car.fire < FUSE) return;
         car.burnt = 1;
+        /* Nobody drives a wreck on. The player stays in it until the clinic */
+        if (car.driver != Driver.Player) car.driver = Driver.Nobody;
         car.strobe = 0;
         car.release();
         this.effects.blast(car.x, car.y, car.z);

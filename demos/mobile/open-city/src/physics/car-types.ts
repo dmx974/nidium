@@ -39,11 +39,20 @@ export interface CarType {
 
 type Numbers = Omit<CarType, "seats" | "seat" | "wheelAt" | "doorAt">;
 
+/* Half a body, and how far out of the hinge one stands */
+const BODY = 0.24, OUT = 0.60;
+
+/* Along z, where the front door opens without touching who opens it; its hinge is the one of shaders/vehicles/body.ts, 0.09 from its arch.y (0.04) */
+function besideDoor({ zs, zf, R, zB }: Numbers): number {
+    const hinge = Math.min(zs[0] - 0.14, zf - R - 0.13) - 0.02;
+    return hinge - Math.sqrt((hinge - zB + BODY) ** 2 - OUT ** 2);
+}
+
 /* A car with one row of seats or two: the driver sits 0.42 m behind the wheel, 0.30 m under it */
 function car(seat: readonly [number, number, number], rows: number, numbers: Numbers): CarType {
     const [x, y, z] = seat, seats: [number, number, number][] = [[x, y, z], [-x, y, z]];
     if (rows > 1) seats.push([x, y + 0.02, z - 0.80], [-x, y + 0.02, z - 0.80]);
-    return { ...numbers, seats, seat, wheelAt: [x, y + 0.30, z + 0.42, 0.44, 0.178], doorAt: [numbers.W / 2 + 0.55, z + 0.15] };
+    return { ...numbers, seats, seat, wheelAt: [x, y + 0.30, z + 0.42, 0.44, 0.178], doorAt: [numbers.W / 2 - 0.05 + OUT, besideDoor(numbers)] };
 }
 
 export const CAR_TYPES: readonly CarType[] = [
