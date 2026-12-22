@@ -1,7 +1,7 @@
 <!-- What nidium shows when it is given no application: a diagnostic dashboard of the runtime.
      Its files are in default/ and follow demos/boilerplate: an entry script, a store, single file
-     components and pages, all in TypeScript. They are named by their embed:// URL, so the same
-     document runs from the src/Embed directory and from the image an executable embeds.
+     components and pages, all in TypeScript. They are named from this document, which
+     runs the same way from the src/Embed directory and from the image an executable embeds.
      safearea="manual": its background goes under the status bar of a phone, and it keeps what the
      system covers free itself, on the four sides (window.safeAreaInsets). -->
 <application safearea="manual">
@@ -15,20 +15,20 @@
     </meta>
 
     <assets>
-        <script lang="ts" src="embed://default/src/main.ts"></script>
+        <script lang="ts" src="default/src/main.ts"></script>
     </assets>
 
-    <component src="embed://default/src/components/app-header.nts" />
-    <component src="embed://default/src/components/dial-gauge.nts" />
-    <component src="embed://default/src/components/spark-line.nts" />
-    <component src="embed://default/src/components/telemetry-strip.nts" />
-    <component src="embed://default/src/components/control-row.nts" />
-    <component src="embed://default/src/components/fact-row.nts" />
-    <component src="embed://default/src/components/meter-row.nts" />
-    <component src="embed://default/src/components/scene-view.nts" />
-    <component src="embed://default/src/pages/scene-page.nts" />
-    <component src="embed://default/src/pages/engine-page.nts" />
-    <component src="embed://default/src/pages/system-page.nts" />
+    <component src="default/src/components/app-header.nts" />
+    <component src="default/src/components/dial-gauge.nts" />
+    <component src="default/src/components/spark-line.nts" />
+    <component src="default/src/components/telemetry-strip.nts" />
+    <component src="default/src/components/control-row.nts" />
+    <component src="default/src/components/fact-row.nts" />
+    <component src="default/src/components/meter-row.nts" />
+    <component src="default/src/components/scene-view.nts" />
+    <component src="default/src/pages/scene-page.nts" />
+    <component src="default/src/pages/engine-page.nts" />
+    <component src="default/src/pages/system-page.nts" />
 
     <script setup lang="ts">
         import { useDiagStore } from "/default/src/store.ts";

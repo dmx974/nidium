@@ -73,9 +73,26 @@ Path::Path(const char *origin, bool allowAll, bool noFilter)
         return;
     }
 
+    /*
+        A relative path of an application that isn't on the disk (embed://, the files in the
+        executable) : it's in the current directory, and out of the reach of the application above it,
+        as on the disk.
+    */
+    std::string inCwd;
+    const bool prefixed = localRoot && rootScheme->keepPrefix && Path::IsRelative(origin);
+
+    if (prefixed) {
+        const char *pOrigin;
+
+        Path::GetScheme(origin, &pOrigin);
+        inCwd  = Path::GetCwd();
+        inCwd += pOrigin;
+        origin = inCwd.c_str();
+    }
+
     this->parse(origin);
 
-    if (!m_Path) {
+    if (!m_Path || (prefixed && !allowAll && !Path::InDir(m_Path, Path::GetRoot()))) {
         this->invalidatePath();
         return;
     }
@@ -173,7 +190,14 @@ void Path::parse(const char *origin)
         _path.set(tmp);
     }
 
-    m_Path = Path::Sanitize(path);
+    bool external = false;
+
+    m_Path = Path::Sanitize(path, &external);
+    if (m_Path && external && m_Scheme->keepPrefix && !m_Host) {
+        // Above the root of the scheme (embed://../file)
+        free(m_Path);
+        m_Path = nullptr;
+    }
     if (!m_Path) {
         // No path
         return;

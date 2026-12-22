@@ -586,6 +586,35 @@ TEST(Path, SanitizePrefixUserOutside)
 }
 // }}}
 
+// {{{ An application whose files are in the executable
+TEST(Path, RelativeFileInPrefixedCwd)
+{
+    std::string cwd  = Path::GetCwd();
+    std::string root = Path::GetRoot();
+
+    Path::Chroot("nvfs://app/");
+    Path::CD("nvfs://app/");
+
+    ASSERT_STREQ("nvfs://app/" TEST_FILE, Path(TEST_FILE).path());
+    ASSERT_STREQ("nvfs://app/", Path(TEST_FILE).dir());
+    ASSERT_STREQ("nvfs://app/img/a.png", Path("./src/../img/a.png").path());
+    // The other files of the scheme by their URL only, as an application of the disk with its directory
+    ASSERT_STREQ("nvfs://lib/a.js", Path("nvfs://lib/a.js").path());
+    ASSERT_STREQ(nullptr, Path("../lib/a.js").path());
+    ASSERT_STREQ("nvfs://lib/a.js", Path("../lib/a.js", true).path());
+    ASSERT_STREQ(nullptr, Path("../../a.js", true).path());
+
+    // The whole scheme is the application (embed://default.nml)
+    Path::Chroot("nvfs://");
+    Path::CD("nvfs://");
+    ASSERT_STREQ("nvfs://default/a.js", Path("default/a.js").path());
+    ASSERT_STREQ(nullptr, Path("../a.js").path());
+
+    Path::Chroot(root.c_str());
+    Path::CD(cwd.c_str());
+}
+// }}}
+
 // {{{ cd subdirectory of Chroot
 TEST(Path, CdLocalSubdir)
 {
