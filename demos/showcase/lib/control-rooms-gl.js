@@ -13,6 +13,8 @@
  *   - the scene is drawn in a multisampled framebuffer (MSAA) then resolved
  *   - bloom: the bright part of the image is blurred at half resolution and added back, so the emissive lines glow
  *   - Batch / View-like helpers (points, lines, triangles, x y z r g b a size) for the dynamic geometry
+ *   - w, h, the rectangles of the tiles and the size of the points are in points; the scene is drawn with the pixels of the
+ *     display (S.k per point) and looks the same on all of them: a line is a point wide, the bloom is blurred at half a point
  */
 (function() {
 "use strict";
@@ -123,8 +125,24 @@ precision mediump float; out vec4 o; void main() { o = vec4(1.0); }`;
 /* unlit points, lines, triangles : premultiplied, additive or not */
 const FLAT_VS = `#version 300 es
 layout(location = 0) in vec3 a_pos; layout(location = 1) in vec4 a_col; layout(location = 2) in float a_size;
-uniform mat4 u_vp; out vec4 v_col;
-void main() { gl_Position = u_vp * vec4(a_pos, 1.0); v_col = a_col; gl_PointSize = a_size; }`;
+uniform mat4 u_vp; uniform float u_k; out vec4 v_col;
+void main() { gl_Position = u_vp * vec4(a_pos, 1.0); v_col = a_col; gl_PointSize = a_size * u_k; }`;
+/* the lines where a point has several pixels: a line of WebGL is one pixel wide whatever the display has, so it would be
+   thinner and dimmer there. Each one is an instance (its two vertices in the batch), a strip of 4 vertices one point wide */
+const LINE_VS = `#version 300 es
+layout(location = 0) in vec3 a_p; layout(location = 1) in vec4 a_pcol; layout(location = 2) in vec3 a_q; layout(location = 3) in vec4 a_qcol;
+uniform mat4 u_vp; uniform vec2 u_half; out vec4 v_col;
+void main() {
+    vec4 p = u_vp * vec4(a_p, 1.0), q = u_vp * vec4(a_q, 1.0), cp = a_pcol, cq = a_qcol;
+    /* cut at the near plane first: the direction on the screen is the one of what shows */
+    float np = p.z + p.w, nq = q.z + q.w;
+    if (np < 0.0 && nq > 0.0) { float t = np / (np - nq); p = mix(p, q, t); cp = mix(cp, cq, t); }
+    else if (nq < 0.0 && np > 0.0) { float t = nq / (nq - np); q = mix(q, p, t); cq = mix(cq, cp, t); }
+    vec2 d = (q.xy / q.w - p.xy / p.w) / u_half;
+    vec2 n = vec2(-d.y, d.x) / max(length(d), 0.00001) * u_half * (float(gl_VertexID & 1) * 2.0 - 1.0);
+    gl_Position = gl_VertexID < 2 ? p : q; v_col = gl_VertexID < 2 ? cp : cq;
+    gl_Position.xy += n * gl_Position.w;
+}`;
 const FLAT_FS = `#version 300 es
 precision mediump float;
 uniform float u_round; in vec4 v_col; out vec4 o_col;
@@ -184,8 +202,9 @@ const POST_VS = `#version 300 es
 out vec2 v_uv;
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 const BRIGHT_FS = `#version 300 es
-precision mediump float; in vec2 v_uv; uniform sampler2D u_tex; uniform float u_thr; out vec4 o;
-void main() { vec3 c = texture(u_tex, v_uv).rgb; float l = max(c.r, max(c.g, c.b)); o = vec4(c * smoothstep(u_thr, u_thr + 0.25, l), 1.0); }`;
+precision mediump float; in vec2 v_uv; uniform sampler2D u_tex; uniform float u_thr; uniform vec2 u_off; out vec4 o;
+/* u_off: 0 with one pixel per point; otherwise the four samples that cover the pixels of two points */
+void main() { vec3 c = (texture(u_tex, v_uv + u_off).rgb + texture(u_tex, v_uv - u_off).rgb + texture(u_tex, v_uv + vec2(u_off.x, -u_off.y)).rgb + texture(u_tex, v_uv + vec2(-u_off.x, u_off.y)).rgb) * 0.25; float l = max(c.r, max(c.g, c.b)); o = vec4(c * smoothstep(u_thr, u_thr + 0.25, l), 1.0); }`;
 const BLUR_FS = `#version 300 es
 precision mediump float; in vec2 v_uv; uniform sampler2D u_tex; uniform vec2 u_dir; out vec4 o;
 void main() {
@@ -229,7 +248,8 @@ class Scene {
         const sh = opts.share;
         if (opts.canvas) { this.canvas = opts.canvas; this.tile = true; this.rect = { x, y, w, h }; this.ch = opts.canvasH || this.canvas.height; }
         else { const c = this.canvas = new Canvas(w, h); c.position = "relative"; c.left = x; c.top = y; parent.add(c); }
-        const gl = this.gl = opts.gl || this.canvas.getContext("webgl2", { antialias: false });
+        const gl = this.gl = opts.gl || this.canvas.getContext("webgl2", { antialias: false, pixelRatio: window.devicePixelRatio || 1 });
+        this.k = gl.drawingBufferWidth / this.canvas.width;     /* pixels per point */
         this.samples = opts.samples === undefined ? 4 : opts.samples;
         this.bloomK = opts.bloom === undefined ? 0.9 : opts.bloom; this.thr = opts.threshold === undefined ? 0.6 : opts.threshold;
         this.smap = opts.shadow === undefined ? 0 : opts.shadow;
@@ -237,9 +257,10 @@ class Scene {
             inst: this.program(INST_VS, INST_FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_texel", "u_useShadow", "u_rim"], "inst"),
             tri: this.program(TRI_VS, TRI_FS, ["u_vp", "u_lvp", "u_shadow", "u_eye", "u_light", "u_texel", "u_useShadow", "u_rim"], "tri"),
             shadow: this.program(SHADOW_VS, SHADOW_FS, ["u_lvp"], "shadow"),
-            flat: this.program(FLAT_VS, FLAT_FS, ["u_vp", "u_round"], "flat"),
+            flat: this.program(FLAT_VS, FLAT_FS, ["u_vp", "u_round", "u_k"], "flat"),
+            line: this.program(LINE_VS, FLAT_FS, ["u_vp", "u_round", "u_half"], "line"),
             planet: this.program(PLANET_VS, PLANET_FS, ["u_vp", "u_center", "u_radius", "u_m0", "u_m1", "u_m2", "u_sun", "u_eye", "u_time", "u_atmo"], "planet"),
-            bright: this.program(POST_VS, BRIGHT_FS, ["u_tex", "u_thr"], "bright"),
+            bright: this.program(POST_VS, BRIGHT_FS, ["u_tex", "u_thr", "u_off"], "bright"),
             blur: this.program(POST_VS, BLUR_FS, ["u_tex", "u_dir"], "blur"),
             comp: this.program(POST_VS, COMP_FS, ["u_scene", "u_bloom", "u_k"], "comp"),
         };
@@ -254,7 +275,7 @@ class Scene {
             gl.bindVertexArray(null);
             this.meshes[k] = { vao, vbuf: vb, ibuf: ib, n: m.idx.length, inst: new Map() };
         }
-        if (sh) { this.emptyVao = sh.emptyVao; this.dynVao = sh.dynVao; this.dynBuf = sh.dynBuf; }
+        if (sh) { this.emptyVao = sh.emptyVao; this.dynVao = sh.dynVao; this.dynBuf = sh.dynBuf; this.dynLines = sh.dynLines; }
         else {
             this.emptyVao = gl.createVertexArray();
             /* dynamic batch buffer */
@@ -262,6 +283,7 @@ class Scene {
             this.dynBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
             this.attribs8();
             gl.bindVertexArray(null);
+            this.dynLines = this.lineVao(this.dynBuf);
         }
         this.targets();
         if (this.smap) this.shadowTarget();
@@ -284,6 +306,14 @@ class Scene {
         gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
         gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12);
         gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28);
+    }
+    /* a buffer of vertices (8 floats each) read as lines: an instance is two vertices */
+    lineVao(buf) {
+        const gl = this.gl, vao = gl.createVertexArray();
+        gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        for (const [loc, size, off] of [[0, 3, 0], [1, 4, 12], [2, 3, 32], [3, 4, 44]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 64, off); gl.vertexAttribDivisor(loc, 1); }
+        gl.bindVertexArray(null);
+        return vao;
     }
     tex(w, h) {
         const gl = this.gl, t = gl.createTexture();
@@ -315,7 +345,7 @@ class Scene {
     /* where a tile is composed in the shared canvas (any size) */
     place(x, y, w, h) { this.rect.x = x; this.rect.y = y; this.rect.w = w; this.rect.h = h; }
     targets() {
-        const gl = this.gl, w = this.w, h = this.h;
+        const gl = this.gl, w = this.pw = Math.max(1, Math.round(this.w * this.k)), h = this.ph = Math.max(1, Math.round(this.h * this.k));
         /* the multisampled framebuffer the scene is drawn in */
         this.msFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFbo);
         const cr = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, cr); this.rbs = [cr];
@@ -327,7 +357,7 @@ class Scene {
         const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
         if (st != gl.FRAMEBUFFER_COMPLETE) console.log("[crgl] multisampled framebuffer status " + st);
         this.resTex = this.tex(w, h); this.resFbo = this.fboTex(this.resTex);
-        this.hw = Math.max(1, w >> 1); this.hh = Math.max(1, h >> 1);
+        this.hw = Math.max(1, this.w >> 1); this.hh = Math.max(1, this.h >> 1);
         this.bloomA = this.tex(this.hw, this.hh); this.fboA = this.fboTex(this.bloomA);
         this.bloomB = this.tex(this.hw, this.hh); this.fboB = this.fboTex(this.bloomB);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -348,7 +378,7 @@ class Scene {
     begin(r, g, b, a) {
         const gl = this.gl;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFbo);
-        gl.viewport(0, 0, this.w, this.h);
+        gl.viewport(0, 0, this.pw, this.ph);
         gl.colorMask(true, true, true, true); gl.depthMask(true);
         gl.clearColor(r, g, b, a); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
@@ -374,7 +404,7 @@ class Scene {
         for (const [kind, inst] of list) this.drawInst(kind, inst);
         gl.disable(gl.CULL_FACE); gl.colorMask(true, true, true, true); gl.enable(gl.BLEND);
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.msFbo);
-        gl.viewport(0, 0, this.w, this.h);
+        gl.viewport(0, 0, this.pw, this.ph);
     }
     drawInst(kind, inst) {
         if (!inst.n) return;
@@ -432,7 +462,7 @@ class Scene {
         const gl = this.gl, vao = gl.createVertexArray(), b = gl.createBuffer();
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, batch.a.slice(0, batch.n * 8), gl.STATIC_DRAW);
         this.attribs8(); gl.bindVertexArray(null);
-        return { vao, n: batch.n };
+        return { vao, buf: b, n: batch.n };
     }
     lit(m) {
         const gl = this.gl;
@@ -460,31 +490,38 @@ class Scene {
     }
     /* unlit : "points", "lines" or "tris" of a Batch, or of an uploaded mesh (drawStatic), additive or not. Tests the depth, doesn't write it */
     setFlat(mode, additive) {
-        const gl = this.gl;
-        gl.useProgram(this.prog.flat.p);
-        gl.uniformMatrix4fv(this.prog.flat.u.u_vp, false, this.vp);
-        gl.uniform1f(this.prog.flat.u.u_round, mode === "points" ? 1 : 0);
+        const gl = this.gl, P = this.wide(mode) ? this.prog.line : this.prog.flat;
+        gl.useProgram(P.p);
+        gl.uniformMatrix4fv(P.u.u_vp, false, this.vp);
+        gl.uniform1f(P.u.u_round, mode === "points" ? 1 : 0);
+        if (P === this.prog.line) gl.uniform2f(P.u.u_half, 1 / this.w, 1 / this.h); else gl.uniform1f(P.u.u_k, this.k);
         gl.depthMask(false);
         additive ? gl.blendFunc(gl.ONE, gl.ONE) : gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    /* lines that need more than a pixel to be as wide as a point */
+    wide(mode) { return mode === "lines" && this.k > 1; }
+    flat(mode, n, vao, lines) {
+        const gl = this.gl;
+        if (this.wide(mode)) { gl.bindVertexArray(lines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n >> 1); }
+        else { gl.bindVertexArray(vao); gl.drawArrays(mode === "points" ? gl.POINTS : mode === "lines" ? gl.LINES : gl.TRIANGLES, 0, n); }
+        gl.bindVertexArray(null); gl.depthMask(true);
     }
     draw(batch, mode, additive) {
         if (!batch.n) return;
         const gl = this.gl;
         this.setFlat(mode, additive);
-        gl.bindVertexArray(this.dynVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
         gl.bufferData(gl.ARRAY_BUFFER, batch.a.subarray(0, batch.n * 8), gl.DYNAMIC_DRAW);
-        gl.drawArrays(mode === "points" ? gl.POINTS : mode === "lines" ? gl.LINES : gl.TRIANGLES, 0, batch.n);
-        gl.bindVertexArray(null); gl.depthMask(true);
+        this.flat(mode, batch.n, this.dynVao, this.dynLines);
     }
     drawStatic(m, mode, additive) {
-        const gl = this.gl;
+        if (this.wide(mode) && !m.lines) m.lines = this.lineVao(m.buf);
         this.setFlat(mode, additive);
-        gl.bindVertexArray(m.vao); gl.drawArrays(mode === "points" ? gl.POINTS : mode === "lines" ? gl.LINES : gl.TRIANGLES, 0, m.n);
-        gl.bindVertexArray(null); gl.depthMask(true);
+        this.flat(mode, m.n, m.vao, m.lines);
     }
     /* resolves the multisampled image, adds the bloom, and puts it in the canvas */
     end() {
-        const gl = this.gl, w = this.w, h = this.h;
+        const gl = this.gl, w = this.pw, h = this.ph, k = this.k;
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.resFbo);
         gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
@@ -493,15 +530,15 @@ class Scene {
         const pass = (prog, fbo, vw, vh) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, vw, vh); gl.useProgram(prog.p); };
         const bind = (unit, tex, loc) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); };
         if (this.bloomK > 0) {
-            pass(P.bright, this.fboA, this.hw, this.hh); bind(0, this.resTex, P.bright.u.u_tex); gl.uniform1f(P.bright.u.u_thr, this.thr); gl.drawArrays(gl.TRIANGLES, 0, 3);
+            pass(P.bright, this.fboA, this.hw, this.hh); bind(0, this.resTex, P.bright.u.u_tex); gl.uniform1f(P.bright.u.u_thr, this.thr); gl.uniform2f(P.bright.u.u_off, k > 1 ? 0.5 / this.w : 0, k > 1 ? 0.5 / this.h : 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
             for (let i = 0; i < 2; i++) {
                 const k = 1 + i;
                 pass(P.blur, this.fboB, this.hw, this.hh); bind(0, this.bloomA, P.blur.u.u_tex); gl.uniform2f(P.blur.u.u_dir, k / this.hw, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
                 pass(P.blur, this.fboA, this.hw, this.hh); bind(0, this.bloomB, P.blur.u.u_tex); gl.uniform2f(P.blur.u.u_dir, 0, k / this.hh); gl.drawArrays(gl.TRIANGLES, 0, 3);
             }
         }
-        if (this.tile) { const R = this.rect; pass(P.comp, null, R.w, R.h); gl.viewport(R.x, this.ch - R.y - R.h, R.w, R.h); }
-        else pass(P.comp, null, w, h);
+        if (this.tile) { const R = this.rect; pass(P.comp, null, 1, 1); gl.viewport(R.x * k, (this.ch - R.y - R.h) * k, R.w * k, R.h * k); }
+        else pass(P.comp, null, gl.drawingBufferWidth, gl.drawingBufferHeight);
         bind(0, this.resTex, P.comp.u.u_scene); bind(1, this.bloomA, P.comp.u.u_bloom); gl.uniform1f(P.comp.u.u_k, this.bloomK);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);

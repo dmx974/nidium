@@ -70,7 +70,7 @@ function build() {
     P.tick = panel(root, M, H - M - TICK, W - 2 * M, TICK);
     /* the one WebGL 2 canvas, over the frames : transparent where no tile is drawn */
     gcanvas = new Canvas(GW, GH); gcanvas.position = "relative"; gcanvas.left = 0; gcanvas.top = 0; root.add(gcanvas);
-    gl = gcanvas.getContext("webgl2", { antialias: false });
+    gl = gcanvas.getContext("webgl2", { antialias: false, pixelRatio: window.devicePixelRatio || 1 });
     let first = null;
     ROOMS.forEach((r, i) => {
         const g = inner(r.slot);
@@ -223,7 +223,7 @@ function frameFn() {
     finishAnim(now);
     for (const r of ROOMS) { r.acc += dt; if (r.acc >= r.simulation.period) { r.simulation.step(r.acc, now - start); r.acc = 0; } }
     /* the canvas : cleared transparent, then the visible tiles, the biggest one last */
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, GW, GH); gl.colorMask(true, true, true, true); gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight); gl.colorMask(true, true, true, true); gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const order = [0, 1, 2, 3].filter((i) => maxI < 0 || anim.dir !== 0 || i === maxI);
     if (maxI >= 0) order.sort((a, b) => (a === maxI) - (b === maxI));
