@@ -135,7 +135,15 @@ Audio::Audio(nl_global *n,
         Audio::FLOAT32, static_cast<size_t>(MAX_PERIOD + 2 * block) * channels);
     m_Block = static_cast<float *>(
         calloc(static_cast<size_t>(block) * channels, Audio::FLOAT32));
-    m_Scratch = static_cast<float *>(calloc(block, Audio::FLOAT32));
+    m_Scratch = static_cast<float *>(
+        calloc(static_cast<size_t>(block) * DSP::WorkGraph::kMaxThreads, Audio::FLOAT32));
+
+    DSP::WorkGraph::ThreadHooks hooks;
+    hooks.enter   = &Audio::EnterGraphThread;
+    hooks.leave   = &Audio::LeaveGraphThread;
+    hooks.context = this;
+    m_Rounds.reset(new DSP::WorkGraph(hooks));
+    this->setMaxThreads(0);
 
     pthread_create(&m_ThreadQueue, NULL, Audio::queueThread, this);
 }
@@ -168,7 +176,12 @@ struct GraphThreadPriority
     bool working    = false;
 };
 
-static void BoostGraphThread(double period, GraphThreadPriority *state)
+/*
+    |shared| is the work interval of the queue thread, for the threads that
+    help it (Audio::processQueue()) : they join it, and the queue thread alone
+    says when each burst starts and ends.
+*/
+static void BoostGraphThread(double period, GraphThreadPriority *state, void *shared = nullptr)
 {
     mach_timebase_info_data_t timebase;
 
@@ -200,7 +213,8 @@ static void BoostGraphThread(double period, GraphThreadPriority *state)
 
     if (__builtin_available(macOS 11.0, iOS 14.0, *)) {
         os_workgroup_interval_t interval
-            = AudioWorkIntervalCreate("nidium-audio", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
+            = shared ? static_cast<os_workgroup_interval_t>(os_retain(static_cast<os_workgroup_interval_t>(shared)))
+                     : AudioWorkIntervalCreate("nidium-audio", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
 
         if (interval) {
             joined = os_workgroup_join(interval, &state->token);
@@ -215,9 +229,9 @@ static void BoostGraphThread(double period, GraphThreadPriority *state)
     }
 
     if (debug) {
-        fprintf(stderr, "[audio] the thread of the graph : a deadline every %.2f ms, %.2f ms of work (%s), "
+        fprintf(stderr, "[audio] %s : a deadline every %.2f ms, %.2f ms of work (%s), "
                         "a work interval (%s)\n",
-                period * 1e3, work * 1e3, set == KERN_SUCCESS ? "set" : "refused",
+                shared ? "a thread that helps the one of the graph" : "the thread of the graph", period * 1e3, work * 1e3, set == KERN_SUCCESS ? "set" : "refused",
                 joined == 0 ? "joined" : joined == -1 ? "none" : strerror(joined));
     }
 }
@@ -258,6 +272,35 @@ static void RevertGraphThread(GraphThreadPriority *state)
 }
 #endif
 
+/* The threads that help the queue thread have its deadline, so its priority */
+void *Audio::EnterGraphThread(void *arg)
+{
+#ifdef _WIN32
+    return WasapiOutput::BoostThreadPriority();
+#elif defined(__APPLE__)
+    Audio *audio  = static_cast<Audio *>(arg);
+    auto *state   = new GraphThreadPriority();
+    double period = static_cast<double>(audio->m_OutputParameters->m_FramesPerBuffer)
+                    / audio->m_OutputParameters->m_SampleRate;
+
+    BoostGraphThread(period, state, audio->m_WorkInterval.load());
+
+    return state;
+#else
+    return nullptr;
+#endif
+}
+
+void Audio::LeaveGraphThread(void *arg, void *state)
+{
+#ifdef _WIN32
+    WasapiOutput::RevertThreadPriority(state);
+#elif defined(__APPLE__)
+    RevertGraphThread(static_cast<GraphThreadPriority *>(state));
+    delete static_cast<GraphThreadPriority *>(state);
+#endif
+}
+
 void *Audio::queueThread(void *args)
 {
     Audio *audio = static_cast<Audio *>(args);
@@ -272,6 +315,7 @@ void *Audio::queueThread(void *args)
                                / audio->m_OutputParameters->m_SampleRate
                          : 0,
                      &priority);
+    audio->m_WorkInterval.store(priority.interval);
 #endif
 
     while (true) {
@@ -376,6 +420,9 @@ void *Audio::queueThread(void *args)
     }
 
     audio->readMessages(true);
+
+    /* The threads that help it leave its work interval before it does */
+    audio->m_Rounds.reset();
 
     SPAM(("Exiting queueThread\n"));
 #ifdef _WIN32
@@ -497,21 +544,84 @@ void Audio::processQueue()
         m_ClockOrigin.store(origin, std::memory_order_relaxed);
     }
 
-    auto start = std::chrono::steady_clock::now();
-    for (AudioNode *node : m_Order) {
-        if (!node->run(m_Scratch)) {
-            return;
-        }
+    const double blocks = static_cast<double>(m_OutputParameters->m_SampleRate)
+                          / m_OutputParameters->m_FramesPerBuffer;
+    auto start          = std::chrono::steady_clock::now();
+
+    if (!m_Rounds->run(this->roundThreads(), &Audio::RunNode, this)) {
+        return;
     }
-    double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    double load  = spent * m_OutputParameters->m_SampleRate / m_OutputParameters->m_FramesPerBuffer;
-    float avg    = m_Load.load(std::memory_order_relaxed);
+
+    double load = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * blocks;
+    double work = (m_Rounds->shared() + m_Rounds->pinned()) * blocks;
+    float avg   = m_Load.load(std::memory_order_relaxed);
     m_Load.store(static_cast<float>(avg + (load - avg) * 0.05), std::memory_order_relaxed);
+    avg = m_Work.load(std::memory_order_relaxed);
+    m_Work.store(static_cast<float>(avg + (work - avg) * 0.05), std::memory_order_relaxed);
+    m_Threads.store(m_Rounds->threads(), std::memory_order_relaxed);
+
+    /* At once when there is more, slowly when there is less */
+    m_ToShare = std::max(m_Rounds->shared() * blocks, m_ToShare * 0.99);
+    m_Shares  = m_Rounds->threads() > 1;
+
     float peak = m_PeakLoad.load(std::memory_order_relaxed) * 0.999f;
     m_PeakLoad.store(std::max(peak, static_cast<float>(load)), std::memory_order_relaxed);
 
     m_SampleTime.fetch_add(m_OutputParameters->m_FramesPerBuffer,
                            std::memory_order_release);
+}
+
+bool Audio::RunNode(void *arg, int place, int thread)
+{
+    Audio *audio = static_cast<Audio *>(arg);
+
+    return audio->m_Order[place]->run(
+        audio->m_Scratch + static_cast<size_t>(thread) * audio->m_OutputParameters->m_FramesPerBuffer);
+}
+
+/*
+    NIDIUM_AUDIO_THREADS=<n> gives every round n threads, whatever it has to
+    do, unless the application asks for another number : to test and compare.
+*/
+static int ForcedThreads()
+{
+    static const int forced = []() {
+        const char *threads = getenv("NIDIUM_AUDIO_THREADS");
+        return threads ? std::clamp(atoi(threads), 0, DSP::WorkGraph::kMaxThreads) : 0;
+    }();
+
+    return forced;
+}
+
+/*
+    How many threads the next round takes. One as long as what the nodes do
+    is a small part of a block : waking threads up would only cost. Then one
+    more each time they have an eighth of a block to do, so that a round
+    keeps its margin whatever the graph has, up to what the machine can.
+*/
+int Audio::roundThreads() const
+{
+    const int most = m_MaxThreads.load(std::memory_order_relaxed);
+
+    if (ForcedThreads()) {
+        return most;
+    }
+    if (m_ToShare < (m_Shares ? 0.15 : 0.25)) {
+        return 1;
+    }
+
+    return std::min(most, static_cast<int>(ceil(m_ToShare * 8)));
+}
+
+void Audio::setMaxThreads(int threads)
+{
+    if (threads <= 0) {
+        threads = ForcedThreads()
+                      ? ForcedThreads()
+                      : std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 8);
+    }
+
+    m_MaxThreads.store(std::min(threads, DSP::WorkGraph::kMaxThreads), std::memory_order_relaxed);
 }
 
 /*
@@ -523,25 +633,66 @@ void Audio::processQueue()
 */
 void Audio::updateGraph()
 {
-    std::vector<AudioNode *> seen;
+    std::vector<AudioNode *> fed, heard;
 
     for (AudioNode *node : m_Nodes) {
-        seen.clear();
-        bool fed = node->reaches(true, seen);
+        node->m_Fed     = node->m_InCount == 0;
+        node->m_Heard   = node->m_OutCount == 0;
+        node->m_Visited = false;
+        node->m_Place   = -1;
 
-        seen.clear();
-        node->m_IsConnected = fed && node->reaches(false, seen);
+        if (node->m_Fed) {
+            fed.push_back(node);
+        }
+        if (node->m_Heard) {
+            heard.push_back(node);
+        }
+    }
+
+    AudioNode::Spread(fed, &AudioNode::m_Fed, true);
+    AudioNode::Spread(heard, &AudioNode::m_Heard, false);
+
+    for (AudioNode *node : m_Nodes) {
+        node->m_IsConnected = node->m_Fed && node->m_Heard;
         node->m_Processed   = false;
     }
 
     m_Order.clear();
-    seen.clear();
 
     for (AudioNode *node : m_Nodes) {
         if (node->m_IsConnected) {
-            node->order(m_Order, seen);
+            node->order(m_Order);
         }
     }
+
+    /*
+        What a node needs is what its inputs are wired to. But the wire that
+        closes a loop : the node it comes from has its turn later, and gives
+        the block of the round before. It needs this one (that's how the walk
+        came here), so that block stays until this node has read it.
+    */
+    if (!m_Rounds) {
+        /* The queue thread ended, and what is left is destroyed */
+        return;
+    }
+
+    m_Rounds->begin();
+
+    for (AudioNode *node : m_Order) {
+        m_Rounds->step(node->isPinned());
+
+        for (int i = 0; i < node->m_InCount; i++) {
+            for (const NodeLink::Wire &wire : node->m_Input[i]->m_Wires) {
+                const int from = wire.m_Node->m_Place;
+
+                if (from >= 0 && from < node->m_Place) {
+                    m_Rounds->needs(from);
+                }
+            }
+        }
+    }
+
+    m_Rounds->end();
 }
 
 void Audio::addNode(AudioNode *node)

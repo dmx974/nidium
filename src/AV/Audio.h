@@ -12,10 +12,11 @@
 #include <pthread.h>
 
 #include <atomic>
-#include <vector>
+#include <memory>
 
 #include <nl_netlib.h>
 #include "AV/dsp/DeviceClock.h"
+#include "AV/dsp/WorkGraph.h"
 #include "Core/SharedMessages.h"
 
 #include "AV.h"
@@ -176,6 +177,25 @@ public:
     {
         return m_PeakLoad.load(std::memory_order_relaxed);
     }
+    /*
+        What the nodes took, all the threads added, as a fraction of the
+        duration of a block : what getLoad() would be with one thread.
+        And the threads the last round ran on, see roundThreads().
+    */
+    float getWork() const
+    {
+        return m_Work.load(std::memory_order_relaxed);
+    }
+    int getThreads() const
+    {
+        return m_Threads.load(std::memory_order_relaxed);
+    }
+    /* The most threads a round can take, 1 : the queue thread alone. 0 : what suits the machine */
+    int getMaxThreads() const
+    {
+        return m_MaxThreads.load(std::memory_order_relaxed);
+    }
+    void setMaxThreads(int threads);
 
     /*
         The sample of the graph that corresponds to |wall|, a time of
@@ -232,11 +252,23 @@ private:
     RingBuffer *m_rBufferOut;
     /* One block, interleaved, on its way there */
     float *m_Block = nullptr;
-    /* One channel of a block, to sum what comes to an input */
+    /* One channel of a block for each thread, to sum what comes to an input */
     float *m_Scratch = nullptr;
     /* Every node, and the ones a round goes through, in order : see updateGraph() */
     std::vector<AudioNode *> m_Nodes;
     std::vector<AudioNode *> m_Order;
+    /* What each node of m_Order needs before its turn, and the threads that run them */
+    std::unique_ptr<DSP::WorkGraph> m_Rounds;
+    std::atomic<int> m_MaxThreads{ 1 };
+    std::atomic<int> m_Threads{ 1 };
+    std::atomic<float> m_Work{ 0 };
+    /* What the last rounds had to share, and whether they were (the queue thread) */
+    double m_ToShare = 0;
+    bool m_Shares    = false;
+#ifdef __APPLE__
+    /* The work interval of the queue thread, which the other threads join */
+    std::atomic<void *> m_WorkInterval{ nullptr };
+#endif
     /* The most frames the device asked for at once */
     std::atomic<int> m_PeriodFrames{ 0 };
     /*
@@ -271,6 +303,10 @@ private:
     void readMessages();
     void readMessages(bool flush);
     void processQueue();
+    int roundThreads() const;
+    static bool RunNode(void *audio, int place, int thread);
+    static void *EnterGraphThread(void *audio);
+    static void LeaveGraphThread(void *audio, void *state);
     bool canWriteFrame();
 
     inline bool haveSourceActive(bool excludeExternal);

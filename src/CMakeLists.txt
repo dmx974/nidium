@@ -70,7 +70,8 @@ add_library(nidiumdsp STATIC EXCLUDE_FROM_ALL
     AV/dsp/Modulation.cpp
     AV/dsp/ParamSet.cpp
     AV/dsp/Peaks.cpp
-    AV/dsp/Reverb.cpp)
+    AV/dsp/Reverb.cpp
+    AV/dsp/WorkGraph.cpp)
 target_include_directories(nidiumdsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(nidiumdsp PRIVATE nidium-options)
 

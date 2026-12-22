@@ -377,6 +377,43 @@ bool JSAudioContext::JSGetter_cpuPeak(v8::Isolate *cx, JSRval vp)
     return true;
 }
 
+/* What the nodes took, all the threads added, over the duration of a block */
+bool JSAudioContext::JSGetter_cpuWork(v8::Isolate *cx, JSRval vp)
+{
+    vp.setNumber(m_Audio->getWork());
+
+    return true;
+}
+
+/* The threads the last block was computed by */
+bool JSAudioContext::JSGetter_threads(v8::Isolate *cx, JSRval vp)
+{
+    vp.setInt32(m_Audio->getThreads());
+
+    return true;
+}
+
+/* The most it can take : 1 is the audio thread alone, 0 gives back the default */
+bool JSAudioContext::JSGetter_maxThreads(v8::Isolate *cx, JSRval vp)
+{
+    vp.setInt32(m_Audio->getMaxThreads());
+
+    return true;
+}
+
+bool JSAudioContext::JSSetter_maxThreads(v8::Isolate *cx, v8::Local<v8::Value> vp)
+{
+    int threads = 0;
+
+    if (!JSUtils::ToInt32(cx, vp, &threads)) {
+        return false;
+    }
+
+    m_Audio->setMaxThreads(threads);
+
+    return true;
+}
+
 /* The time of the graph in seconds : the start of the next block it computes */
 bool JSAudioContext::JSGetter_currentTime(v8::Isolate *cx, JSRval vp)
 {
@@ -684,6 +721,9 @@ JSPropertySpec *JSAudioContext::ListProperties()
             CLASSMAPPER_PROP_G(JSAudioContext, currentTime),
             CLASSMAPPER_PROP_G(JSAudioContext, cpuLoad),
             CLASSMAPPER_PROP_G(JSAudioContext, cpuPeak),
+            CLASSMAPPER_PROP_G(JSAudioContext, cpuWork),
+            CLASSMAPPER_PROP_G(JSAudioContext, threads),
+            CLASSMAPPER_PROP_GS(JSAudioContext, maxThreads),
             CLASSMAPPER_PROP_G(JSAudioContext, underruns),
             CLASSMAPPER_PROP_G(JSAudioContext, output),
             CLASSMAPPER_PROP_G(JSAudioContext, backend),

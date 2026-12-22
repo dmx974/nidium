@@ -302,35 +302,25 @@ AudioNode::~AudioNode()
     }
 }
 
-/*
-    Is there a way from this node up to a source (a node without input), or
-    down to a target (a node without output) ? |seen| stops the loops of the
-    feedbacks.
-*/
-bool AudioNode::reaches(bool source, std::vector<AudioNode *> &seen)
+/* The nodes of |from| are marked, and so is what the wires lead to from them */
+void AudioNode::Spread(std::vector<AudioNode *> &from, bool AudioNode::*mark, bool down)
 {
-    int count        = source ? m_InCount : m_OutCount;
-    NodeLink **links = source ? m_Input : m_Output;
+    while (!from.empty()) {
+        AudioNode *node  = from.back();
+        NodeLink **links = down ? node->m_Output : node->m_Input;
+        int count        = down ? node->m_OutCount : node->m_InCount;
 
-    if (count == 0) {
-        return true;
-    }
+        from.pop_back();
 
-    if (std::find(seen.begin(), seen.end(), this) != seen.end()) {
-        return false;
-    }
-
-    seen.push_back(this);
-
-    for (int i = 0; i < count; i++) {
-        for (const NodeLink::Wire &wire : links[i]->m_Wires) {
-            if (wire.m_Node->reaches(source, seen)) {
-                return true;
+        for (int i = 0; i < count; i++) {
+            for (const NodeLink::Wire &wire : links[i]->m_Wires) {
+                if (!(wire.m_Node->*mark)) {
+                    wire.m_Node->*mark = true;
+                    from.push_back(wire.m_Node);
+                }
             }
         }
     }
-
-    return false;
 }
 
 /*
@@ -338,23 +328,23 @@ bool AudioNode::reaches(bool source, std::vector<AudioNode *> &seen)
     (a feedback) one of them has to go first : the one the walk meets
     again, which then reads the block the other made at the last round.
 */
-void AudioNode::order(std::vector<AudioNode *> &nodes,
-                      std::vector<AudioNode *> &seen)
+void AudioNode::order(std::vector<AudioNode *> &nodes)
 {
-    if (std::find(seen.begin(), seen.end(), this) != seen.end()) {
+    if (m_Visited) {
         return;
     }
 
-    seen.push_back(this);
+    m_Visited = true;
 
     for (int i = 0; i < m_InCount; i++) {
         for (const NodeLink::Wire &wire : m_Input[i]->m_Wires) {
             if (wire.m_Node->m_IsConnected) {
-                wire.m_Node->order(nodes, seen);
+                wire.m_Node->order(nodes);
             }
         }
     }
 
+    m_Place = static_cast<int>(nodes.size());
     nodes.push_back(this);
 }
 

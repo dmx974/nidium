@@ -507,3 +507,128 @@ Tests.registerAsync("Graph : the position of a source moves with the time", func
 
     source.open("AV/sine-48k.flac");
 }, 5000);
+
+/*
+    Heard by the test of the threads : the samples from the first one that isn't silence, up to as many
+    as are asked. Runs in the audio thread.
+*/
+function GraphRecorder(frames, scope) {
+    var wanted = this.get("samples"), size = frames.size;
+
+    if (this.done) return;
+    if (!this.record) {
+        this.record = [new Float32Array(wanted), new Float32Array(wanted)];
+        this.at = 0;
+    }
+
+    var left = frames.data[0], right = frames.data[1], from = 0;
+
+    if (this.at == 0) {
+        while (from < size && left[from] == 0) from++;
+    }
+    for (var i = from; i < size && this.at < wanted; i++, this.at++) {
+        this.record[0][this.at] = left[i];
+        this.record[1][this.at] = right[i];
+    }
+    if (this.at >= wanted) {
+        this.done = true;
+        this.send(this.record);
+    }
+}
+
+/*
+    |chains| effects between one source and the recorder, a feedback among them, computed by |threads|
+    threads at most : what is heard, and how many threads there were.
+*/
+function GraphOfChains(dsp, chains, threads, done) {
+    var source = dsp.createNode("custom-source", 0, 2);
+    var listen = GraphListen(dsp, 2);
+    var loop = dsp.createNode("gain", 2, 2), back = dsp.createNode("gain", 2, 2);
+
+    dsp.maxThreads = threads;
+
+    source.assignProcessor(function(frames) {
+        this.time = this.time || 0;
+        for (var i = 0; i < frames.size; i++, this.time++) {
+            frames.data[0][i] = 0.3 * Math.sin(this.time * 0.031) + 0.01;
+            frames.data[1][i] = 0.3 * Math.sin(this.time * 0.047);
+        }
+    });
+
+    loop.set("gain", 0.9);
+    back.set("gain", 0.4);
+
+    var sums = [];
+    for (var i = 0; i < chains; i++) {
+        var filter = dsp.createNode("filter", 2, 2);
+        var reverb = dsp.createNode("fdn-reverb", 2, 2);
+
+        if (i % 16 == 0) sums.push(dsp.createNode("gain", 2, 2));
+        filter.set({freq: 200 + i * 40, q: 1 + i / chains});
+        reverb.set({mix: 0.5, decay: 0.5 + i / chains});
+
+        for (var c = 0; c < 2; c++) {
+            dsp.connect(source.output[c], filter.input[c]);
+            dsp.connect(filter.output[c], reverb.input[c]);
+            dsp.connect(reverb.output[c], sums[sums.length - 1].input[c]);
+        }
+    }
+
+    for (c = 0; c < 2; c++) {
+        sums.forEach(function(sum) {
+            dsp.connect(sum.output[c], loop.input[c]);
+        });
+        dsp.connect(loop.output[c], back.input[c]);
+        dsp.connect(back.output[c], loop.input[c]);
+        dsp.connect(loop.output[c], listen.meter.input[c]);
+    }
+
+    listen.meter.set("samples", 40 * dsp.bufferSize);
+    listen.meter.assignProcessor(GraphRecorder);
+
+    listen.meter.addEventListener("message", function(msg) {
+        // Of the last block, which is one of this graph
+        var threads = dsp.threads, work = dsp.cpuWork;
+
+        source.stop();
+        listen.meter.assignProcessor(null);
+        dsp.maxThreads = 0;
+        done(msg.data, threads, work);
+    });
+
+    // The settings reach the audio thread before the first block
+    setTimeout(function() {
+        source.play();
+    }, 50);
+}
+
+Tests.registerAsync("Graph : the same samples with one thread and with several", function(next) {
+    var dsp = Audio.getContext();
+    var many = dsp.maxThreads;
+
+    Assert(many >= 1 && many <= 32, "Expected 1 to 32 threads by default but got " + many);
+
+    GraphOfChains(dsp, 160, 1, function(alone, threads) {
+        Assert.equal(threads, 1, "One thread was asked");
+        Tests.step("heard with one thread");
+
+        GraphOfChains(dsp, 160, 0, function(together, threads, work) {
+            Assert.equal(dsp.maxThreads, many, "0 gives back the default");
+
+            // Under a quarter of a block of work, one thread is enough
+            if (many > 1 && work > 0.3) {
+                Assert(threads > 1, "160 reverbs were computed by one thread, for " + work.toFixed(2) + " block of work");
+            }
+
+            for (var c = 0; c < 2; c++) {
+                for (var i = 0; i < alone[c].length; i++) {
+                    if (!Object.is(alone[c][i], together[c][i])) {
+                        throw new Error("Sample " + i + " of the channel " + c + " is " + together[c][i]
+                                        + ", and " + alone[c][i] + " with one thread");
+                    }
+                }
+            }
+            next();
+        });
+    });
+}, 15000);

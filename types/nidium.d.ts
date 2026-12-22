@@ -1632,6 +1632,17 @@ declare class AudioContext {
     readonly latency: number;
     readonly underruns: number;
     readonly backend: string;
+    /** The time of the graph in seconds: the start of the next block it computes */
+    readonly currentTime: number;
+    /** The time the graph takes to compute a block, over the duration of a block: its average, and its peak */
+    readonly cpuLoad: number;
+    readonly cpuPeak: number;
+    /** What the nodes took, all the threads added, over the duration of a block */
+    readonly cpuWork: number;
+    /** The threads the last block was computed by */
+    readonly threads: number;
+    /** The most it can take: 1 is the audio thread alone, 0 gives the default back */
+    maxThreads: number;
     volume: number;
 
     createNode(type: string, inputChannels: number, outputChannels: number): AudioNode;

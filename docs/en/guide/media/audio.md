@@ -237,6 +237,32 @@ function on the audio thread. `performance.now()` there is the clock of the main
 a time measured by a node compares with the ones of the application; it allocates nothing.
 
 Each call copies the block into the arrays of the node: they are the same objects from one call to the next, so a
+### Several cores
+
+A graph that has a lot to do is computed by several threads: once its nodes take a quarter of a block, a node runs
+as soon as the ones it's wired to have, on whichever thread is free. There is nothing to ask for and nothing to
+change, and the samples are the same, to the last bit. The functions of custom nodes always run on the audio thread,
+one after the other.
+
+| property | | meaning |
+|---|---|---|
+| `dsp.threads` | read only | the threads that computed the last block: 1 for a graph that is light |
+| `dsp.maxThreads` | read/write | the most it can take. By default half of the threads of the processor, 8 at most; 1 is the audio thread alone, 0 gives the default back |
+| `dsp.cpuWork` | read only | what the nodes took, all threads added, over the duration of a block: `cpuLoad` is what is left of it once it's shared |
+
+What gains is what is side by side: tracks with their own effects, voices, buses. A chain of effects has its nodes one
+after the other, and stays on one thread. 256 stereo tracks, each with a file, an `eq`, a `flanger` and an
+`analyser`, in 16 groups with a `compressor` and an `fdn-reverb`, at 48 kHz and 512 samples (i7-13700KF):
+
+| threads | time per block | of the 10.7 ms of a block |
+|---|---|---|
+| 1 | 13.1 ms | 122 %: the sound has gaps |
+| 2 | 6.7 ms | 63 % |
+| 4 | 3.5 ms | 33 % |
+| 8 | 2.2 ms | 21 % |
+
+`NIDIUM_AUDIO_THREADS=<n>` gives every block this many threads, whatever there is to do, to test and to compare.
+
 processor that keeps `frames.data[0]` to read it later reads the current block. Copy what you keep
 (`this.last = frames.data[0].slice()`). An element of `frames.data` the processor replaces is replaced for that block
 only: the next one has the arrays of the node again. A few custom nodes that do a lot cost less than many small ones.

@@ -221,10 +221,29 @@ public:
         return true;
     }
 
-    /* Is there a way from this node up to a source, or down to a target ? */
-    bool reaches(bool source, std::vector<AudioNode *> &seen);
+    /*
+        Has to run on the queue thread : its samples are made by JS, whose
+        engine belongs to that thread. The others run on any thread of the
+        graph (Audio::processQueue()), one round on one, the next on another.
+    */
+    virtual bool isPinned() const
+    {
+        return false;
+    }
+
+    /*
+        What Audio::updateGraph() finds of the node, for the thread that has
+        the queue locked : samples can come to it from a source, they can go
+        from it to a target, and its place in a round (-1 : it has none).
+    */
+    bool m_Fed      = false;
+    bool m_Heard    = false;
+    bool m_Visited  = false;
+    int m_Place     = -1;
+    /* Tells the nodes its outputs (or its inputs) are wired to, and the ones after them */
+    static void Spread(std::vector<AudioNode *> &from, bool AudioNode::*mark, bool down);
     /* Adds the nodes this one needs before its turn, then itself : once each */
-    void order(std::vector<AudioNode *> &nodes, std::vector<AudioNode *> &seen);
+    void order(std::vector<AudioNode *> &nodes);
 
     virtual ~AudioNode() = 0;
 
@@ -256,6 +275,10 @@ public:
     void setProcessor(NodeCallback cbk, void *custom);
 
     virtual bool process() override;
+    bool isPinned() const override
+    {
+        return true;
+    }
 private:
     /* Set by the main thread, read by the audio thread */
     std::atomic<NodeCallback> m_Cbk{nullptr};

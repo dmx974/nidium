@@ -25,6 +25,7 @@ add_executable(libnidiumcore-unittests
     style.cpp
     taskmanager.cpp
     utils.cpp
+    workgraph.cpp
 
     nidiumjs.cpp
     codecache.cpp

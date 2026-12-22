@@ -105,6 +105,9 @@ protected:
     NIDIUM_DECL_JSGETTER(currentTime);
     NIDIUM_DECL_JSGETTER(cpuLoad);
     NIDIUM_DECL_JSGETTER(cpuPeak);
+    NIDIUM_DECL_JSGETTER(cpuWork);
+    NIDIUM_DECL_JSGETTER(threads);
+    NIDIUM_DECL_JSGETTERSETTER(maxThreads);
     NIDIUM_DECL_JSGETTER(underruns);
     NIDIUM_DECL_JSGETTER(output);
     NIDIUM_DECL_JSGETTER(backend);

@@ -906,6 +906,18 @@ Other tools:
   `Audio::updateGraph()` computes which nodes are processed (`m_IsConnected`: a way to a source and a way to a
   target) and their order: a node after the ones it's fed by. In a loop one of them goes first and reads the block
   the other made at the round before: a feedback is a block late.
+  A round is shared between threads since 2026-12-22 (`AV/dsp/WorkGraph.h`, which knows steps and what each one
+  needs, nothing of audio): once the nodes take a quarter of a block (`Audio::roundThreads()`), a node runs on
+  whichever thread is free as soon as the ones it's fed by have, with one thread more for each eighth of a block of
+  work, up to half of the ones of the processor and 8. So `process()` runs on any thread of the graph, another one at
+  each round, and never at the same time as the nodes before or after it: what it shares with a node it isn't wired
+  to needs a lock or an atomic, and it never takes the lock of the queue (the queue thread has it for the whole
+  round). A node whose samples come from JS says `isPinned()`: it stays on the queue thread, whose isolate it needs,
+  in the order of one thread. The samples are the same, bit for bit (`AV/Graph.js`), and the threads have the priority of
+  the queue thread (MMCSS, the work interval of macOS: that part was only built by the CI). 256 tracks of effects
+  take 122 % of a block with one thread and 21 % with 8 (`docs/en/guide/media/audio.md`).
+  `NIDIUM_AUDIO_THREADS=<n>` gives every round n threads: run the suites of `tests/jsunittest/AV` with 4 after a
+  change of `src/AV`, and `libnidiumcore-unittests --gtest_filter='WorkGraph.*'` after one of the scheduler.
   swresample converts the samples to what the graph uses (float, the channels of the source node, sample rate of
   the output). The clock of a source (`getClock()`) is what is heard of its file now: each block the graph takes
   from a source is known in the file and in what the graph gave to the output (`m_AnchorPts`, `m_AnchorFrame`,

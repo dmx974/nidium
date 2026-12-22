@@ -552,6 +552,30 @@ It's 0 until the output is opened (the `target` node is created), and it moves w
     NO_Default
 )
 
+FieldDoc( "AudioContext.threads", """How many threads computed the last block. A graph whose nodes take a quarter of the duration of a block, or more, is shared between several : the samples are the same. The functions of the custom nodes always run on the audio thread.""",
+    SeesDocs( "Audio|AudioContext|AudioContext.bufferSize|AudioContext.underruns|AudioContext.threads|AudioContext.maxThreads|AudioContext.cpuWork" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "integer",
+    NO_Default
+)
+
+FieldDoc( "AudioContext.maxThreads", """The most threads a block can be computed by : half of the ones of the processor by default, 8 at most. 1 is the audio thread alone, 0 gives the default back.""",
+    SeesDocs( "Audio|AudioContext|AudioContext.bufferSize|AudioContext.underruns|AudioContext.threads|AudioContext.maxThreads|AudioContext.cpuWork" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_ReadWrite,
+    "integer",
+    NO_Default
+)
+
+FieldDoc( "AudioContext.cpuWork", """What the nodes took to compute a block, all the threads added, over the duration of the block (averaged). `cpuLoad` is the time the block took, over the same duration.""",
+    SeesDocs( "Audio|AudioContext|AudioContext.bufferSize|AudioContext.underruns|AudioContext.threads|AudioContext.maxThreads|AudioContext.cpuWork" ),
+    NO_Examples,
+    IS_Dynamic, IS_Public, IS_Readonly,
+    "float",
+    NO_Default
+)
+
 FieldDoc( "AudioContext.underruns", """How many times the output device asked for sound and got less than it wanted while a source was playing, since the context exists. Each one is a gap that was heard : the audio thread was late (a custom node that takes too long, a machine that is too busy).""",
     SeesDocs( "Audio|AudioContext|AudioContext.volume|AudioContext.bufferSize|AudioContext.channels|AudioContext.sampleRate|AudioContext.latency" ),
     [ExampleDoc("""var dsp = Audio.getContext(128);
