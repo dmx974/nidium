@@ -6,8 +6,9 @@
 
 /*
     Sound : procedural sound for the applications. Nothing is loaded : every sound is computed on the audio
-    thread by SoundCore.js (voices, textures, effects, a mixer and a limiter), so a sound follows what the
-    application does, by its parameters.
+    thread (voices, textures, effects, a mixer and a limiter), so a sound follows what the application does, by
+    its parameters. The engine is native (AV/SoundEngine.cpp, the "sound-engine" node) : it gives the samples of
+    SoundCore.js, which is the reference, and what plays without it or with Sound.native = false.
 
         const Sound = require("Sound");
 
@@ -39,8 +40,6 @@
         Sound.sync(time);            // every frame : the cues play at their time, to the sample
 */
 
-const SoundCore = require("SoundCore");
-
 const Sound = module.exports = {};
 
 let dsp = null, node = null, target = null;
@@ -48,6 +47,7 @@ let state = 0;                  // 0 not started, 1 running, -1 unavailable
 let queue = [], scheduled = false, loopSeq = 1;
 const listeners = [];
 let volume = 1, muted = false, scale = 1, outputLatency = 0;
+let native = false;             // which engine plays, once started
 
 // --volume=0.2 and --mute, for any application
 (function() {
@@ -70,10 +70,12 @@ Sound.error = null;
 Sound.sampleRate = 0;
 Sound.bufferSize = 0;
 Sound.latency = 0;
-/* The engine runs at half of the rate of the output, set before start(): by default where the JS isn't compiled */
+/* The native engine plays, set before start(). false (or NIDIUM_JS_SOUND=1) : SoundCore.js does */
+Sound.native = typeof SoundEngine !== "undefined" && !(typeof process !== "undefined" && process.env && process.env.NIDIUM_JS_SOUND);
+/* SoundCore.js runs at half of the rate of the output, set before start(): by default where the JS isn't compiled */
 Sound.half = require("OS").platform === "ios" || !!(typeof process !== "undefined" && process.env && process.env.NIDIUM_NO_JIT);
 
-/* {{{ What runs on the audio thread : these two functions are sent as text, they can't use anything from here */
+/* {{{ What runs SoundCore.js on the audio thread : these two functions are sent as text, they can't use anything from here */
 
 function audioSetter(key, value, scope) {
     if (key === "boot") {
@@ -143,7 +145,8 @@ function flush() {
     const q = queue;
     queue = [];
     try {
-        node.set("q", q);
+        if (native) node.send(q);
+        else node.set("q", q);
     } catch (e) {
         Sound.error = String(e);
     }
@@ -174,15 +177,16 @@ Sound.start = function(options) {
     try {
         dsp = options.bufferSize || options.sampleRate ? Audio.getContext(options.bufferSize | 0, 2, options.sampleRate | 0) : Audio.getContext();
         if (!dsp) return false;
-        node = dsp.createNode("custom-source", 0, 2);
+        native = Sound.native = !!Sound.native && typeof SoundEngine !== "undefined";
+        node = dsp.createNode(native ? "sound-engine" : "custom-source", 0, 2);
         target = dsp.createNode("target", 2, 0);
         dsp.connect(node.output[0], target.input[0]);
         dsp.connect(node.output[1], target.input[1]);
 
         Sound.sampleRate = dsp.sampleRate;
         Sound.bufferSize = dsp.bufferSize;
-        /* Without a compiler for the JS (iOS) a game's sound takes half of a core, all the time: at half of the rate, half of that */
-        const share = Sound.half && dsp.sampleRate >= 44100 && dsp.bufferSize % 2 === 0 ? 2 : 1;
+        /* Without a compiler for the JS (iOS) SoundCore.js takes half of a core, all the time: at half of the rate, half of that */
+        const share = !native && Sound.half && dsp.sampleRate >= 44100 && dsp.bufferSize % 2 === 0 ? 2 : 1;
         const perSecond = options.meter === undefined ? 20 : options.meter;
 
         node.addEventListener("message", (ev) => {
@@ -204,13 +208,17 @@ Sound.start = function(options) {
                 console.log(d.error);
             }
         });
-        node.assignSetter(audioSetter);
-        node.assignProcessor(audioProcessor);
-        node.set("boot", {
-            source: String(SoundCore), sampleRate: dsp.sampleRate / share, half: share === 2 ? dsp.bufferSize : 0,
-            options: { voices: options.voices, seed: options.seed },
-            meter: perSecond > 0 ? Math.round(dsp.sampleRate / perSecond) : 0
-        });
+        const meter = perSecond > 0 ? Math.round(dsp.sampleRate / perSecond) : 0;
+        if (native) {
+            node.start({ voices: options.voices, seed: options.seed, meter: meter });
+        } else {
+            node.assignSetter(audioSetter);
+            node.assignProcessor(audioProcessor);
+            node.set("boot", {
+                source: String(require("SoundCore")), sampleRate: dsp.sampleRate / share, half: share === 2 ? dsp.bufferSize : 0,
+                options: { voices: options.voices, seed: options.seed }, meter: meter
+            });
+        }
         state = 1;
         Sound.available = true;
         Sound.volume(typeof options.volume === "number" ? options.volume : volume);
