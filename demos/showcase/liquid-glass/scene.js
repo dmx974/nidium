@@ -160,7 +160,7 @@ void main() {
         col *= 1.0 - 0.38 * vis * exp(-max(ds, 0.0) / 22.0) * step(0.0, ds + 30.0);
 
         float d = sdBox(p - c, hb, rad);
-        if (d > 0.5) continue;
+        if (d * u_scale > 0.5) continue;
 
         // The bevel: a rounded profile over the 28 pixels of the edge
         float band = 28.0;
@@ -198,7 +198,7 @@ void main() {
         float sheen = (p.x - r.x) + (p.y - r.y) * 0.6 - mod(u_time * 260.0, r.z * 3.0 + 600.0) + 300.0;
         glass += vec3(1.0) * exp(-sheen * sheen / 3000.0) * 0.06;
 
-        float inside = clamp(0.5 - d, 0.0, 1.0) * vis;
+        float inside = clamp(0.5 - d * u_scale, 0.0, 1.0) * vis;
         col = mix(col, glass, inside);
     }
 
@@ -238,7 +238,7 @@ class GlassScene {
         this.canvas.left = 0;
         this.canvas.top = 0;
         parent.add(this.canvas);
-        const gl = this.gl = this.canvas.getContext("webgl");
+        const gl = this.gl = this.canvas.getContext("webgl", { pixelRatio: window.devicePixelRatio || 1 });
         this.scene = this.program(FULL_VS, SCENE_FS, ["u_res", "u_time"]);
         this.glass = this.program(FULL_VS, GLASS_FS, ["u_scene", "u_res", "u_scale", "u_time", "u_rect", "u_par"]);
         this.shard = this.program(SHARD_VS, SHARD_FS, ["u_scene", "u_res", "u_css"]);
@@ -271,10 +271,9 @@ class GlassScene {
         const gl = this.gl;
         this.canvas.width = w;
         this.canvas.height = h;
-        gl.viewport(0, 0, w, h);
-        const vp = gl.getParameter(gl.VIEWPORT);
+        // w and h are points, rw and rh the pixels of the drawing buffer
         this.w = w; this.h = h;
-        this.rw = vp[2] || w; this.rh = vp[3] || h;
+        this.rw = gl.drawingBufferWidth; this.rh = gl.drawingBufferHeight;
         // The texture of the scene, the size of the drawing buffer
         if (this.tex) gl.deleteTexture(this.tex);
         this.tex = gl.createTexture();
@@ -316,7 +315,7 @@ class GlassScene {
         gl.uniform1f(this.scene.u.u_time, t);
         this.quadPass(this.scene);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, this.w, this.h);
+        gl.viewport(0, 0, this.rw, this.rh);
 
         // 2. The scene and the glass panels
         const rect = new Float32Array(PANELS * 4), par = new Float32Array(PANELS * 4);

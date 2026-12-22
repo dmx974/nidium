@@ -163,7 +163,7 @@ void main(void) {
     Reel.sky = {
         init(canvas) {
             this.canvas = canvas;
-            const gl = this.gl = canvas.getContext("webgl");
+            const gl = this.gl = canvas.getContext("webgl", { pixelRatio: window.devicePixelRatio || 1 });
             if (!gl) { Reel.log("no WebGL"); return; }
             const p = this.program = build(gl, VS, FS, "points");
             for (const n of ["u_t", "u_travel", "u_gal", "u_imp", "u_burst", "u_spin", "u_tilt", "u_zoom", "u_fade", "u_px", "u_rest", "u_shock", "u_scale", "u_shake", "u_dot"]) U[n] = gl.getUniformLocation(p, n);
@@ -202,8 +202,10 @@ void main(void) {
         resize(w, h) {
             if (!this.gl) return;
             if (this.canvas.width != w || this.canvas.height != h) { this.canvas.width = w; this.canvas.height = h; }
-            this.gl.viewport(0, 0, w, h);
-            this.w = w; this.h = h;
+            // The pixels of the drawing buffer, and how many a point has
+            this.w = this.gl.drawingBufferWidth; this.h = this.gl.drawingBufferHeight;
+            this.ratio = this.w / w;
+            this.gl.viewport(0, 0, this.w, this.h);
         },
         /* The whole sky at a time of the piece: u is the time since the start of chapter V */
         frame(t, visible, sh) {
@@ -212,7 +214,7 @@ void main(void) {
             if (!visible) { if (this.shown) { this.canvas.hide(); this.shown = false; } return; }
             if (!this.shown) { this.canvas.show(); this.shown = true; }
             if (this.start === undefined) this.start = Reel.scenes.find((s) => s.name == "SKY").start;
-            const u = t - this.start, k = Reel.k, w = this.w, h = this.h;
+            const u = t - this.start, k = Reel.k * this.ratio, w = this.w, h = this.h;
             const fade = smooth(u, 0.9, 2.8) * (1 - smooth(u, 26.6, 27.8));
             const imp = seg(u, IMPLODE, BURST), burst = seg(u, BURST, BURST + 2.3);
             const tilt = key(u, [5.4, 0.25], [9.5, 0.75, E.outCubic], [14.4, 1.12, E.inOutCubic]);

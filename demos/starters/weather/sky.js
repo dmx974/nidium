@@ -24,6 +24,7 @@ void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
 const SKY_FRAGMENT = `
 precision highp float;
 uniform vec2 u_res;
+uniform float u_ratio;      // pixels per point
 uniform float u_time, u_tod, u_cloud, u_rain, u_snow, u_storm, u_fog, u_flash, u_boltX;
 
 float hash(vec2 p) {
@@ -89,7 +90,7 @@ void main() {
     float clear = 1.0 - u_cloud * 0.92; clear *= clear;
 
     // Stars and moon
-    vec2 cell = floor(gl_FragCoord.xy / 3.0);
+    vec2 cell = floor(gl_FragCoord.xy / (3.0 * u_ratio));
     float h = hash(cell);
     float star = smoothstep(0.9965, 1.0, h) * (0.55 + 0.45 * sin(u_time * 2.2 + h * 60.0));
     col += star * night * clear * uv.y * vec3(1.0, 1.0, 0.92);
@@ -151,7 +152,7 @@ class Sky {
         this.canvas.top = 0;
         root.add(this.canvas);
         this.canvas.sendToBack();
-        const gl = this.gl = this.canvas.getContext("webgl");
+        const gl = this.gl = this.canvas.getContext("webgl", { pixelRatio: window.devicePixelRatio || 1 });
         this.prog = this.program(SKY_VERTEX, SKY_FRAGMENT);
         this.quad = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -177,7 +178,7 @@ class Sky {
         gl.linkProgram(p);
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.log("[skyline] link error: " + gl.getProgramInfoLog(p));
         const u = {};
-        for (const name of ["u_res", "u_time", "u_tod", "u_cloud", "u_rain", "u_snow", "u_storm", "u_fog", "u_flash", "u_boltX"]) {
+        for (const name of ["u_res", "u_ratio", "u_time", "u_tod", "u_cloud", "u_rain", "u_snow", "u_storm", "u_fog", "u_flash", "u_boltX"]) {
             u[name] = gl.getUniformLocation(p, name);
         }
         return { p, u, pos: gl.getAttribLocation(p, "a_pos") };
@@ -186,9 +187,10 @@ class Sky {
     resize(w, h) {
         this.canvas.width = w;
         this.canvas.height = h;
-        this.gl.viewport(0, 0, w, h);
-        const vp = this.gl.getParameter(this.gl.VIEWPORT);
-        this.res = [vp[2] || w, vp[3] || h];
+        // The pixels of the drawing buffer; w and h are points
+        this.res = [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight];
+        this.ratio = this.res[0] / w;
+        this.gl.viewport(0, 0, this.res[0], this.res[1]);
     }
 
     /* The weather to go to: a condition of SKY_CONDITIONS and the time of day (hours) */
@@ -220,6 +222,7 @@ class Sky {
         const gl = this.gl, u = this.prog.u, c = this.cur;
         gl.useProgram(this.prog.p);
         gl.uniform2f(u.u_res, this.res[0], this.res[1]);
+        gl.uniform1f(u.u_ratio, this.ratio);
         gl.uniform1f(u.u_time, t);
         gl.uniform1f(u.u_tod, c.tod);
         gl.uniform1f(u.u_cloud, c.cloud);

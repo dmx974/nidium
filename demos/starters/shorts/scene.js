@@ -14,6 +14,7 @@ const LOOP_FS = `
 precision highp float;
 uniform vec2 u_res;       // size of the clip, in pixels of the drawing buffer
 uniform vec2 u_origin;    // where the clip starts in the drawing buffer
+uniform float u_ratio;    // pixels of the drawing buffer per point
 uniform float u_time;
 uniform float u_scene;
 uniform float u_hue;
@@ -66,7 +67,7 @@ void main() {
             float d = abs(p.y - y);
             col += pal(fi * 0.12 + t * 0.02) * 0.018 / (d + 0.01) * (0.6 + 0.4 * sin(p.x * 13.0 + t + fi));
         }
-        vec2 g = floor(frag / 3.0);
+        vec2 g = floor(frag / (3.0 * u_ratio));
         col += vec3(step(0.997, fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453))) * smoothstep(-0.1, 0.4, p.y);
     } else if (u_scene < 4.5) {
         /* Cells */
@@ -112,7 +113,7 @@ class LoopScene {
         this.canvas.left = 0;
         this.canvas.top = 0;
         parent.add(this.canvas);
-        const gl = this.gl = this.canvas.getContext("webgl");
+        const gl = this.gl = this.canvas.getContext("webgl", { pixelRatio: window.devicePixelRatio || 1 });
 
         const prog = this.prog = gl.createProgram();
         for (const [type, src] of [[gl.VERTEX_SHADER, LOOP_VS], [gl.FRAGMENT_SHADER, LOOP_FS]]) {
@@ -129,7 +130,7 @@ class LoopScene {
             console.log("[loop] link: " + gl.getProgramInfoLog(prog));
         }
         this.u = {};
-        for (const n of ["u_res", "u_origin", "u_time", "u_scene", "u_hue"]) {
+        for (const n of ["u_res", "u_origin", "u_ratio", "u_time", "u_scene", "u_hue"]) {
             this.u[n] = gl.getUniformLocation(prog, n);
         }
         this.pos = gl.getAttribLocation(prog, "a_pos");
@@ -143,28 +144,27 @@ class LoopScene {
         const gl = this.gl;
         this.canvas.width = w;
         this.canvas.height = h;
-        gl.viewport(0, 0, w, h);
-        const vp = gl.getParameter(gl.VIEWPORT);
         this.w = w;
         this.h = h;
         /* Pixels of the drawing buffer per CSS pixel */
-        this.scale = (vp && vp[2] ? vp[2] : w) / w;
+        this.scale = gl.drawingBufferWidth / w;
     }
 
     /* clips : [{ top, scene, hue, time }], in CSS pixels */
     draw(clips) {
         const gl = this.gl, s = this.scale;
-        gl.viewport(0, 0, this.w, this.h);
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(this.prog);
+        gl.uniform1f(this.u.u_ratio, s);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
         gl.enableVertexAttribArray(this.pos);
         gl.vertexAttribPointer(this.pos, 2, gl.FLOAT, false, 0, 0);
         for (const c of clips) {
             /* The band of the clip : GL counts from the bottom */
             const y = this.h - c.top - this.h;
-            gl.viewport(0, y, this.w, this.h);
+            gl.viewport(0, y * s, this.w * s, this.h * s);
             gl.uniform2f(this.u.u_res, this.w * s, this.h * s);
             gl.uniform2f(this.u.u_origin, 0, y * s);
             gl.uniform1f(this.u.u_time, c.time);

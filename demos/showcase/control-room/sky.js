@@ -16,6 +16,7 @@ void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
 const SKY_FRAGMENT = `
 precision highp float;
 uniform vec2 u_res;
+uniform float u_ratio;      // pixels per point
 uniform float u_time;
 uniform vec3 u_ro, u_cu, u_cv, u_cw;
 uniform float u_fl;
@@ -180,8 +181,9 @@ void main() {
     col = pow(col, vec3(0.92, 0.97, 1.0));
     vec2 q = gl_FragCoord.xy / u_res;
     col *= 0.35 + 0.65 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.28);
-    col += (hash(vec3(gl_FragCoord.xy, u_time * 60.0)) - 0.5) * 0.025;
-    col *= 0.96 + 0.04 * sin(gl_FragCoord.y * 1.5708);
+    // (the grain and the lines of the screen have the size of a point, whatever the display has)
+    col += (hash(vec3(floor(gl_FragCoord.xy / u_ratio) + 0.5, u_time * 60.0)) - 0.5) * 0.025;
+    col *= 0.96 + 0.04 * sin(gl_FragCoord.y / u_ratio * 1.5708);
     gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -191,6 +193,7 @@ precision highp float;
 attribute vec3 a_dir;
 attribute vec4 a_rnd;   // speed, size, life, kind
 uniform vec2 u_res;
+uniform float u_ratio;      // pixels per point
 uniform vec3 u_ro, u_cu, u_cv, u_cw;
 uniform float u_fl;
 uniform vec3 u_boom;
@@ -218,7 +221,7 @@ void main() {
     vec2 s = vec2(dot(rel, u_cu), dot(rel, u_cv)) / z * u_fl;
     gl_Position = vec4(s.x * 2.0 * u_res.y / u_res.x, s.y * 2.0, 0.0, 1.0);
     float size = mix(mix(0.10, 0.32, a_rnd.y), mix(0.03, 0.07, a_rnd.y), spark);
-    gl_PointSize = clamp(size * u_res.y / z * (1.0 - 0.4 * age), 1.0, 48.0);
+    gl_PointSize = clamp(size * u_res.y / z * (1.0 - 0.4 * age), u_ratio, 48.0 * u_ratio);
 }
 `;
 
@@ -249,7 +252,7 @@ class Sky {
         this.canvas.left = 0;
         this.canvas.top = 0;
         parent.add(this.canvas);
-        const gl = this.gl = this.canvas.getContext("webgl");
+        const gl = this.gl = this.canvas.getContext("webgl", { pixelRatio: window.devicePixelRatio || 1 });
 
         this.sky = this.program(SKY_VERTEX, SKY_FRAGMENT);
         this.parts = this.program(PART_VERTEX, PART_FRAGMENT);
@@ -298,7 +301,7 @@ class Sky {
             console.log("[control-room] link error: " + gl.getProgramInfoLog(p));
         }
         const u = {};
-        for (const name of ["u_res", "u_time", "u_ro", "u_cu", "u_cv", "u_cw", "u_fl", "u_boom", "u_boomT"]) {
+        for (const name of ["u_res", "u_ratio", "u_time", "u_ro", "u_cu", "u_cv", "u_cw", "u_fl", "u_boom", "u_boomT"]) {
             u[name] = gl.getUniformLocation(p, name);
         }
         return { p, u, pos: gl.getAttribLocation(p, "a_pos"), dir: gl.getAttribLocation(p, "a_dir"),
@@ -310,9 +313,9 @@ class Sky {
         this.canvas.height = h;
         this.w = w;
         this.h = h;
-        this.gl.viewport(0, 0, w, h);
-        const vp = this.gl.getParameter(this.gl.VIEWPORT);
-        this.res = [vp[2] || w, vp[3] || h];
+        // The pixels of the drawing buffer; w and h are points
+        this.res = [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight];
+        this.gl.viewport(0, 0, this.res[0], this.res[1]);
     }
 
     // The camera at time t, with a shake of the given amplitude
@@ -367,6 +370,7 @@ class Sky {
         const set = (prog) => {
             const u = prog.u, f = (name, fn, ...v) => { if (u[name]) gl[fn](u[name], ...v); };
             f("u_res", "uniform2f", this.res[0], this.res[1]);
+            f("u_ratio", "uniform1f", this.res[0] / this.w);
             f("u_time", "uniform1f", t);
             f("u_ro", "uniform3f", cam.ro[0], cam.ro[1], cam.ro[2]);
             f("u_cu", "uniform3f", cam.cu[0], cam.cu[1], cam.cu[2]);
