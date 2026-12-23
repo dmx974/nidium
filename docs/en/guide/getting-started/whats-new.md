@@ -56,6 +56,9 @@ The components are described in [The UI kit](../ui/ui-kit.md) and [3D components
 ## NML 2 and dev mode
 
 - **NML 2 templates**: `{{ }}`, `:prop`, `@event`, `n-if`, `n-for`, `n-model`, and `ref` in `<layout>`. See [NML 2](../ui/nml2.md).
+- **Faster reactivity**: the bindings of a component, and of the rows of a `n-for`, are compiled together and given to the elements in one call. 10 000 elements that move, a store and components: 165 frames a second where there were 43. Nothing to change in an application.
+- **Tables in stores**: `table({ title: String, price: Number })` keeps rows by the thousand in native memory, filtered, searched, sorted and summed in C++. See [Tables](../ui/nml2.md#tables-rows-by-the-thousand).
+- **Templates and styles are type-checked**: `nidium check` tells `{{ user.nmae }}`, a style that doesn't exist, a prop of the wrong type or one that is missing, at its line.
 - **Single-file components**: `.nc` files with `defineProps()`, `defineEmits()`, `n-model`, and slots. See [NML 2](../ui/nml2.md).
 - **File imports & stores**: `import Card from "./card.nc"`, `.nss`, `.json`, and Pinia-style `defineStore()`. See [Importing files](../ui/nml2.md#importing-files).
 - **Dev mode**: `<dev>true</dev>` or `--dev` watches files and hot-reloads changes live with line-numbered markup errors. See [The dev mode](../ui/dev-mode.md).

@@ -69,15 +69,17 @@ An application measures itself (`shared/meter.js`), with the same code in every 
 
 ## Results
 
-2026-12-22, Windows 10, Core i7-13700KF, GeForce RTX 4090, a display of 2560 by 1440 at 164 Hz, one pixel per point. Chrome 159.0.8154.112. The median of three runs, each version alone on the machine; the frames per second of the three runs are within 3 % of each other. No other machine was measured: a slower GPU, or macOS, can give another order.
+2026-12-22, Windows 10, Core i7-13700KF, GeForce RTX 4090, a display of 2560 by 1440 at 164 Hz, one pixel per point. Chrome 159.0.8154.112. The median of three runs, each version alone on the machine; the frames per second of the three runs are within 6 % of each other. The nidium columns of the first table were measured again on 2026-12-23, after its reactivity was made faster; Chrome's, and the second table, are of the day before. No other machine was measured: a slower GPU, or macOS, can give another order.
 
 Frames per second:
 
 | Benchmark | NML + NSS | Reactive nidium | React on nidium | Vue on nidium | HTML + CSS, Chrome |
 |---|---|---|---|---|---|
-| `moving-elements` | **121.9** | 44.4 | 21.9 | 22.9 | 56.0 |
-| `control-wall` | **45.3** | 25.4 | 21.4 | 18.0 | 4.6 |
-| `sliding-panels` | **31.1** | 17.8 | 15.9 | 13.4 | 3.5 |
+| `moving-elements` | **165.3** | 165.0 | 24.3 | 25.0 | 56.0 |
+| `control-wall` | **77.9** | 56.5 | 23.4 | 20.0 | 4.6 |
+| `sliding-panels` | **54.7** | 40.6 | 17.8 | 14.8 | 3.5 |
+
+165 is what the display can show: the first two versions of `moving-elements` wait for it.
 
 The three others have one version for each engine:
 
@@ -105,7 +107,7 @@ The three others have one version for each engine:
 
 Where Chrome is ahead:
 
-- **Plain elements that move**: HTML without a framework is faster than reactive nidium, and than React and Vue on nidium. Only NML + NSS moved by hand is faster than it.
-- **The start**, but for the studio: 0.25 to 0.28 s for the dots, the console and the panels in Chrome, 0.26 to 0.40 s for NML + NSS, 0.5 to 1.3 s for the other versions. `audio` and `shop` start a little sooner in Chrome too.
+- **Plain elements that move**: HTML without a framework is faster than React and Vue on nidium, which go through the DOM of nidium. NML + NSS and reactive nidium are three times faster than it.
+- **The start**, but for the studio: 0.25 to 0.28 s for the dots, the console and the panels in Chrome, 0.27 to 0.37 s for NML + NSS, 0.3 to 0.58 s for reactive nidium, 0.51 to 0.73 s for React and Vue on nidium. `audio` and `shop` start a little sooner in Chrome too.
 - **The videos**: a tenth of the processor and half of the memory, and they are closer to each other while they play. nidium pays its seeks with several cores.
 - **The script** of an update is shorter in the HTML versions of the console, the panels and the shop. What makes Chrome slow there is what it does after: the shadows and the blur.
