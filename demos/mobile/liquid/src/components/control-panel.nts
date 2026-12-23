@@ -51,7 +51,7 @@
     tools: { position: "relative", flexDirection: "row", gap: 8 },
     panel: {
         position: "relative", flexDirection: "column", padding: 14, gap: 12, radius: 30,
-        backgroundColor: "rgba(12, 14, 20, 0.42)", border: "1 rgba(255, 255, 255, 0.13)",
+        backgroundColor: "rgba(12, 14, 20, 0.42)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.13)",
         backdropFilter: "blur(26px) saturate(160%)",
         shadowBlur: 30, shadowColor: "rgba(0, 0, 0, 0.35)", shadowOffsetY: 10
     },

@@ -28,8 +28,8 @@
     bar: { flexDirection: "row", alignItems: "center", gap: 6, height: 48, marginRight: 12 },
     title: { flexGrow: 1, flexShrink: 1, height: 44, paddingLeft: 11, justifyContent: "center", radius: 13,
              backgroundColor: "rgba(12, 12, 20, 0.6)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
-    name: { fontSize: 15, fontWeight: 800, color: "#f1edfa", height: 19, whiteSpace: "nowrap" },
-    style: { fontSize: 11, color: "#8f8ba8", height: 14, whiteSpace: "nowrap" },
+    name: { fontSize: 15, fontWeight: 800, color: "#f1edfa", height: 19 },
+    style: { fontSize: 11, color: "#8f8ba8", height: 14 },
     beats: { flexDirection: "row", gap: 5, height: 4, marginTop: 4 },
     beat: { width: 8, height: 4, radius: 2 }
 </style>

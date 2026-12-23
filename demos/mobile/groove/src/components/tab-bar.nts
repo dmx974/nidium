@@ -6,10 +6,10 @@
 </template>
 
 <script setup lang="ts">
-    import { useGroove } from "../store.ts";
+    import { useGroove, type Tab } from "../store.ts";
 
     const store = useGroove();
-    const tabs = [
+    const tabs: { id: Tab; label: string }[] = [
         { id: "steps", label: "Steps" }, { id: "pads", label: "Pads" }, { id: "keys", label: "Keys" },
         { id: "sound", label: "Sound" }, { id: "fx", label: "FX" }, { id: "mix", label: "Mix" }
     ];

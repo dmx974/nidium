@@ -14,7 +14,7 @@
 <style>
     button: {
         width: 44, height: 44, radius: 22, alignItems: "center", justifyContent: "center",
-        backdropFilter: "blur(18px) saturate(150%)", border: "1 rgba(255, 255, 255, 0.14)", cursor: "pointer"
+        backdropFilter: "blur(18px) saturate(150%)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)", cursor: "pointer"
     },
     ":host": { width: 44, height: 44 }
 </style>
