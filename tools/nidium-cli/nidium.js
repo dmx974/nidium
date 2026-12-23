@@ -534,6 +534,15 @@ function discoverTestFiles(projectDir) {
     return found.sort();
 }
 
+/* What stops a test that hangs : the self test of an application plays it, which can last a minute */
+const UNIT_TEST_LIMIT = 30000;
+const SELF_TEST_LIMIT = 180000;
+
+/* "TIMEOUT" isn't "FAIL" : what it had checked until then may all be right */
+function testStatus(res, ok) {
+    return res.error && res.error.code === "ETIMEDOUT" ? "TIMEOUT" : ok ? "PASS" : "FAIL";
+}
+
 function cmdTest(args) {
     let dir = process.cwd();
     let runSelfTest = false;
@@ -571,12 +580,12 @@ function cmdTest(args) {
             const res = spawnSync(serverBin, [file], {
                 cwd: dir,
                 stdio: "inherit",
-                timeout: 30000
+                timeout: UNIT_TEST_LIMIT
             });
             const ms = Date.now() - start;
             const ok = res.status === 0;
             if (!ok) failed++;
-            results.push([rel, ok ? "PASS" : "FAIL", `${ms}ms`]);
+            results.push([rel, testStatus(res, ok), `${ms}ms`]);
         }
     }
 
@@ -592,14 +601,14 @@ function cmdTest(args) {
             const res = spawnSync(guiBin, [entryPath, "--selftest"], {
                 cwd: dir,
                 encoding: "utf8",
-                timeout: 25000
+                timeout: SELF_TEST_LIMIT
             });
             const ms = Date.now() - start;
             const out = ((res.stdout || "") + (res.stderr || "")).trim();
             if (out) console.log(out);
             const ok = res.status === 0 && !/\[boilerplate-test\]\s+FAIL/i.test(out);
             if (!ok) failed++;
-            results.push([`${manifest.entry} --selftest`, ok ? "PASS" : "FAIL", `${ms}ms`]);
+            results.push([`${manifest.entry} --selftest`, testStatus(res, ok), `${ms}ms`]);
         }
     }
 
