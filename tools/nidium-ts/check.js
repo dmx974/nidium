@@ -19,9 +19,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { performance } = require("node:perf_hooks");
 
+const { writeTemplate, propsOf } = require("./templates.js");
+
 const TOOL_DIR = __dirname;
 const REPO_ROOT = path.resolve(TOOL_DIR, "..", "..");
 const NIDIUM_DTS = path.join(REPO_ROOT, "types", "nidium.d.ts");
+const TEMPLATE_DTS = path.join(TOOL_DIR, "template.d.ts");
 const BASE_TSCONFIG = path.join(REPO_ROOT, "tsconfig.base.json");
 
 const IGNORED_DIRS = new Set([
@@ -63,6 +66,7 @@ function parseArgs(argv) {
         targets: [],
         json: false,
         watch: false,
+        templates: true,
         color: process.stdout.isTTY && !process.env.NO_COLOR,
         help: false
     };
@@ -73,6 +77,8 @@ function parseArgs(argv) {
             opts.color = false;
         } else if (arg === "--watch" || arg === "-w") {
             opts.watch = true;
+        } else if (arg === "--no-templates") {
+            opts.templates = false;
         } else if (arg === "--no-color") {
             opts.color = false;
         } else if (arg === "--color") {
@@ -105,6 +111,7 @@ function printHelp() {
             "Options:",
             "  --json       Output machine-readable JSON diagnostics",
             "  --watch, -w  Watch for file changes and re-check",
+            "  --no-templates  Only check the scripts, not the templates nor the styles",
             "  --no-color   Disable ANSI colors",
             "  --help, -h   Show this help message",
             ""
@@ -426,8 +433,45 @@ function pruneStaleCache(cacheTsDir, validKeys) {
 // Diagnostic Parsing & Path Remapping
 // ---------------------------------------------------------------------------
 
-function parseDiagnostics(output, cwd, extractedMap) {
+/* The parameters of a function a template gives (@change="(value) => ...") have the types of nothing */
+const NOT_OF_TEMPLATES = new Set(["TS7006", "TS7031", "TS7019"]);
+
+function displayName(file) {
+    const relative = path.relative(process.cwd(), file);
+
+    return toPosix(relative && !relative.startsWith("..") ? relative : file);
+}
+
+/*
+    The components a template can use, by their tag: the name of a file of the project. Two files that have the same
+    name (one per page) aren't told apart here: what they are given isn't checked.
+*/
+function componentsOf(scripts) {
+    const byTag = new Map();
+
+    for (const { file, code, ext } of scripts) {
+        const tag = path.basename(file, ext).toLowerCase();
+
+        if (ext === ".nts") byTag.set(tag, byTag.has(tag) ? null : { file, props: propsOf(code) });
+    }
+
+    return (user) => {
+        const found = new Map();
+
+        for (const [tag, component] of byTag) {
+            if (component) {
+                const from = toPosix(path.relative(path.dirname(user), component.file));
+                found.set(tag, { from: from.startsWith(".") ? from : "./" + from, props: component.props });
+            }
+        }
+        return found;
+    };
+}
+
+/* { diagnostics, hidden }: what is told, and how many were left out (they are about the code templates.js wrote) */
+function parseDiagnostics(output, cwd, extractedMap, placesMap) {
     const diagnostics = [];
+    let hidden = 0, last = null;
     const lines = output.split(/\r?\n/);
 
     // Matches both:
@@ -455,7 +499,7 @@ function parseDiagnostics(output, cwd, extractedMap) {
             message = m[6];
         } else if (/^\s+/.test(rawLine) && diagnostics.length > 0) {
             // Indented continuation line of previous diagnostic
-            diagnostics[diagnostics.length - 1].message += "\n" + rawLine.trim();
+            if (last) last.message += "\n" + rawLine.trim();
             continue;
         } else {
             continue;
@@ -463,19 +507,37 @@ function parseDiagnostics(output, cwd, extractedMap) {
 
         const absFile = path.isAbsolute(fileRaw) ? path.resolve(fileRaw) : path.resolve(cwd, fileRaw);
         const mappedAbs = extractedMap.get(normalizeKey(absFile)) || absFile;
-        const displayRel = path.relative(process.cwd(), mappedAbs);
-        const displayFile = toPosix(displayRel && !displayRel.startsWith("..") ? displayRel : mappedAbs);
+        const template = placesMap.get(normalizeKey(absFile));
+        let line = parseInt(lineStr, 10), col = parseInt(colStr, 10);
 
-        diagnostics.push({
-            file: displayFile,
-            line: parseInt(lineStr, 10),
-            col: parseInt(colStr, 10),
-            code,
-            message
-        });
+        if (template && line >= template.from) {
+            const at = line - template.from, place = template.places[at];
+
+            if (NOT_OF_TEMPLATES.has(code)) {
+                hidden++;
+                last = null;
+                continue;
+            }
+            if (place) {
+                line = place.line;
+                col  = place.col + col - 1;
+            } else {
+                /*
+                    About what templates.js wrote around the expressions: told where the closest one is. Never left
+                    out : the compiler checks no type of the project while one file has a syntax it can't read
+                */
+                const near = template.places.slice(0, at).reverse().find(Boolean) || template.places.find(Boolean) || { line: 1, col: 1 };
+
+                line = near.line;
+                col  = near.col;
+            }
+        }
+
+        last = { file: displayName(mappedAbs), line, col, code, message };
+        diagnostics.push(last);
     }
 
-    return diagnostics;
+    return { diagnostics, hidden };
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +571,8 @@ function runCheck(opts) {
     const cacheDir = path.join(rootDir, ".nidium-cache");
     const cacheTsDir = path.join(cacheDir, "ts");
     const extractedMap = new Map(); // normalized extracted .ts -> original .nts/.nml
+    const placesMap = new Map();    // normalized extracted .ts -> { from, places } of its template (templates.js)
+    const problems = [];
     const extractedFiles = [];
     const validCacheKeys = new Set();
     const scripts = [];
@@ -522,17 +586,25 @@ function runCheck(opts) {
         }
         const ext = path.extname(sfcFile).toLowerCase();
         const extracted = extractTypeScriptFromMarkup(source, ext);
-        if (extracted !== null) scripts.push({ file: sfcFile, code: extracted });
+        if (extracted !== null) scripts.push({ file: sfcFile, code: extracted, source, ext });
     }
 
     const mirrored = mirrorRoot(rootDir, scripts);
 
-    for (const { file, code } of scripts) {
+    const components = componentsOf(scripts);
+
+    for (const { file, code, source, ext } of scripts) {
         // Mirror directory structure under .nidium-cache/ts/<rel>.ts
         const outPath = path.join(cacheTsDir, path.relative(mirrored, file) + ".ts");
-        writeFileIfChanged(outPath, code);
-
         const normOut = normalizeKey(outPath);
+        const template = opts.templates ? writeTemplate(source, ext, code, components(file)) : { lines: [], places: [], problems: [] };
+
+        writeFileIfChanged(outPath, code + template.lines.join("\n") + "\n");
+        placesMap.set(normOut, { from: code.split("\n").length, places: template.places });
+        for (const { line, col, message } of template.problems) {
+            problems.push({ file, line, col, code: "NIDIUM", message });
+        }
+
         validCacheKeys.add(normOut);
         extractedMap.set(normOut, file);
         extractedFiles.push(outPath);
@@ -542,7 +614,7 @@ function runCheck(opts) {
 
     const allFiles = [];
     if (fs.existsSync(NIDIUM_DTS)) {
-        allFiles.push(NIDIUM_DTS);
+        allFiles.push(NIDIUM_DTS, TEMPLATE_DTS);
     }
     for (const f of tsFiles) allFiles.push(f);
     for (const f of extractedFiles) allFiles.push(f);
@@ -636,10 +708,14 @@ function runCheck(opts) {
 
     const elapsedMs = Math.round(performance.now() - t0);
     const combinedOutput = [res.stdout || "", res.stderr || ""].filter(Boolean).join("\n");
-    const diagnostics = parseDiagnostics(combinedOutput, rootDir, extractedMap);
+    const { diagnostics, hidden } = parseDiagnostics(combinedOutput, rootDir, extractedMap, placesMap);
+
+    for (const problem of problems) {
+        diagnostics.push({ ...problem, file: displayName(problem.file) });
+    }
 
     // If compiler exited non-zero but no structured diagnostics were parsed, report raw stderr/stdout
-    if (res.status !== 0 && diagnostics.length === 0 && combinedOutput.trim()) {
+    if (res.status !== 0 && diagnostics.length === 0 && !hidden && combinedOutput.trim()) {
         diagnostics.push({
             file: "",
             line: 0,
@@ -649,7 +725,7 @@ function runCheck(opts) {
         });
     }
 
-    const ok = res.status === 0 && diagnostics.length === 0;
+    const ok = (res.status === 0 || hidden > 0) && diagnostics.length === 0;
     const errorCount = diagnostics.length;
 
     if (opts.json) {

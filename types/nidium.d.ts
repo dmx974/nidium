@@ -2061,11 +2061,21 @@ interface NidiumPropOption<T = any> {
     required?: boolean;
 }
 
+/** What a prop is, from how it's declared: Number, { type: Number, default: 1 }. Lists and objects are any */
+type NidiumPropType<P> =
+    P extends { type: infer C } ? NidiumPropType<C> :
+    P extends NumberConstructor ? number :
+    P extends StringConstructor ? string :
+    P extends BooleanConstructor ? boolean :
+    P extends ArrayConstructor ? any[] :
+    P extends FunctionConstructor ? (...args: any[]) => any :
+    any;
+
 type NidiumPropsSpec = string[] | Record<string, NidiumPropConstructor | NidiumPropConstructor[] | NidiumPropOption>;
 
 declare function defineProps<T extends Record<string, any> = Record<string, any>>(): Readonly<T>;
 declare function defineProps<const T extends readonly string[]>(props: T): Readonly<Record<T[number], any>>;
-declare function defineProps<T extends Record<string, any>>(props: T): Readonly<{ [K in keyof T]: any }>;
+declare function defineProps<T extends Record<string, any>>(props: T): { readonly [K in keyof T]: NidiumPropType<T[K]> };
 
 declare function defineEmits<T extends readonly string[]>(events?: T): (event: T[number], ...args: any[]) => void;
 declare function defineEmits<T extends (...args: any[]) => void>(): T;
