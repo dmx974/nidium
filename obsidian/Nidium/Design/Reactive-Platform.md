@@ -28,6 +28,28 @@ nidium rebuilds what the browser became in 30 years, without its legacy: no DOM 
 
 The signal algorithm itself is already ~ns in JS (alien-signals): moving it to C++ is not the gain by itself. The gain is that the sinks (element properties, styles, text, list children) are native, so a change goes from the signal to the pixels without entering JS, and that every step after it is incremental.
 
+## Gate R0: what was measured (2026-12-23, Windows, with the JIT)
+
+| | JS | Through C++ |
+|---|---|---|
+| `ref.value` read | 6–7 ns | 18 ns (native accessor) |
+| a property set | — | 25 ns (native setter), 150 ns (`el.style.x = v`) |
+| a number compared and written in memory both sides share | 2 ns | — |
+
+**Decision: the graph of the signals stays in JS, and what is native is given many things at once.** Under a JIT a native graph would be read three times slower than the one in JS, and two thirds of the script time of a heavy frame were already natives called one by one. Without a JIT (iOS) the graph in JS costs more: a native one is worth another measure there, once what is below is done.
+
+Done on 2026-12-23: signals that cost four times less, the bindings of a component and of the rows of a `n-for` compiled together (`Blocks.js`), the boxes given in one call (`Canvas.applyBoxes()`), moves without a layout, vertices written by several threads, stores that copy nothing while nobody asks, tables in C++ (`table()` of `Store`), templates and styles checked with the types of their script. The user changes nothing in their code for any of it but the tables. [The results](../../../benchmarks/README.md#results).
+
+What a frame of the reactive wall still costs, in ms: JS 5.9, layout 1.3, list of what shows 3.7, composition 0.9, drawing 4.4, flush 1.5. Where the next factor is, in this order:
+
+1. **The list of what shows (`layerize()`) is only made again where something changed.** 3.7 ms, whatever moved.
+2. **Moves and texts by the batch**, as the boxes: `left`, `top` and the text of a node are still one native call each.
+3. **Pure expressions as a native program over the columns of a list**: `{{ row.price }}`, `row.on ? a : b`. A row that changes then costs no JS. It's what iOS needs most.
+4. **The vertices of what didn't move stay in the GPU**, by chunks.
+5. **The drawing in a thread of its own**, from a list the main thread doesn't touch: the frame is then the longest of the two halves, not their sum. Last, since it changes who owns the graphics context.
+
+Compiling TypeScript, NSS and NML ahead was measured too: 16 ms at most of the start of Tern (300 ms), 3 ms of the boilerplate. Its use is to tell the mistakes before the application runs, which `nidium check` and `nidium build` do, not speed.
+
 ## 1. Reactive core (native signals)
 
 A graph in C++ (`Core/Reactive`): `State`, `Computed`, `Effect` nodes, push-pull with coloring (clean / check / dirty), glitch free, lazy computeds, batched writes. Same semantics as the TC39 Signals proposal and alien-signals, so a port of their test suites checks it.
