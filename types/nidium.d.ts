@@ -2693,6 +2693,67 @@ declare module "Store" {
         [K in keyof T]: T[K] extends (...args: any[]) => any ? never : NidiumWritableComputedRef<T[K]>;
     };
 
+    // Tables: rows by the thousand, kept by columns in native memory (src/Embed/lib/Table.js)
+    export type TableType = NumberConstructor | StringConstructor | BooleanConstructor
+        | "number" | "double" | "float" | "int" | "boolean" | "bool" | "string" | "text";
+    export type TableTypes = Record<string, TableType>;
+    export type TableValue<T> = T extends StringConstructor | "string" | "text" ? string
+        : T extends BooleanConstructor | "boolean" | "bool" ? boolean : number;
+    export type TableRow<T extends TableTypes> = { -readonly [K in keyof T]: TableValue<T[K]> } & {
+        /** Its place in the table, -1 once it was removed */
+        readonly $index: number;
+        remove(): void;
+    };
+    export type TableInput<T extends TableTypes> =
+        | { [K in keyof T]?: TableValue<T[K]> | null }[]
+        | { [K in keyof T]?: ArrayLike<TableValue<T[K]>> };
+    type TableNumbers<T extends TableTypes> = { [K in keyof T]: TableValue<T[K]> extends string ? never : K }[keyof T] & string;
+
+    export interface TableTests<V> {
+        is?: V | null;
+        not?: V | null;
+        min?: V | null;
+        max?: V | null;
+        above?: V | null;
+        below?: V | null;
+        /** Texts only, whatever the case. An empty one asks nothing */
+        contains?: string | null;
+        startsWith?: string | null;
+    }
+
+    export interface TableQuery<T extends TableTypes> {
+        where?: { [K in keyof T]?: TableValue<T[K]> | TableTests<TableValue<T[K]>> | null };
+        /** "price", or "-price" from the greatest */
+        sort?: (keyof T & string) | `-${keyof T & string}` | "" | null;
+    }
+
+    export interface TableRows<T extends TableTypes> extends Iterable<TableRow<T>> {
+        readonly length: number;
+        /** The $index of each row */
+        readonly rows: Uint32Array;
+        at(index: number): TableRow<T> | undefined;
+        slice(from?: number, to?: number): TableRow<T>[];
+        map<R>(fn: (row: TableRow<T>, index: number) => R): R[];
+        sum(column: TableNumbers<T>): number;
+        min(column: TableNumbers<T>): number;
+        max(column: TableNumbers<T>): number;
+        average(column: TableNumbers<T>): number;
+    }
+
+    export interface Table<T extends TableTypes> extends TableRows<T> {
+        add(row: { [K in keyof T]?: TableValue<T[K]> | null }): TableRow<T>;
+        add(rows: TableInput<T>): this;
+        load(rows: TableInput<T>): this;
+        remove(rows: TableRow<T> | TableRow<T>[] | TableRows<T>): void;
+        clear(): void;
+        /** The numbers of a column. Say changed(column) after writing in it */
+        column(name: TableNumbers<T>): Float64Array | Float32Array | Int32Array | Uint8Array;
+        changed(name: TableNumbers<T>): void;
+        view(query?: TableQuery<T> | (() => TableQuery<T>)): TableRows<T>;
+    }
+
+    export function table<const T extends TableTypes>(types: T, rows?: TableInput<T>): Table<T>;
+
     export function useDB(db: DB): void;
     export function all(): Map<string, StoreBase<any>>;
     export function get<T = any>(id: string): T | undefined;

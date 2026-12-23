@@ -429,6 +429,56 @@ For devtools: `Store.all()` (a `Map` of the stores by id), `Store.snapshot()` (a
 
 The example is `demos/basics/store`: two components share a cart that is saved between two runs.
 
+### Tables: rows by the thousand
+
+An array of objects is right for a cart. For what an application has a lot of (products, tracks, messages), a store can have a table: its rows are kept by columns in native memory, and are filtered, searched, sorted and summed in C++ on several threads.
+
+```js
+const { defineStore, table } = require("Store");
+
+const useShop = defineStore("shop", {
+    state: () => ({
+        products: table({ title: String, price: Number, stock: "int", sold: Boolean }),
+        search: "",
+        most: null
+    }),
+    getters: {
+        found: (state) => state.products.view(() => ({
+            where: { title: { contains: state.search }, price: { max: state.most } },
+            sort: "-price"
+        }))
+    }
+});
+```
+
+```xml
+<ui-input n-model="shop.search"></ui-input>
+<span>{{ shop.found.length }} products, {{ shop.found.sum("stock") }} in stock</span>
+<section n-for="product in shop.found.slice(0, 50)" :key="product.$index">{{ product.title }}</section>
+```
+
+- The types are `Number`, `String`, `Boolean`, `"float"` and `"int"`. A cell that isn't given is `0`, `""` or `false`.
+- `table.add(row)` gives the row it made, `table.add([row...])` adds them all. `table.load(rows)` replaces everything. Both take columns too, which is faster: `add({ title: [...], price: aFloat64Array })`.
+- A row is an object: `row.price`, `row.price = 3`, `row.$index` (its place), `row.remove()`. `table.at(i)`, `for (const row of table)`, `table.slice(from, to)`.
+- A view is the rows that match, in order: `view.length`, `view.at(i)`, `view.slice(from, to)`, `view.rows` (the places, a `Uint32Array`), `sum()`, `min()`, `max()`, `average()` of a column.
+- `where` takes a value, or tests that are all true: `is`, `not`, `min`, `max`, `above`, `below`, `contains`, `startsWith`. The last two don't look at the case. A test whose value is `undefined`, `null`, or an empty text to look for asks nothing.
+- `sort` is a column, `"-price"` from the greatest. Rows that are equal keep the order of the table.
+- Only what reads what changed runs again: a row is followed as one thing, a view is worked out again when a column it asks something of changed, or a value its function read, and never for another column.
+- `table.column("price")` is the typed array of a column of numbers. Write what you want in it, then call `table.changed("price")`.
+- `persist` saves a table with its store, and `$subscribe()` is told of its changes.
+
+The time of one question on a million rows, in milliseconds (Windows, 24 threads, 2026-12-23). The third column has no JIT, as on iOS:
+
+| | Array of objects | Table | Table, no JIT |
+|---|---|---|---|
+| `price < 100` | 7.1 | 0.6 | 0.7 |
+| search in the titles | 31.7 | 2.6 | 3.1 |
+| sort by price | 252 | 24 | 24 |
+| sort by title | 436 | 133 | 129 |
+| sum of a column | 6.1 | 0.3 | 0.3 |
+
+The order of a column is kept until the column changes, so a search over a sorted table takes 3 to 4 ms at each key typed. Filling the table with a million objects takes 250 ms.
+
 ## With NML 1 and NSS
 
 - A level of the tree is created by the templates when it has a directive (`{{ }}`, `:`, `@`, `n-`, `ref`) or a `<script setup>` or an NML 2 component, and everything under it too. Any other level is created as before: an NML 1 application doesn't go through the templates.

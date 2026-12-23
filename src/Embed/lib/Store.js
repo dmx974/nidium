@@ -61,8 +61,12 @@
 */
 
 const R = require("Reactive");
+const { table, Table } = require("Table");
 
 const Store = module.exports = {};
+
+/* Rows by the thousand, in native memory : see Table.js */
+Store.table = table;
 
 const s_Stores = new Map();         /* id -> store */
 const s_Defined = new Map();        /* id -> useStore */
@@ -321,7 +325,8 @@ function createStore(id, options) {
             if (saved && typeof saved == "object") {
                 for (const k of keys) {
                     if (k in saved && (!persist.paths || persist.paths.indexOf(k) >= 0)) {
-                        write(k, saved[k]);
+                        const now = R.untrack(() => read(k));
+                        if (now instanceof Table) now.load(saved[k]); else write(k, saved[k]);
                     }
                 }
             }

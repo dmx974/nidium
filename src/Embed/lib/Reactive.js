@@ -797,7 +797,9 @@ function traverse(value, seen = new Set()) {
 
     seen.add(value);
 
-    if (isRef(value)) {
+    if (value[FOLLOW]) {
+        value[FOLLOW]();
+    } else if (isRef(value)) {
         traverse(value.value, seen);
     } else if (Array.isArray(value)) {
         for (const item of value) {
@@ -854,6 +856,8 @@ const s_Proxies  = new WeakMap();
 const IS_REACTIVE = Symbol("reactive");
 const RAW         = Symbol("raw");
 const HANDLER     = Symbol("handler");
+/* The method of an object that knows what follows all of it (a table) : not gone through key by key */
+const FOLLOW      = Symbol("follow");
 
 const s_Has = Object.prototype.hasOwnProperty;
 
@@ -1267,6 +1271,7 @@ module.exports = {
     effect:      (fn) => scoped(effect(fn)),
     untrack, batch, nextTick, effectScope,
     _follow: follow, _followAlone: followAlone, _Block: Block, _Alias: Alias, _prop: prop, _trackAll: trackAll, _wrap: wrap, _recordClass: recordClass, _Ref: Ref,
+    _IS_REACTIVE: IS_REACTIVE, _FOLLOW: FOLLOW, _isFollowing: () => s_Active !== null,
     /* fn is called when the scope that runs now is stopped (nothing without one) */
     onScopeDispose: scoped,
     signal:      ref,

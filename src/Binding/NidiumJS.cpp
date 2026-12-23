@@ -43,6 +43,7 @@
 
 #include "Binding/JSStylo.h"
 #include "Binding/JSThread.h"
+#include "Binding/JSDataTable.h"
 #include "Binding/JSStyleNode.h"
 #include "Binding/JSVM.h"
 #include "Binding/JSSocket.h"
@@ -1053,6 +1054,7 @@ void NidiumJS::loadGlobalObjects()
 #endif
     JSDB::RegisterObject(m_Cx);
     JSStyleNode::RegisterObject(m_Cx);
+    JSDataTable::RegisterObject(m_Cx);
     JSStylo::RegisterObject(m_Cx);
     JSOS::RegisterObject(m_Cx);
     JSVM::RegisterObject(m_Cx);

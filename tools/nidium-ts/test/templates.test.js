@@ -99,6 +99,23 @@ test("what is wrong is told, where it is", () => {
     assert.equal(report.ok, false);
 });
 
+test("the rows of a table have the types of its columns", () => {
+    const script = `
+    import { defineStore, table } from "Store";
+    const useShop = defineStore("shop", {
+        state: () => ({ products: table({ title: String, price: Number, stock: "int", sold: Boolean }), search: "" }),
+        getters: { found: (state) => state.products.view(() => ({ where: { title: { contains: state.search } }, sort: "-price" })) }
+    });
+    const shop = useShop();
+    shop.products.add({ title: "Lamp", price: 3 }).sold = true;`;
+    const template = (row) => component(`<section n-for="p in shop.found" :key="p.$index">{{ ${row} }}</section>`, script);
+
+    assert.deepEqual(check({ "a-b.nts": template("p.title.trim() + p.price.toFixed(2) + shop.products.sum('stock')") }).told, []);
+    assert.deepEqual(check({ "a-b.nts": template("p.titel") }).told, ["a-b.nts:2:55 TS2551"]);
+    assert.deepEqual(check({ "a-b.nts": template("shop.products.sum('title')") }).told, ["a-b.nts:2:71 TS2345"]);
+    assert.deepEqual(check({ "a-b.nts": component("<span>x</span>", script.replace('"-price"', '"-prize"')) }).told.length, 1);
+});
+
 test("a script with a mistake is told with or without the templates", () => {
     const files = { "a-b.nts": component("<span>{{ nmae }}</span>", "    const name: number = \"a\";") };
 

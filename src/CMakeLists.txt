@@ -81,6 +81,7 @@ target_link_libraries(nidiumdsp PRIVATE nidium-options)
 
 set(core_sources
     Binding/JSStylo.cpp
+    Binding/JSDataTable.cpp
     Binding/JSStyleNode.cpp
     Binding/JSThread.cpp
     Binding/JSVM.cpp
@@ -116,6 +117,7 @@ set(core_sources
     Core/Context.cpp
     Core/CacheFiles.cpp
     Core/DB.cpp
+    Core/DataTable.cpp
     Core/Messages.cpp
     Core/Parallel.cpp
     Core/Path.cpp

@@ -178,6 +178,7 @@ if (args["file"]) {
             'HotReload.js',
             'Imports.js',
             'Store.js',
+            'Table.js',
             'Paragraph.js',
             'Box.js',
             'BackgroundEffect.js',

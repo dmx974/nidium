@@ -29,6 +29,7 @@ add_executable(libnidiumcore-unittests
 
     nidiumjs.cpp
     codecache.cpp
+    datatable.cpp
     jshttpserver.cpp
     jssocket.cpp
     jsutils.cpp)
