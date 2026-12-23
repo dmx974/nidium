@@ -282,7 +282,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-22): the 246 server tests and the 964 frontend ones (63 suites) all
+Expected on Windows (release, OpenGL, 2026-12-23): the 246 server tests and the 980 frontend ones (65 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -320,6 +320,8 @@ The tests of `JS/JS_modules.js` need the `/http/module-*.js` routes of the tests
 `HTTP/HTTPClient.js` its `/http/method` route: restart (or rebuild the Docker
 image of) one started before they were added.
 
+`--part=2/4` runs the second quarter of the tests of what is chosen: a long suite (`UIKit.js`) in several processes.
+
 An asynchronous test that can stop at several places tells the runner how far it went (`Tests.step("the client
 is connected")`): the message of its timeout then has the steps it reached with their times (`Timeout reached
 after: the server has a client +2 ms, ...`), and none when nothing happened at all. It's how a failure only a
@@ -351,7 +353,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (178 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (195 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -456,6 +458,11 @@ Other tools:
   `end()` (`__nidium__.profile.enabled` tells if anything is timed): `src/Embed/dom/profile.js` does it for
   what the DOM does (the rules an element matches, the styles computed, the boxes, the text, the paint...),
   by wrapping the methods of `StyleEngine` and `Display` when the profile is on, and only then.
+- `NIDIUM_NATIVE_SAMPLES=<seconds>[,<first>]` (Windows, since 2026-12-23) says where the main thread is, a thousand
+  times a second: the functions of nidium and of its libraries by their time, on stderr. It's what the table of the
+  natives doesn't tell: what a frame spends out of any native.
+- `NIDIUM_VERIFY_LAYOUT=1` lays everything out again at each frame and says on stderr what isn't where the
+  incremental layout left it (`Graphics/YogaMove.h`): run `Layout.js` and an application with it after a change there.
 - `NIDIUM_V8_FLAGS` gives V8 any of its flags (see the V8 section). `-DNIDIUM_JS_PERF=ON`, which built SpiderMonkey
   so that `perf` could name the JS it compiled, is still declared and does nothing: what V8 has for that isn't wired.
 
@@ -477,6 +484,15 @@ Other tools:
   The list of the messages that wait is linked both ways, and each target has the chain of its own
   (`SharedMessages::Chain`, under the lock of the list): an object that goes takes its messages out without
   going through the ones of the others.
+  `Core::Parallel` (since 2026-12-23) cuts the long lists of a frame between a few threads that are kept
+  (`Parallel::Run(parts, work)` returns once all is done; `NIDIUM_FRAME_THREADS=<n>`, half of the cores and 6 at most
+  otherwise): the vertices of the boxes, the columns of a table. No JS, OpenGL nor shared writes in a part.
+  `Core::DataTable` (since 2026-12-23) is rows kept by columns: `query()` filters, searches and sorts them on these
+  threads, `summary()` sums them, the order of a column is kept until it changes. `Binding/JSDataTable` gives it to JS
+  as `DataTable` (the numbers are typed arrays both sides have, a write crosses nothing), and `src/Embed/lib/Table.js`
+  makes of it the `table()` of the `Store` module: rows that are objects, views that are signals
+  (`docs/en/guide/ui/nml2.md` has it, with its times). Tests: `DataTable.*` (what the threads give is what a loop
+  does), `tests/jsunittest/Table.js`.
 - `src/Style`: a style engine that is C++ and the standard library only, and knows nothing of the DOM of
   nidium (what is native must be useful to an application that doesn't use the DOM, and the DOM be one user
   of it). What is there: `Style::Node`, a node of a tree with a name, an id,
@@ -666,6 +682,11 @@ Other tools:
   that keeps it over everything it covers. A canvas with an effect, a transformation or its own OpenGL program
   ends the batch. Not in it, painted by Skia as before: a `BoxStyle` whose borders differ, a box that is
   translucent and draws several things, a transformed one. `NIDIUM_NO_BOX_BATCH=1` draws every box so, to compare.
+  The vertices are written by several threads straight in the memory of the GPU (since 2026-12-23,
+  `NIDIUM_NO_DIRECT_VERTICES=1` to compare). `[redraw] MISMATCH` lines of one or two pixels off by 1 of 255 are how the
+  shader rounds in a part of the window, not a forgotten part.
+  The boxes a script changed are given in one call (`Canvas.applyBoxes()`), and a canvas out of the flow whose
+  `left` or `top` alone changed is moved without a layout (`Graphics/YogaMove`: `MoveNode()`).
   A 2D canvas with `ownSurface = false` (every element of the framework but `<canvas>`) has no surface: its
   `SkiaContext` records what is drawn (`CreateRecording()`), and the frame draws the record on the window
   (`composePicture()`), clipped to the size the surface would have. Repainting it costs no render pass, and it has no
@@ -1358,7 +1379,8 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux), lo
   as space to spare, and nothing shrank at all (a name with `flex-shrink: 20` before a search field with a
   `min-width`: the name came back whole and the field went out of its box). The share of each item is now worked
   out from the factors of the whole line. `Layout.js` has the case. Yoga still isn't the algorithm of CSS, which
-  freezes items until none is left to freeze.
+  freezes items until none is left to freeze. A second patch (`patch/yoga_round_laid_out.patch`, since 2026-12-23)
+  only rounds to pixels what a pass laid out: the whole tree was gone through each time.
 - Yoga 3 follows the W3C behaviors but for one errata (`Frontend::Context`): an out of flow child (`position: "relative"`
   or `"absolute"` in nidium) without `left` (or `top`) starts at the edge of its parent, not after its padding, as
   with the Yoga of 2017 (the framework of 2016 relies on it). Its size in percents is relative
@@ -2083,6 +2105,17 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - `position: "relative"` takes the element out of the flow (placed by `left`/`top` in its parent), `"absolute"` is relative to the
   window. In the flow, `top`/`left` are offsets.
 - Text nodes have no width of their own, they take the one given by their parent. `<button>` doesn't grow with its label.
+- **The reactivity is JS** (`src/Embed/lib`: `Reactive.js` the signals, `Template.js`, `Store.js`), its sinks are
+  native. That is measured, not a delay (2026-12-23): with a JIT a `ref` is read in 6 ns in JS and in 18 through a
+  native accessor, so a graph in C++ would be slower for who reads it. What pays is to cross once for many things.
+  The bindings of a component, and of the rows of a `n-for`, are compiled together (`Blocks.js`, `Expressions.js`: one
+  function that compares the values and gives the ones that changed) when their expressions call nothing; the others are
+  an effect each, and both must give the same (`tests/jsunittest/Blocks.js`). A store copies and compares its
+  state only while someone is told of its changes.
+- `nidium check` (`tools/nidium-ts`) checks the templates and the styles with the types of their script
+  (`templates.js`), and so does the pre-commit hook. The compiler checks no type of a project while one file has a
+  syntax it can't read: "0 errors" of a template written wrong was such a case, now told. Tests:
+  `node --test tools/nidium-ts/test/templates.test.js`.
 - The UI kit is read by parts: `framework/ui/index.js` has the table of its files (`FILES`: what each one adds
   to `UI` and to `Elements`), and a file is loaded when one of these is first asked for (`UI.loadAll()` reads
   them all, `UI.files()` lists them). A new `ui/*.js` file is added to the table: `UIKit.js` fails otherwise.
@@ -2846,8 +2879,8 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-22): the 246 server tests, the C++ tests (192, and the 82 of `src/Loop`) and the 964
-  frontend tests in 63 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-23): the 246 server tests, the C++ tests (195, and the 82 of `src/Loop`) and the 980
+  frontend tests in 65 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
