@@ -90,6 +90,10 @@ public:
             bound.second.trace(trc);
         }
 
+        for (auto &indexed : m_IndexedBuffers) {
+            indexed.second.trace(trc);
+        }
+
         m_DefaultArray.trace(trc);
     }
 
@@ -130,6 +134,15 @@ public:
     */
     void setBound(int type, GLenum key, v8::Local<v8::Object> obj);
     v8::Local<v8::Object> getBound(int type, GLenum key) const;
+    /*
+        What is attached to the framebuffer bound to |target| (a texture or a
+        renderbuffer) and the buffer bound at an |index| of |target| : kept
+        by the framebuffer, the transform feedback or the context, as WebGL
+        says. Collected, its name was deleted, and OpenGL took it out of
+        where it was used. Null, or an object that was deleted, is nothing.
+    */
+    void setAttached(GLenum target, GLenum attachment, WebGLResource *resource);
+    void setIndexedBuffer(GLenum target, GLuint index, JSWebGLBuffer *buffer);
     /* |obj| isn't bound anymore, to any target (a texture : of any unit) */
     void unbindObject(int type, v8::Local<v8::Object> obj);
 
@@ -529,6 +542,8 @@ private:
 	}
 
 	std::unordered_map<uint64_t, JSHeap<v8::Object>> m_Bound;
+	/* By target and index : but the ones of a transform feedback, which has its own */
+	std::unordered_map<uint64_t, JSHeap<v8::Object>> m_IndexedBuffers;
 
 	/* The state of the vertex array bound when the application binds none */
 	WebGLVertexArrayState m_DefaultArray;
@@ -642,8 +657,43 @@ public:
         } \
     };
 
+/* The objects something keeps, by where they are used */
+using KeptObjects = std::unordered_map<uint64_t, JSHeap<v8::Object>>;
+
+/* |resource| under |key|, or nothing there (null, or deleted : its name is 0) */
+inline void KeepObject(v8::Isolate *cx, KeptObjects &kept, uint64_t key, WebGLResource *resource)
+{
+    if (resource && resource->id()) {
+        kept[key].set(cx, resource->getJSObject());
+    } else {
+        kept.erase(key);
+    }
+}
+
+/* An object that keeps others : by attachment for a framebuffer, by index for a transform feedback */
+#define NIDIUM_WEBGL_DECL_KEEPER_CLASS(NAME, TYPE)                     \
+    class JS##NAME : public ClassMapper<JS##NAME>, public WebGLResource   \
+    {                                               \
+    public:                                         \
+        JS##NAME(GLuint id, JSWebGLRenderingContext *webglCtx) : \
+            WebGLResource(id, TYPE, webglCtx) {} \
+        static void RegisterObject(v8::Isolate *cx) { \
+            JS##NAME::ExposeClass<0>(cx, #NAME,     \
+                NIDIUM_JSCLASS_HAS_SLOTS(1));       \
+        }                                           \
+        virtual v8::Local<v8::Object> getJSObject() override { \
+            return ClassMapper<JS##NAME>::getJSObject(); \
+        } \
+        void jsTrace(JSTracer *trc) override { \
+            for (auto &kept : m_Kept) { \
+                kept.second.trace(trc); \
+            } \
+        } \
+        KeptObjects m_Kept; \
+    };
+
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLBuffer, WebGLResource::kBuffer)
-NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLFramebuffer, WebGLResource::kFramebuffer)
+NIDIUM_WEBGL_DECL_KEEPER_CLASS(WebGLFramebuffer, WebGLResource::kFramebuffer)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLProgram, WebGLResource::kProgram)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLRenderbuffer, WebGLResource::kRenderbuffer)
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLTexture, WebGLResource::kTexture)
@@ -718,7 +768,7 @@ public:
 };
 // }}}
 NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLSampler, WebGLResource::kSampler)
-NIDIUM_WEBGL_DECL_RESOURCE_CLASS(WebGLTransformFeedback, WebGLResource::kTransformFeedback)
+NIDIUM_WEBGL_DECL_KEEPER_CLASS(WebGLTransformFeedback, WebGLResource::kTransformFeedback)
 // {{{ JSWebGLSync
 class JSWebGLSync : public ClassMapper<JSWebGLSync>
 {

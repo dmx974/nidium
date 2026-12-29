@@ -677,6 +677,27 @@ void JSWebGLRenderingContext::unbindObject(int type, v8::Local<v8::Object> obj)
         }
     }
 }
+
+void JSWebGLRenderingContext::setAttached(GLenum target, GLenum attachment, WebGLResource *resource)
+{
+    v8::Local<v8::Object> obj = this->getBound(
+        WebGLResource::kFramebuffer,
+        target == GL_READ_FRAMEBUFFER ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER);
+    JSWebGLFramebuffer *framebuffer
+        = obj.IsEmpty() ? nullptr : JSWebGLFramebuffer::GetInstance(obj);
+
+    if (!framebuffer) {
+        /* The one of the canvas */
+        return;
+    }
+
+    if (attachment == NGL_DEPTH_STENCIL_ATTACHMENT) {
+        KeepObject(m_Cx, framebuffer->m_Kept, NGL_DEPTH_ATTACHMENT, resource);
+        KeepObject(m_Cx, framebuffer->m_Kept, NGL_STENCIL_ATTACHMENT, resource);
+    } else {
+        KeepObject(m_Cx, framebuffer->m_Kept, attachment, resource);
+    }
+}
 // }}}
 
 // {{{ Vertex arrays : what they keep, what a draw needs
@@ -1347,12 +1368,23 @@ void JSWebGLRenderingContext::JS_bindFramebuffer(v8::Isolate *cx, GLenum target,
         uint32_t fbo = this->getFrameBufferID();
         GL_CALL(this, BindFramebuffer(target, fbo));
 
-        this->setBound(WebGLResource::kFramebuffer, target, v8::Local<v8::Object>());
+        /* FRAMEBUFFER is the two others : what is bound is known by them */
+        if (target != GL_READ_FRAMEBUFFER) {
+            this->setBound(WebGLResource::kFramebuffer, GL_DRAW_FRAMEBUFFER, v8::Local<v8::Object>());
+        }
+        if (target != GL_DRAW_FRAMEBUFFER) {
+            this->setBound(WebGLResource::kFramebuffer, GL_READ_FRAMEBUFFER, v8::Local<v8::Object>());
+        }
 
         return;
     }
 
-    buffer->bindTo(target);
+    if (target != GL_READ_FRAMEBUFFER) {
+        buffer->bindTo(GL_DRAW_FRAMEBUFFER);
+    }
+    if (target != GL_DRAW_FRAMEBUFFER) {
+        buffer->bindTo(GL_READ_FRAMEBUFFER);
+    }
 
     GL_CALL(this, BindFramebuffer(target, buffer->id()));
 }
@@ -2077,6 +2109,7 @@ void JSWebGLRenderingContext::JS_framebufferRenderbuffer(
     GL_CALL(this,
             FramebufferRenderbuffer(target, attachement, renderbuffertarget,
                                     renderbuffer ? renderbuffer->id() : 0));
+    this->setAttached(target, attachement, renderbuffer);
 }
 
 bool JSWebGLRenderingContext::JS_framebufferTexture2D(v8::Isolate *cx,
@@ -2085,6 +2118,7 @@ bool JSWebGLRenderingContext::JS_framebufferTexture2D(v8::Isolate *cx,
     GLenum target, attachement, textarget;
     GLint level;
     GLuint id = 0;
+    JSWebGLTexture *webglTexture = nullptr;
 
     v8::Local<v8::Object> texture;
     if (!ConvertArgs(cx, args, 5, &target, &attachement, &textarget, &texture, &level)) {
@@ -2092,7 +2126,7 @@ bool JSWebGLRenderingContext::JS_framebufferTexture2D(v8::Isolate *cx,
     }
 
     if (!texture.IsEmpty()) {
-        JSWebGLTexture *webglTexture = JSWebGLTexture::GetInstance(texture);
+        webglTexture = JSWebGLTexture::GetInstance(texture);
 
         if (!webglTexture) {
             JSUtils::ReportError(cx, "Invalid argument");
@@ -2106,6 +2140,7 @@ bool JSWebGLRenderingContext::JS_framebufferTexture2D(v8::Isolate *cx,
        given, checkFramebufferStatus() tells */
     GL_CALL(this,
             FramebufferTexture2D(target, attachement, textarget, id, level));
+    this->setAttached(target, attachement, webglTexture);
 
     return true;
 }

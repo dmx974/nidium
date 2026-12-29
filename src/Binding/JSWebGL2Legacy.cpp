@@ -1682,6 +1682,7 @@ void JSWebGLRenderingContext::JS_blitFramebuffer(GLint srcX0, GLint srcY0, GLint
 void JSWebGLRenderingContext::JS_framebufferTextureLayer(GLenum target, GLenum attachment, JSWebGLTexture *texture, GLint level, GLint layer)
 {
     GL_CALL(this, FramebufferTextureLayer(target, attachment, texture ? texture->id() : 0, level, layer));
+    this->setAttached(target, attachment, texture);
 }
 
 /* Only a hint : nothing to do */
@@ -1914,6 +1915,21 @@ void JSWebGLRenderingContext::JS_copyBufferSubData(GLenum readTarget, GLenum wri
                                     static_cast<GLintptr>(writeOffset), static_cast<GLsizeiptr>(size)));
 }
 
+void JSWebGLRenderingContext::setIndexedBuffer(GLenum target, GLuint index, JSWebGLBuffer *buffer)
+{
+    KeptObjects *kept = &m_IndexedBuffers;
+
+    if (target == GL_TRANSFORM_FEEDBACK_BUFFER) {
+        /* The ones of the transform feedback that is bound, if one is */
+        v8::Local<v8::Object> obj    = this->getBound(WebGLResource::kTransformFeedback, GL_TRANSFORM_FEEDBACK);
+        JSWebGLTransformFeedback *tf = obj.IsEmpty() ? nullptr : JSWebGLTransformFeedback::GetInstance(obj);
+
+        kept = tf ? &tf->m_Kept : kept;
+    }
+
+    KeepObject(m_Cx, *kept, BoundKey(static_cast<int>(target), index), buffer);
+}
+
 void JSWebGLRenderingContext::JS_bindBufferBase(GLenum target, GLuint index, JSWebGLBuffer *buffer)
 {
     /* The generic binding point too */
@@ -1921,6 +1937,7 @@ void JSWebGLRenderingContext::JS_bindBufferBase(GLenum target, GLuint index, JSW
         buffer->bindTo(target);
     }
     GL_CALL(this, BindBufferBase(target, index, buffer ? buffer->id() : 0));
+    this->setIndexedBuffer(target, index, buffer);
 }
 
 void JSWebGLRenderingContext::JS_bindBufferRange(GLenum target, GLuint index, JSWebGLBuffer *buffer, int64_t offset, int64_t size)
@@ -1930,6 +1947,7 @@ void JSWebGLRenderingContext::JS_bindBufferRange(GLenum target, GLuint index, JS
     }
     GL_CALL(this, BindBufferRange(target, index, buffer ? buffer->id() : 0,
                                   static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(size)));
+    this->setIndexedBuffer(target, index, buffer);
 }
 
 v8::Local<v8::Value> JSWebGLRenderingContext::JS_getIndexedParameter(v8::Isolate *cx, GLenum target, GLuint index)

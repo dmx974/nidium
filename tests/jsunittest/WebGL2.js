@@ -59,6 +59,24 @@ function noError(gl, msg) {
     Assert.equal(gl.getError(), gl.NO_ERROR, "Unexpected GL error " + (msg || ""));
 }
 
+// Calls |done| once the collector took what nothing refers to, native objects included : a texture that is
+// only there for this tells
+function collected(gl, done) {
+    var decoy = new WeakRef(gl.createTexture()), garbage = null, tries = 0, since = 0;
+    var timer = setInterval(function() {
+        garbage = [];
+        for (var i = 0; i < 200000; i++) garbage.push({ i: i });
+        if (typeof gc == "function") gc();
+        // The native objects are deleted some time after
+        if ((!decoy.deref() && ++since > 10) || ++tries > 200) {
+            clearInterval(timer);
+            garbage = null;
+            Assert(since > 0, "nothing was collected");
+            done();
+        }
+    }, 20);
+}
+
 /*
     What the GPU of a phone may not have : the simulator of iOS, and the older chips of Apple, don't filter textures
     of 32 bits floats, and the simulator has one sample per pixel whatever is asked (getContextAttributes() tells)
@@ -2057,6 +2075,102 @@ Tests.registerAsync("WebGL a canvas not drawn on doesn't draw the window again",
         });
     }, 200);
 }, 5000);
+// }}}
+
+// {{{ What only another object refers to
+Tests.registerAsync("WebGL2 : what only a framebuffer or an index refers to isn't collected", function(next) {
+    var gl = context(2);
+    var attached = function(fn) {
+        var fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        fn();
+        return fbo;
+    };
+    var withTexture = attached(function() {
+        var texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+    });
+    var withRenderbuffers = attached(function() {
+        [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL_ATTACHMENT]].forEach(function(what) {
+            var renderbuffer = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer);
+            gl.renderbufferStorage(gl.RENDERBUFFER, what[0], 4, 4);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, what[1], gl.RENDERBUFFER, renderbuffer);
+        });
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    // One buffer per index : the last one only is bound to the target too
+    [[1, 0, 0, 1], [0, 1, 0, 1]].forEach(function(color, i) {
+        var buffer = gl.createBuffer();
+        gl.bindBuffer(gl.UNIFORM_BUFFER, buffer);
+        gl.bufferData(gl.UNIFORM_BUFFER, new Float32Array(color), gl.STATIC_DRAW);
+        gl.bindBufferBase(gl.UNIFORM_BUFFER, i, buffer);
+    });
+
+    var p = program(gl, `#version 300 es
+        layout(location = 0) in vec2 pos;
+        void main() { gl_Position = vec4(pos, 0.0, 1.0); }`, `#version 300 es
+        precision highp float;
+        layout(std140) uniform First { vec4 first; };
+        layout(std140) uniform Second { vec4 second; };
+        out vec4 color;
+        void main() { color = first + second; }`);
+    gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "First"), 0);
+    gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "Second"), 1);
+    quad(gl);
+
+    // What it records in is its own
+    var recorder = gl.createProgram();
+    [[gl.VERTEX_SHADER, "#version 300 es\nout float v; void main() { v = 7.0; gl_Position = vec4(0.0); }"],
+     [gl.FRAGMENT_SHADER, "#version 300 es\nvoid main() {}"]].forEach(function(source) {
+        var shader = gl.createShader(source[0]);
+        gl.shaderSource(shader, source[1]);
+        gl.compileShader(shader);
+        gl.attachShader(recorder, shader);
+    });
+    gl.transformFeedbackVaryings(recorder, ["v"], gl.SEPARATE_ATTRIBS);
+    gl.linkProgram(recorder);
+    Assert.strictEqual(gl.getProgramParameter(recorder, gl.LINK_STATUS), true, gl.getProgramInfoLog(recorder));
+
+    var feedback = gl.createTransformFeedback();
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, feedback);
+    (function() {
+        var buffer = gl.createBuffer();
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+        gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 16, gl.STATIC_READ);
+        gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
+    })();
+    noError(gl, "setup");
+
+    // Where a framebuffer is bound, what is deleted is taken out of it
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, withTexture);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, withRenderbuffers);
+
+    collected(gl, function() {
+        Assert.equal(gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "the texture");
+        Assert.equal(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER), gl.FRAMEBUFFER_COMPLETE, "the renderbuffers");
+
+        gl.useProgram(recorder);
+        gl.enable(gl.RASTERIZER_DISCARD);
+        gl.beginTransformFeedback(gl.POINTS);
+        gl.drawArrays(gl.POINTS, 0, 1);
+        gl.endTransformFeedback();
+        gl.disable(gl.RASTERIZER_DISCARD);
+        noError(gl, "the buffer of the transform feedback");
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.useProgram(p);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        assertColor(readPixel(gl, 8, 8), [255, 255, 0, 255], "the buffers of the uniforms");
+        noError(gl);
+        next();
+    });
+}, 20000);
 // }}}
 
 })();
