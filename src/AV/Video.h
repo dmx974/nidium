@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <deque>
+#include <memory>
 
 #include <nl_netlib.h>
 
@@ -71,6 +72,9 @@ class DecodeQueue;
     everything that had to be converted), or AV_PIX_FMT_VIDEOTOOLBOX for a
     frame decoded by the hardware (a CVPixelBuffer backed by an IOSurface).
     Graphics::VideoFrameImage() draws them.
+
+    Null : the picture given last is lost with its device, see
+    Video::DropDevice().
 */
 typedef void (*VideoCallback)(AVFrame *frame, void *custom);
 
@@ -190,6 +194,8 @@ public:
         decoded for an older one are dropped instead of being displayed.
     */
     std::atomic<int> m_SeekSerial{ 0 };
+    /* The seeks that were asked and that have an event : not the ones of deviceRestored() (main thread) */
+    int m_SeeksAsked = 0;
     /*
         The serial of the last seek that is done, written by the decode thread
         alone, as m_SeekSerial is by the main one : a flag that one sets and
@@ -226,8 +232,12 @@ public:
     int m_Urgency = 0;
 #ifdef _WIN32
     /* The one of every video, when the GPU decodes */
-    DecodeQueue *m_DecodeQueue = nullptr;
+    std::shared_ptr<DecodeQueue> m_DecodeQueue;
 #endif
+    /* The device its decoder was made for, see DeviceRestored() (decode thread) */
+    int m_DeviceSerial = 0;
+    /* The decoder before, that the main thread can be looking at : it frees it */
+    std::atomic<AVCodecContext *> m_OldCodecCtx{ nullptr };
     /* Time of the last picture the decoder gave (decode thread), -1 after a seek in the file */
     double m_DecodedPts = -1;
     char *m_Filename = nullptr;
@@ -258,8 +268,19 @@ public:
 
     bool hasSeeks() const
     {
-        return m_SeekShows || this->isSeeking();
+        return m_SeekShows || (this->isSeeking() && !m_Restored);
     }
+
+    // {{{ A device that is lost (Direct3D 12)
+    /*
+        The device the pictures are drawn with is lost, and so is the one that decodes them : main thread, no JS.
+        DropDevice() forgets every picture that was given to the callbacks, which are called with null.
+        DeviceRestored() has each video decode its picture again, with a decoder on another device, from where it
+        is : nobody is told, a seek that was asked keeps its event.
+    */
+    static void DropDevice();
+    static void DeviceRestored();
+    // }}}
 
     void nextFrame();
     void prevFrame();
@@ -311,7 +332,11 @@ private:
     void releaseFrame(int index);
     int decodePacket(AVPacket *packet, AVFrame *frame);
     bool convertFrame(const AVFrame *frame, AVFrame *dst);
-    void setupHardwareDecoding(const AVCodec *codec);
+    AVCodecContext *openDecoder();
+    void setupHardwareDecoding(AVCodecContext *context, const AVCodec *codec);
+    bool isDeviceLost() const;
+    void replaceDecoder();
+    void deviceRestored();
 
     double getPts(const AVFrame *frame);
 
@@ -332,6 +357,12 @@ private:
     std::atomic<bool> m_Settling{ false };
     /* The picture of the seek that was asked wasn't displayed yet */
     bool m_SeekShows = false;
+    /* The seek is the one of deviceRestored() */
+    bool m_Restored = false;
+    /* A picture was displayed, and it's still there */
+    bool m_HasPicture = false;
+    /* The end was told */
+    bool m_EndTold = false;
     double m_QueuedTime    = 0;
     uint32_t m_QueuedFlags = 0;
 

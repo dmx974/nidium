@@ -86,12 +86,23 @@ struct Frames
     uint64_t value                = 0;
     std::vector<std::unique_ptr<Texture>> textures;
 
+    ~Frames()
+    {
+        textures.clear();
+        ReleaseCOM(fence);
+        ReleaseCOM(context);
+
+        if (handle) {
+            CloseHandle(handle);
+        }
+    }
+
     bool start(ID3D11Device *device);
     Texture *take(SkiaGPU *gpu, int width, int height);
 };
 
 std::atomic<bool> g_Drawable{ true };
-/* As long as the process : what's shown can be read until its end */
+/* As long as the process, or the device : what's shown can be read until its end */
 Frames *g_Frames = nullptr;
 
 bool Frames::start(ID3D11Device *device)
@@ -169,6 +180,13 @@ void D3D11SweepFrames(uint64_t nowMs)
             return nowMs - texture->usedAt > kIdleMs && texture->isFree();
         });
     }
+}
+
+void D3D11DropFrames()
+{
+    delete g_Frames;
+    g_Frames   = nullptr;
+    g_Drawable = true;
 }
 
 sk_sp<SkImage> D3D11FrameImage(SkiaGPU *gpu, const AVFrame *frame)

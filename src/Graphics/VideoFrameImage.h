@@ -47,6 +47,9 @@ sk_sp<SkImage> D3D11FrameImage(SkiaGPU *context, const AVFrame *frame);
 
 /* Releases the textures no video used for a while */
 void D3D11SweepFrames(uint64_t nowMs);
+
+/* The device is lost : everything goes, the next frame starts again (NIDIUM_D3D12) */
+void D3D11DropFrames();
 #endif
 
 /*

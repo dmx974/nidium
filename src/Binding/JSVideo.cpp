@@ -89,7 +89,7 @@ void JSVideo::onSourceMessage(const SharedMessages::Message &msg)
 void JSVideo::updateRoot()
 {
     /* Each seek the video takes has a serial, and ends with one event */
-    int serial = m_Video->m_SeekSerial;
+    int serial = m_Video->m_SeeksAsked;
 
     if (serial != m_SeekSerial) {
         m_SeeksPending += serial - m_SeekSerial;
@@ -137,6 +137,13 @@ void JSVideo::FrameCallback(AVFrame *frame, void *custom)
 
 void JSVideo::frameCallback(AVFrame *avFrame)
 {
+    if (!avFrame) {
+        /* The device was lost, and the picture with it : the same one comes again */
+        m_FrameImage.reset();
+        m_FrameColorFilter.reset();
+        return;
+    }
+
     SkiaContext *surface = m_CanvasCtx->getSkiaContext();
     v8::Isolate *cx        = m_Cx;
     float canvasWidth, canvasHeight;
@@ -477,7 +484,7 @@ bool JSVideo::JS_open(v8::Isolate *cx, JSCallArgs &args)
 
     /* Until "ready" or "error". What the video before was asked has no event anymore */
     m_Opening      = true;
-    m_SeekSerial   = m_Video->m_SeekSerial;
+    m_SeekSerial   = m_Video->m_SeeksAsked;
     m_SeeksPending = 0;
     this->updateRoot();
 
@@ -505,7 +512,7 @@ bool JSVideo::JS_close(v8::Isolate *cx, JSCallArgs &args)
 
     /* Nothing is waited for anymore : the seek that was going on has no event */
     m_Opening      = false;
-    m_SeekSerial   = m_Video->m_SeekSerial;
+    m_SeekSerial   = m_Video->m_SeeksAsked;
     m_SeeksPending = 0;
     this->updateRoot();
 

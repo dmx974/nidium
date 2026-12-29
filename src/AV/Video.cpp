@@ -17,6 +17,7 @@
 #include <pthread.h>
 
 #include <thread>
+#include <unordered_set>
 
 #include "RingBuffer.h"
 
@@ -34,6 +35,15 @@ extern "C" {
 #ifdef _WIN32
 #include <mutex>
 
+#ifdef NIDIUM_D3D12
+#include <windows.h>
+#include <d3d11_4.h>
+
+extern "C" {
+#include <libavutil/hwcontext_d3d11va.h>
+}
+#endif
+
 #include "DecodeQueue_win.h"
 #include "Graphics/VideoFrameImage.h"
 #endif
@@ -46,6 +56,10 @@ namespace AV {
 
 /* The videos that have a file, in the process */
 static std::atomic<int> g_OpenedVideos{ 0 };
+/* Every video (main thread) */
+static std::unordered_set<Video *> g_Videos;
+/* Another one each time the device of the GPU was replaced */
+static std::atomic<int> g_DeviceSerial{ 0 };
 
 #undef DPRINT
 #define DPRINT(...) (void)0
@@ -76,6 +90,8 @@ Video::Video(nl_global *n)
     m_ReadPacket = av_packet_alloc();
 
     m_SeekFlags = 0;
+
+    g_Videos.insert(this);
 
     for (int i = 0; i < NIDIUM_VIDEO_FRAME_POOL; i++) {
         m_Frames[i] = NULL;
@@ -166,11 +182,53 @@ int Video::openInit()
     return 0;
 }
 
+/*
+    The decoder of the pictures of the file. It belongs to the video, which
+    releases it (Video::closeFFMpeg(), replaceDecoder()).
+*/
+AVCodecContext *Video::openDecoder()
+{
+    AVStream *stream        = m_Container->streams[m_VideoStream];
+    const AVCodec *codec    = avcodec_find_decoder(stream->codecpar->codec_id);
+    AVCodecContext *context = avcodec_alloc_context3(codec);
+
+    /* Before the device is asked : another one that comes meanwhile is seen */
+    m_DeviceSerial = g_DeviceSerial;
+
+    if (!context || avcodec_parameters_to_context(context, stream->codecpar) < 0) {
+        avcodec_free_context(&context);
+        return nullptr;
+    }
+
+    context->pkt_timebase = stream->time_base;
+
+    /*
+        When it's decoded by the CPU : by several cores, more of them for the
+        big frames (2 threads up to 720p, 4 for 1080p, 10 for 4K). Each
+        thread keeps frames of its own, as many as there are cores would
+        use hundreds of MB for nothing.
+    */
+    int64_t pixels = (int64_t)context->width * context->height;
+    int threads    = 1 + (int)((pixels + 1280 * 720 - 1) / (1280 * 720));
+    int cores      = (int)std::thread::hardware_concurrency();
+
+    context->thread_count = nidium_max(1, nidium_min(nidium_min(threads, cores), 16));
+    context->thread_type  = FF_THREAD_FRAME | FF_THREAD_SLICE;
+
+    this->setupHardwareDecoding(context, codec);
+
+    if (avcodec_open2(context, codec, NULL) < 0) {
+        avcodec_free_context(&context);
+        return nullptr;
+    }
+
+    return context;
+}
+
 int Video::openInitInternal()
 {
     DPRINT("openInitInternal");
     // FFmpeg stuff
-    const AVCodec *codec;
     AVStream *stream;
 
 
@@ -219,26 +277,10 @@ int Video::openInitInternal()
 
     stream = m_Container->streams[m_VideoStream];
 
-    codec = avcodec_find_decoder(stream->codecpar->codec_id);
-    //codec = avcodec_find_decoder_by_name ("h264_mediacodec");
-    if (!codec) {
+    if (!avcodec_find_decoder(stream->codecpar->codec_id)) {
         DPRINT("Codec not found");
         return ERR_NO_CODEC;
     }
-
-    /*
-        The context of the decoder belongs to the video,
-        it's released by Video::closeFFMpeg()
-    */
-    m_CodecCtx = avcodec_alloc_context3(codec);
-    if (!m_CodecCtx
-        || avcodec_parameters_to_context(m_CodecCtx, stream->codecpar) < 0) {
-        avcodec_free_context(&m_CodecCtx);
-        return ERR_NO_CODEC;
-    }
-
-    m_CodecCtx->pkt_timebase = stream->time_base;
-    m_Decoder                = m_CodecCtx;
 
     /* Each picture in advance is memory of the GPU, or of the CPU : less of them for each video of a wall */
     if (!m_Counted) {
@@ -247,27 +289,12 @@ int Video::openInitInternal()
                                                               : NIDIUM_VIDEO_BUFFER_SAMPLES;
     }
 
-    /*
-        When it's decoded by the CPU : by several cores, more of them for the
-        big frames (2 threads up to 720p, 4 for 1080p, 10 for 4K). Each
-        thread keeps frames of its own, as many as there are cores would
-        use hundreds of MB for nothing.
-    */
-    int64_t pixels = (int64_t)m_CodecCtx->width * m_CodecCtx->height;
-    int threads    = 1 + (int)((pixels + 1280 * 720 - 1) / (1280 * 720));
-    int cores      = (int)std::thread::hardware_concurrency();
-
-    m_CodecCtx->thread_count = nidium_max(1, nidium_min(nidium_min(threads, cores), 16));
-    m_CodecCtx->thread_type  = FF_THREAD_FRAME | FF_THREAD_SLICE;
-
-    this->setupHardwareDecoding(codec);
-
-    if (avcodec_open2(m_CodecCtx, codec, NULL) < 0) {
+    if (!(m_CodecCtx = this->openDecoder())) {
         DPRINT("Could not find or open the needed codec\n");
-        avcodec_free_context(&m_CodecCtx);
         return ERR_NO_CODEC;
     }
 
+    m_Decoder = m_CodecCtx;
 
     // Ringbuffer that hold reference to decoded frames
     m_rBuff = new RingBuffer(sizeof(Video::Frame), m_BufferFrames);
@@ -316,6 +343,7 @@ void Video::play()
     m_Playing       = true;
     m_PlayWhenReady = false;
     m_Settling      = false;
+    m_EndTold       = false;
     /* The next picture starts the clock, and the sound */
     m_ShowNext      = true;
 
@@ -359,7 +387,8 @@ void Video::stop()
     /* Whatever was asked before is over, without its picture */
     bool sought = m_SeekShows;
 
-    m_SeekShows = false;
+    m_SeekShows  = false;
+    m_HasPicture = false;
     this->seek(0, NIDIUM_VIDEO_SEEK_HIDDEN);
 
     this->flushBuffers();
@@ -413,6 +442,9 @@ void Video::seek(double time, uint32_t flags)
     m_SeekFlags  = flags;
     m_SeekShows  = !(flags & NIDIUM_VIDEO_SEEK_HIDDEN);
     m_Settling   = !m_Playing;
+    m_Restored   = false;
+    m_EndTold    = false;
+    m_SeeksAsked++;
     /* Last : it's what the decode thread looks at */
     m_SeekSerial++;
     m_ShowNext   = true;
@@ -534,7 +566,7 @@ void Video::seekInternal(int serial, double time, int flags)
     m_SkipBefore = keyframe ? -1 : time;
 
     /* Until another one is asked (stop()) */
-    while (!found && serial == m_SeekSerial) {
+    while (!found && serial == m_SeekSerial && !this->isDeviceLost()) {
         /*
             Before any picture decoded in advance, and the seek that is the
             nearest to its end first : videos that seek together wait half as
@@ -603,6 +635,7 @@ void Video::nextFrame()
     }
     m_ShowNext = true;
     m_Settling = false;
+    m_EndTold  = false;
     this->scheduleDisplay(1);
 }
 
@@ -757,7 +790,10 @@ void Video::displayFrame()
         /* Until the decode thread does the seek, the end is the one of before */
         if (m_Eof && !seeking) {
             DPRINT("No frame, eof reached\n");
-            this->sendEvent(SOURCE_EVENT_EOF, 0, false);
+            if (!m_EndTold) {
+                m_EndTold = true;
+                this->sendEvent(SOURCE_EVENT_EOF, 0, false);
+            }
         } else {
             /* Being decoded */
             this->scheduleDisplay(2);
@@ -821,6 +857,12 @@ void Video::displayFrame()
         m_FrameCbk(m_Frames[frame.index], m_FrameCbkArg);
     }
     m_ShownFrames++;
+    m_HasPicture = true;
+
+    /* Nothing looks at the decoder of the device that was lost anymore */
+    if (AVCodecContext *old = m_OldCodecCtx.exchange(nullptr)) {
+        avcodec_free_context(&old);
+    }
 
     /* The decode thread can now decode another picture in it */
     this->releaseFrame(frame.index);
@@ -1055,6 +1097,7 @@ void *Video::decode(void *args)
         DPRINT("decode loop\n");
         /* Something is left to do : it doesn't wait to be woken up */
         bool more = false;
+        bool lost = false;
 
         v->lockDecodeThread();
 
@@ -1063,14 +1106,26 @@ void *Video::decode(void *args)
             break;
         }
 
-        if (v->m_Opened) {
+        if (v->m_Opened && v->m_DeviceSerial != g_DeviceSerial) {
+            v->replaceDecoder();
+        }
+
+        lost = v->m_Opened && v->isDeviceLost();
+
+        if (lost) {
+            /* Nothing can be decoded : until deviceRestored() */
+        } else if (v->m_Opened) {
             int serial = v->m_SeekSerial;
 
             if (serial != v->m_SeekDone) {
                 DPRINT("seeking\n");
                 v->seekInternal(serial, v->m_DoSeekTime, v->m_SeekFlags);
+                lost = v->isDeviceLost();
+
                 /* Not the one the main thread asked since */
-                v->m_SeekDone = serial;
+                if (!lost) {
+                    v->m_SeekDone = serial;
+                }
                 DPRINT("done seeking\n");
                 /* The pictures after the one it gave */
                 more = true;
@@ -1105,7 +1160,7 @@ void *Video::decode(void *args)
 
         if (v->m_Shutdown) break;
 
-        if (!v->isSeeking() && !more) {
+        if (lost || (!v->isSeeking() && !more)) {
             DPRINT("wait bufferCond, no work needed\n");
             NIDIUM_PTHREAD_WAIT(&v->m_BufferCond);
             DPRINT("Waked up from bufferCond!");
@@ -1182,7 +1237,7 @@ bool Video::processVideo()
     int ret = this->decodeNextFrame();
 
     if (ret <= 0) {
-        if (ret < 0) {
+        if (ret < 0 && !this->isDeviceLost()) {
             m_Eof = true;
         }
 
@@ -1274,7 +1329,7 @@ int Video::decodePacket(AVPacket *packet, AVFrame *frame)
 #ifdef _WIN32
     /* Null when it's decoded by the CPU */
     bool byGPU = m_Decoder == m_CodecCtx && m_CodecCtx->hw_frames_ctx;
-    DecodeQueue::Turn turn(byGPU ? m_DecodeQueue : nullptr, m_Urgency);
+    DecodeQueue::Turn turn(byGPU ? m_DecodeQueue.get() : nullptr, m_Urgency);
 #endif
     int ret = avcodec_send_packet(m_Decoder, packet);
 
@@ -1723,22 +1778,30 @@ Video_GetHardwareFormat(AVCodecContext *ctx, const enum AVPixelFormat *formats)
     One D3D11 device for all the videos : their frames are drawn by the same
     OpenGL context (see VideoFrameImage_win.cpp). Created by the first video
     that needs it, with what they wait in before its decoder, and kept until
-    the end of the process.
+    the end of the process, or until the GPU is lost.
 */
-static AVBufferRef *Video_D3D11Device(DecodeQueue **queue)
+static AVBufferRef *Video_D3D11Device(std::shared_ptr<DecodeQueue> *queue)
 {
-    static std::once_flag once;
+    static std::mutex lock;
     static AVBufferRef *device = nullptr;
-    static DecodeQueue *decodeQueue = nullptr;
+    static std::shared_ptr<DecodeQueue> decodeQueue;
+    static int serial = -1;
 
-    std::call_once(once, []() {
+    std::lock_guard<std::mutex> guard(lock);
+
+    if (serial != g_DeviceSerial) {
+        serial = g_DeviceSerial;
+        /* The videos keep the one before until they replace their decoder */
+        decodeQueue.reset();
+        av_buffer_unref(&device);
+
         if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, nullptr,
                                    nullptr, 0) < 0) {
             device = nullptr;
         } else {
-            decodeQueue = DecodeQueue::Create(device).release();
+            decodeQueue = DecodeQueue::Create(device);
         }
-    });
+    }
 
     *queue = decodeQueue;
 
@@ -1751,7 +1814,7 @@ static AVBufferRef *Video_D3D11Device(DecodeQueue **queue)
     D3D11VA on Windows. libavcodec goes back to the CPU by itself when it
     can't. NIDIUM_NO_HW_DECODING=1 disables it.
 */
-void Video::setupHardwareDecoding(const AVCodec *codec)
+void Video::setupHardwareDecoding(AVCodecContext *context, const AVCodec *codec)
 {
 #ifdef NIDIUM_HW_DEVICE_TYPE
     if (getenv("NIDIUM_NO_HW_DECODING")) {
@@ -1783,8 +1846,8 @@ void Video::setupHardwareDecoding(const AVCodec *codec)
         waiting to be displayed keep theirs, so it needs as many more. One
         thread : each thread of the decoder would need its own frames too.
     */
-    m_CodecCtx->extra_hw_frames = m_BufferFrames + 2;
-    m_CodecCtx->thread_count    = 1;
+    context->extra_hw_frames = m_BufferFrames + 2;
+    context->thread_count    = 1;
 #else
     if (av_hwdevice_ctx_create(&device, NIDIUM_HW_DEVICE_TYPE, nullptr,
                                nullptr, 0) < 0) {
@@ -1793,10 +1856,138 @@ void Video::setupHardwareDecoding(const AVCodec *codec)
 #endif
 
     /* Released with the context */
-    m_CodecCtx->hw_device_ctx = device;
-    m_CodecCtx->get_format    = Video_GetHardwareFormat;
+    context->hw_device_ctx = device;
+    context->get_format    = Video_GetHardwareFormat;
 #endif
 }
+
+// {{{ A device that is lost
+/*
+    Whether what decodes its pictures is gone (decode thread). Only where
+    somebody makes another one : see UIInterface::recoverDevice().
+*/
+bool Video::isDeviceLost() const
+{
+#ifdef NIDIUM_D3D12
+    if (m_CodecCtx && m_CodecCtx->hw_device_ctx) {
+        auto device = reinterpret_cast<AVHWDeviceContext *>(m_CodecCtx->hw_device_ctx->data);
+
+        return FAILED(static_cast<AVD3D11VADeviceContext *>(device->hwctx)->device->GetDeviceRemovedReason());
+    }
+#endif
+
+    return false;
+}
+
+/*
+    Decode thread, with its lock : the decoder and the pictures are the ones of
+    a device that isn't there anymore. The seek of deviceRestored() follows,
+    whatever is decoded before it is dropped.
+*/
+void Video::replaceDecoder()
+{
+    m_DeviceSerial = g_DeviceSerial;
+
+    if (!m_CodecCtx->hw_device_ctx) {
+        return;
+    }
+
+    this->flushBuffers();
+
+    {
+        PthreadAutoLock lock(&m_FramesLock);
+
+        for (int i = 0; i < NIDIUM_VIDEO_FRAME_POOL; i++) {
+            if (!m_FrameUsed[i]) {
+                av_frame_unref(m_Frames[i]);
+            }
+        }
+    }
+
+    av_frame_unref(m_DecodedFrame);
+    av_frame_unref(m_TransferFrame);
+    av_frame_unref(m_SkippedFrame);
+
+    AVCodecContext *context = this->openDecoder();
+
+    if (!context) {
+        /* The one there is : it gives nothing anymore */
+        return;
+    }
+
+    AVCodecContext *before = m_CodecCtx;
+
+    m_CodecCtx = context;
+    m_Decoder  = context;
+    avcodec_free_context(&m_SeekCodecCtx);
+
+    m_VideoQueue.clear();
+    m_Switching  = false;
+    m_Draining   = false;
+    m_DecodedPts = -1;
+
+    if ((before = m_OldCodecCtx.exchange(before))) {
+        avcodec_free_context(&before);
+    }
+}
+
+void Video::DropDevice()
+{
+    for (Video *video : g_Videos) {
+        if (video->m_FrameCbk) {
+            video->m_FrameCbk(nullptr, video->m_FrameCbkArg);
+        }
+    }
+
+#ifdef NIDIUM_D3D12
+    Graphics::D3D11DropFrames();
+#endif
+}
+
+void Video::DeviceRestored()
+{
+    g_DeviceSerial++;
+
+    for (Video *video : g_Videos) {
+        video->deviceRestored();
+    }
+}
+
+/* What seek() does, to the picture that is on screen, or that was asked */
+void Video::deviceRestored()
+{
+    if (!m_Opened) {
+        /* It looks at the serial once it is */
+        NIDIUM_PTHREAD_SIGNAL(&m_BufferCond);
+        return;
+    }
+
+    const bool shows = m_SeekShows || m_HasPicture || m_Playing;
+
+    if (!m_SeekShows && !(this->isSeeking() && !m_Restored)) {
+        m_DoSeekTime = m_LastPts.load();
+        m_SeekFlags  = 0;
+        m_Restored   = true;
+    }
+
+    m_Settling = !m_Playing;
+    m_SeekSerial++;
+
+    if (m_AudioSource != NULL) {
+        m_AudioSource->pause();
+    }
+
+    this->clearTimer();
+    this->flushBuffers();
+
+    NIDIUM_PTHREAD_SIGNAL(&m_BufferCond);
+
+    if (shows) {
+        m_ShowNext = true;
+        this->scheduleDisplay(1);
+    }
+}
+// }}}
 
 /* The time of a picture the decoder just gave. One that has none comes after the one before */
 double Video::getPts(const AVFrame *frame)
@@ -1910,6 +2101,10 @@ void Video::closeFFMpeg()
     m_Decoder = nullptr;
     avcodec_free_context(&m_SeekCodecCtx);
 
+    if (AVCodecContext *old = m_OldCodecCtx.exchange(nullptr)) {
+        avcodec_free_context(&old);
+    }
+
     if (m_Counted) {
         m_Counted = false;
         g_OpenedVideos--;
@@ -2016,10 +2211,14 @@ void Video::closeInternal(bool reset)
     m_SeekQueued    = false;
     m_SeekShows     = false;
     m_Settling      = false;
+    m_Restored      = false;
+    m_HasPicture    = false;
+    m_EndTold       = false;
 }
 
 Video::~Video()
 {
+    g_Videos.erase(this);
     this->closeInternal(false);
 }
 
