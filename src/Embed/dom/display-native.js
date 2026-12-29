@@ -114,6 +114,8 @@ class NativeDisplay {
 
         this.tree = new DisplayTree(canvas);
         doc[s_Display] = this.tree.root;
+        /* The box of the document is the canvas of the window, as with the other displays : who has the document finds it there */
+        doc[internals.s_Box] = { canvas };
         doc.addToRootCanvas(canvas);
 
         engine.listener = this;
