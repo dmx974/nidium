@@ -1798,6 +1798,8 @@ test("pictures as textures : images and canvases", async function() {
         gl.disable(gl.SCISSOR_TEST);
 
         texture = pictureTexture(device, w, h);
+        // Rows without pixels : nothing is read nor done
+        device.queue.copyExternalImageToTexture({ source: scene }, { texture: texture }, [0, h]);
         device.queue.copyExternalImageToTexture({ source: scene }, { texture: texture }, [w, h]);
         pixel = await readTexture(device, texture);
         assertPixel(pixel(1, 1), [255, 128, 0, 255], "The top of a WebGL canvas");
