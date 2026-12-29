@@ -45,6 +45,11 @@ get_filename_component(NIDIUM_DEPS_DIR "${NIDIUM_DEPS_DIR}" ABSOLUTE BASE_DIR "$
 # as it is, whatever its stamp says, and only what isn't there yet is fetched and built.
 option(NIDIUM_DEPS_FROZEN "Use the dependencies another checkout built in NIDIUM_DEPS_DIR as they are" OFF)
 
+# What is tried here without touching what the others use : these are fetched and built in the
+# build directory, as this checkout describes them, whatever NIDIUM_DEPS_DIR and NIDIUM_DEPS_FROZEN
+# say. Only for a dependency whose commands don't name its directory in NIDIUM_DEPS_DIR (yoga).
+set(NIDIUM_DEPS_OWN "" CACHE STRING "Dependencies this build has for itself, in <build>/own-deps")
+
 # The shell that executes the commands of the dependencies. On Windows : the bash of
 # MozillaBuild (needed by SpiderMonkey anyway), with the PATH of Windows behind its
 # own (clang-cl, link.exe, perl...), see tools/windows/devenv.cmd.
@@ -217,6 +222,11 @@ function(nidium_dependency name)
     endif()
     if((DEP_URL AND NOT DEP_SHA256) OR (NOT DEP_URL AND NOT DEP_FETCH))
         message(FATAL_ERROR "nidium_dependency(${name}): URL and SHA256, or FETCH, are needed")
+    endif()
+
+    if(name IN_LIST NIDIUM_DEPS_OWN)
+        set(NIDIUM_DEPS_DIR "${CMAKE_BINARY_DIR}/own-deps")
+        set(NIDIUM_DEPS_FROZEN OFF)
     endif()
 
     set(label "${name}")
