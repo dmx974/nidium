@@ -225,6 +225,11 @@ Tests.register("Layout properties", function() {
     Assert.equal(canvas.rowGap, 6);
     Assert.equal(canvas.columnGap, undefined);
 
+    canvas.gap = "12.5%";
+    canvas.rowGap = "10%";
+    Assert.strictEqual(canvas.gap, "12.5%", "a percentage is read back as one");
+    Assert.strictEqual(canvas.rowGap, "10%");
+
     canvas.gap = undefined;
     Assert.equal(canvas.gap, undefined, "gap can be unset");
 

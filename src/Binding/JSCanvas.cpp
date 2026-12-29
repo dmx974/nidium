@@ -21,6 +21,9 @@
 #include "Interface/UIInterface.h"
 #include "Graphics/Image.h"
 #include "Graphics/YogaEnums.h"
+
+#include <yoga/node/Node.h>
+
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
 #include "Binding/JSBackgroundEffect.h"
@@ -2532,9 +2535,14 @@ bool JSCanvas::JSSetter_alignContent(v8::Isolate *cx, v8::Local<v8::Value> vp)
     Space between the children of a flexbox container : a number, or a
     percentage ("5%") of the size of the container
 */
-static bool GetYogaGap(YGNodeRef node, YGGutter gutter, JSRval vp)
+/*
+    YGNodeStyleGetGap() gives the number without its unit : a percentage is
+    read from the style.
+*/
+static bool GetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter, JSRval vp)
 {
-    float val = YGNodeStyleGetGap(node, gutter);
+    const YGValue val = static_cast<YGValue>(
+        facebook::yoga::resolveRef(node)->style().gap(facebook::yoga::scopedEnum(gutter)));
 
     if (isnan(val)) {
         vp.setUndefined();
@@ -2580,17 +2588,17 @@ static bool SetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter,
 
 bool JSCanvas::JSGetter_gap(v8::Isolate *cx, JSRval vp)
 {
-    return GetYogaGap(m_CanvasHandler->m_YogaRef, YGGutterAll, vp);
+    return GetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterAll, vp);
 }
 
 bool JSCanvas::JSGetter_rowGap(v8::Isolate *cx, JSRval vp)
 {
-    return GetYogaGap(m_CanvasHandler->m_YogaRef, YGGutterRow, vp);
+    return GetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterRow, vp);
 }
 
 bool JSCanvas::JSGetter_columnGap(v8::Isolate *cx, JSRval vp)
 {
-    return GetYogaGap(m_CanvasHandler->m_YogaRef, YGGutterColumn, vp);
+    return GetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterColumn, vp);
 }
 
 bool JSCanvas::JSSetter_gap(v8::Isolate *cx, v8::Local<v8::Value> vp)

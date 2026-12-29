@@ -1114,9 +1114,10 @@ declare class Canvas implements NidiumEventEmitter {
     flexGrow: number;
     flexShrink: number;
     flexBasis: NidiumLength;
-    gap: number;
-    rowGap: number;
-    columnGap: number;
+    /** A number of points, or a percentage ("10%"), read back as it was given */
+    gap: number | string;
+    rowGap: number | string;
+    columnGap: number | string;
     aspectRatio: number;
     scale: number;
     scaleX: number;
@@ -1286,9 +1287,9 @@ interface NidiumElementStyle {
     alignItems?: "stretch" | "flex-start" | "center" | "flex-end" | "baseline" | string;
     alignContent?: string;
     alignSelf?: string;
-    gap?: number;
-    rowGap?: number;
-    columnGap?: number;
+    gap?: number | string;
+    rowGap?: number | string;
+    columnGap?: number | string;
     flexGrow?: number;
     flexShrink?: number;
     flexBasis?: NidiumLength;
