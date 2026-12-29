@@ -753,6 +753,13 @@ Other tools:
   are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
   A canvas and its context are two JS objects: the context traces its canvas, and each one tells the other when
   it's destroyed (`CanvasHandler::detachContext()`), `CanvasContext::getHandler()` can be null.
+  A canvas that is scaled or rotated, with all it has (16 canvases at least), is drawn once in a texture while its
+  matrix changes (`Context::Moving`, `Graphics::ComposeGroup` from `layerize()`, since 2026-12-29): made once what it
+  shows was the same for 3 frames, and released 4 frames after the matrix stopped, when everything is drawn by itself
+  again (the two differ along the edges, a mean of 0.3 of 255). Not with another matrix inside, a background effect, a
+  late image nor a canvas with its own OpenGL program. A canvas that is only moved isn't one: its boxes stay in the
+  batch. `Composition::moving` makes the switch a change, `getFrameStats().moving` counts the textures made, and
+  `NIDIUM_NO_MOVING_TEXTURE=1` never makes one. A panel of 1000 elements scaled and turned: 2.3 ms a frame, 0.5 with it.
   A canvas that clips and has 32 children or more in a column only looks at the rows near what is seen (since
   2026-12-29, `CanvasHandler::findRows()`: 10 000 rows that scroll take 0.04 ms a frame, 3 to 4 before). So whatever
   changes how far a canvas draws out of its box, or whether it shows, outside of the layout calls `inkChanged()`, and
@@ -1401,7 +1408,10 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux), lo
   of the data at `llhttp_get_error_pos()`.
 - Yoga is the commit of 2026-12-25 (since 2026-12-29), and does what CSS says where v3.2.2 didn't: a new
   configuration keeps its old mistakes unless it's told not to, which `CanvasHandler::ConfigureLayout()` does for the
-  canvases and for `setLayout()`. Only the automatic minimum size of an item stays 0. A basis in percents is the size
+  canvases and for `setLayout()`. The boxes of `setLayout()` and the DOM have the automatic minimum sizes of CSS
+  (`StandardLayoutConfig()`): an item isn't shrunk below its content unless it has a minimum or hides its overflow, and
+  what draws itself says its size with `minContentWidth` and `minContentHeight`. The canvases of the framework have not:
+  its applications count on items that shrink. A basis in percents is the size
   of the content while the one of the container isn't known: **`flex: 1` is a basis of `0%`**, as in CSS, never 0
   points, which gives nothing in a column as high as its content. Two patches: `patch/yoga_flex_items.patch` (the
   sizes of the items of a line; `Layout.js` has the cases) and `patch/yoga_round_laid_out.patch`, which only rounds to
