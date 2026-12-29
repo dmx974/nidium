@@ -250,7 +250,7 @@ The whole body is kept in memory until the `response` event (2 GB at most). Bodi
 new HTTPServer(ip, port [, options])
 ```
 
-Listens at once; throws "HTTPServer() couldn't listener on <port>" when the port is taken. The IP comes first:
+Listens at once; throws "HTTPServer() couldn't listen on <port>" when the port is taken. The IP comes first:
 `"0.0.0.0"` for every interface, `"127.0.0.1"` for local connections only.
 
 ```javascript
