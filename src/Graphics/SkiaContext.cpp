@@ -1247,6 +1247,47 @@ void SkiaContext::drawWithShadow(const SkPaint &paint, F draw)
 void SkiaContext::beginPath()
 {
     m_CurrentPath = std::make_unique<SkPathBuilder>();
+    m_Shape.verbs = 0;
+}
+
+/* |rrect| is what was just added to a path that had nothing. One without area is a line, once stroked */
+void SkiaContext::setShape(const SkRRect &rrect)
+{
+    m_Shape.rrect = rrect;
+    m_Shape.verbs = rrect.isEmpty() ? 0 : static_cast<int>(m_CurrentPath->verbs().size());
+}
+
+/* The current path, as the shape it is when it's only one */
+SkPath SkiaContext::getPath(bool stroked) const
+{
+    const SkSpan<const SkPathVerb> verbs = m_CurrentPath->verbs();
+    const int more                       = static_cast<int>(verbs.size()) - m_Shape.verbs;
+
+    /* Closed again after a circle : nothing, but a dot at its start when it's stroked with caps */
+    if (m_Shape.verbs > 0 && (more == 0 || (more == 1 && !stroked && verbs.back() == SkPathVerb::kClose))) {
+        return SkPath::RRect(m_Shape.rrect);
+    }
+
+    return m_CurrentPath->snapshot();
+}
+
+/* A blur is a formula for these shapes, and a layer that is blurred for a path, whatever it is */
+static void DrawShape(SkCanvas *canvas, const SkPath &path, const SkPaint &paint)
+{
+    SkRect rect;
+    SkRRect rrect;
+
+    if (!paint.getMaskFilter()) {
+        canvas->drawPath(path, paint);
+    } else if (path.isRRect(&rrect)) {
+        canvas->drawRRect(rrect, paint);
+    } else if (path.isOval(&rect)) {
+        canvas->drawOval(rect, paint);
+    } else if (path.isRect(&rect)) {
+        canvas->drawRect(rect, paint);
+    } else {
+        canvas->drawPath(path, paint);
+    }
 }
 
 void SkiaContext::moveTo(double x, double y)
@@ -1306,7 +1347,8 @@ void SkiaContext::updateMultisampling()
 void SkiaContext::drawCurrentPath(const SkPaint &paint, bool shadow, bool stroked)
 {
     SkCanvas *canvas = getCanvas();
-    SkPath path      = m_CurrentPath->snapshot();
+    /* The dashes start where the path does */
+    SkPath path      = paint.getPathEffect() ? m_CurrentPath->snapshot() : this->getPath(stroked);
     SkPaint devicePaint(paint);
     SkMatrix inverse;
 
@@ -1328,9 +1370,7 @@ void SkiaContext::drawCurrentPath(const SkPaint &paint, bool shadow, bool stroke
         devicePaint.setShader(paint.getShader()->makeWithLocalMatrix(getMatrix()));
     }
 
-    auto draw = [&path](SkCanvas *canvas, const SkPaint &paint) {
-        canvas->drawPath(path, paint);
-    };
+    auto draw = [&path](SkCanvas *canvas, const SkPaint &paint) { DrawShape(canvas, path, paint); };
 
     canvas->save();
 
@@ -1350,7 +1390,7 @@ void SkiaContext::drawCurrentPath(const SkPaint &paint, bool shadow, bool stroke
 
 void SkiaContext::willDrawPath(const SkPath &path, const SkMatrix &matrix)
 {
-    bool simple = path.isRect(nullptr) || path.isOval(nullptr);
+    bool simple = path.isRect(nullptr) || path.isOval(nullptr) || path.isRRect(nullptr);
 
     /* Simple shapes have their own shaders, the others are drawn by the CPU */
     this->willDraw(simple ? 1 : NIDIUM_RECORD_COST_PATH);
@@ -1374,9 +1414,7 @@ void SkiaContext::fillPath(const SkPath &path)
 {
     this->willDrawPath(path, getMatrix());
 
-    drawWithShadow(*PAINT, [&path](SkCanvas *canvas, const SkPaint &paint) {
-        canvas->drawPath(path, paint);
-    });
+    drawWithShadow(*PAINT, [&path](SkCanvas *canvas, const SkPaint &paint) { DrawShape(canvas, path, paint); });
 }
 
 void SkiaContext::strokePath(const SkPath &path)
@@ -1458,7 +1496,7 @@ void SkiaContext::clip()
     SkCanvas *canvas = getCanvas();
     SkM44 matrix     = canvas->getLocalToDevice();
 
-    SkPath path      = m_CurrentPath->snapshot();
+    SkPath path      = this->getPath();
 
     /* The matrix was already applied point by point. Don't use save(), it has the clip */
     canvas->resetMatrix();
@@ -1474,8 +1512,15 @@ void SkiaContext::rect(double x, double y, double width, double height)
         beginPath();
     }
 
-    m_CurrentPath->addPath(
-        SkPath::Rect(SkRect::MakeXYWH(x, y, width, height)), getMatrix());
+    const SkMatrix matrix = getMatrix();
+    const SkRect rect     = SkRect::MakeXYWH(x, y, width, height);
+    const bool alone      = m_CurrentPath->verbs().empty();
+
+    m_CurrentPath->addPath(SkPath::Rect(rect), matrix);
+
+    if (alone && matrix.rectStaysRect()) {
+        this->setShape(SkRRect::MakeRect(matrix.mapRect(rect)));
+    }
 }
 
 void SkiaContext::roundRect(double x, double y, double width, double height, double radius)
@@ -1486,8 +1531,15 @@ void SkiaContext::roundRect(double x, double y, double width, double height, dou
 
     radius = std::max(std::min({ radius, width / 2, height / 2 }), 0.0);
 
-    m_CurrentPath->addPath(
-        SkPath::RRect(SkRect::MakeXYWH(x, y, width, height), radius, radius), getMatrix());
+    const SkMatrix matrix = getMatrix();
+    const SkRRect rrect   = SkRRect::MakeRectXY(SkRect::MakeXYWH(x, y, width, height), radius, radius);
+    const bool alone      = m_CurrentPath->verbs().empty();
+
+    m_CurrentPath->addPath(SkPath::RRect(rrect), matrix);
+
+    if (std::optional<SkRRect> mapped = alone ? rrect.transform(matrix) : std::nullopt) {
+        this->setShape(*mapped);
+    }
 }
 
 void SkiaContext::drawBoxShadow(double x, double y, double width, double height, double radius,
@@ -1654,7 +1706,19 @@ void SkiaContext::arc(
     }
 
     /* kExtend : the current point, if any, is joined to the start of the arc */
-    m_CurrentPath->addPath(arc.detach(), getMatrix(), SkPath::kExtend_AddPathMode);
+    const SkMatrix matrix = getMatrix();
+    const bool alone      = m_CurrentPath->verbs().empty();
+
+    m_CurrentPath->addPath(arc.detach(), matrix, SkPath::kExtend_AddPathMode);
+
+    /* A circle, which one that is turned is too */
+    if (alone && r > 0 && (sweep >= 360 || sweep <= -360) && matrix.isSimilarity()) {
+        const SkPoint center  = matrix.mapPoint(SkPoint::Make(x, y));
+        const SkScalar radius = matrix.mapRadius(r);
+
+        this->setShape(SkRRect::MakeOval(SkRect::MakeLTRB(center.fX - radius, center.fY - radius,
+                                                          center.fX + radius, center.fY + radius)));
+    }
 }
 
 static constexpr double kEllipsePi = 3.14159265358979323846;

@@ -658,6 +658,20 @@ private:
 
     struct _State *m_State;
     std::unique_ptr<SkPathBuilder> m_CurrentPath;
+    /*
+        What the current path is when it's one rectangle, one round rectangle or
+        one circle, in surface coordinates, and the verbs it had then : it's
+        something else once it has more. Skia draws, clips and blurs them with
+        a shader of their own, but doesn't find them in a path that arc() or a
+        transformation made.
+    */
+    struct
+    {
+        SkRRect rrect;
+        int verbs = 0;
+    } m_Shape;
+    void setShape(const SkRRect &rrect);
+    SkPath getPath(bool stroked = false) const;
     /* Number of paths drawn by the CPU since the last frame */
     int m_BigPaths = 0;
     std::shared_ptr<CanvasSurface> m_CSurface;
