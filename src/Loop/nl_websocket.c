@@ -30,7 +30,18 @@ enum {
     WS_CTRL_FRAME_PONG  = 0xA
 };
 
-static void nl_ws_send_frame(websocket_state *state, int opcode);
+/* The most a control frame can have (RFC 6455, 5.5) */
+#define WS_CTRL_MAX_PAYLOAD 125
+
+/* Why a connection is closed (RFC 6455, 7.4.1) */
+enum {
+    WS_CLOSE_PROTOCOL_ERROR = 1002,
+    WS_CLOSE_INVALID_DATA   = 1007, /* A text that isn't UTF-8 */
+    WS_CLOSE_TOO_BIG        = 1009
+};
+
+static void nl_ws_send_frame(websocket_state *state, int opcode,
+                             const unsigned char *payload, size_t len);
 
 /* A key to mask a frame : the system gives them 64 at a time */
 static uint32_t nl_random32(nl_global *net)
@@ -79,6 +90,96 @@ static void nl_ws_mask(unsigned char *dst, const unsigned char *src,
     }
 }
 
+/*
+    UTF-8 as it comes, cut anywhere : |*state| goes from one call to the next,
+    and is 0 when no character waits for its end. Returns 0 if it's invalid
+    (the forms that are too long and the surrogates are).
+
+    The state is what the next byte can be : how many are still to come, and
+    the range of the next one, which only the first byte of a character
+    narrows.
+*/
+#define WS_UTF8_STATE(left, low, high) ((left) << 16 | (low) << 8 | (high))
+
+static int nl_ws_utf8(uint32_t *state, const unsigned char *data, size_t len)
+{
+    uint32_t st = *state;
+    size_t i    = 0;
+
+    while (i < len) {
+        unsigned char c = data[i];
+
+        if (st != 0) {
+            if (c < ((st >> 8) & 0xFF) || c > (st & 0xFF)) {
+                return 0;
+            }
+            st = (st >> 16) > 1 ? WS_UTF8_STATE((st >> 16) - 1, 0x80, 0xBF) : 0;
+            i++;
+            continue;
+        }
+
+        if (c < 0x80) {
+            uint64_t word;
+
+            /* ASCII, most often */
+            while (len - i >= sizeof(word)) {
+                memcpy(&word, data + i, sizeof(word));
+                if (word & 0x8080808080808080ULL) {
+                    break;
+                }
+                i += sizeof(word);
+            }
+            while (i < len && data[i] < 0x80) {
+                i++;
+            }
+            continue;
+        }
+
+        if (c >= 0xC2 && c <= 0xDF) {
+            st = WS_UTF8_STATE(1, 0x80, 0xBF);
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            st = WS_UTF8_STATE(2, c == 0xE0 ? 0xA0 : 0x80, c == 0xED ? 0x9F : 0xBF);
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            st = WS_UTF8_STATE(3, c == 0xF0 ? 0x90 : 0x80, c == 0xF4 ? 0x8F : 0xBF);
+        } else {
+            return 0;
+        }
+        i++;
+    }
+
+    *state = st;
+
+    return 1;
+}
+
+/* What the payload of a close frame has wrong : a code to close with, or 0 */
+static int nl_ws_check_close(const unsigned char *payload, size_t len)
+{
+    uint32_t utf8 = 0;
+    int code;
+
+    if (len == 0) {
+        return 0;
+    }
+    if (len == 1) {
+        return WS_CLOSE_PROTOCOL_ERROR;
+    }
+
+    code = payload[0] << 8 | payload[1];
+
+    /* 1004, 1005, 1006 and 1015 are never sent, 3000 to 4999 are free */
+    if (!((code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014)
+          || (code >= 3000 && code <= 4999))) {
+        return WS_CLOSE_PROTOCOL_ERROR;
+    }
+
+    if (!nl_ws_utf8(&utf8, payload + 2, len - 2) || utf8 != 0) {
+        return WS_CLOSE_INVALID_DATA;
+    }
+
+    return 0;
+}
+
 void nl_ws_init(websocket_state *state, int isclient)
 {
     state->socket     = NULL;
@@ -90,6 +191,7 @@ void nl_ws_init(websocket_state *state, int isclient)
     state->message        = NULL;
     state->message_len    = 0;
     state->message_opcode = 0;
+    state->utf8           = 0;
     state->key.pos    = 0;
     state->close_sent = 0;
     state->is_client  = isclient;
@@ -221,9 +323,10 @@ void nl_ws_write(websocket_state *state, unsigned char *data, size_t len,
     NL_socket_uncork(socket_client);
 }
 
-void nl_ws_close(websocket_state *state)
+static void nl_ws_close_with(websocket_state *state,
+                             const unsigned char *payload, size_t len)
 {
-    nl_ws_send_frame(state, WS_CTRL_FRAME_CLOSE);
+    nl_ws_send_frame(state, WS_CTRL_FRAME_CLOSE, payload, len);
 
     /*
         We delay the shutdown to avoid an
@@ -236,43 +339,47 @@ void nl_ws_close(websocket_state *state)
     NL_socket_shutdown_delay(state->socket, state->is_client ? 500 : 2000);
 }
 
+void nl_ws_close(websocket_state *state)
+{
+    nl_ws_close_with(state, NULL, 0);
+}
+
 void nl_ws_ping(websocket_state *state)
 {
-    nl_ws_send_frame(state, WS_CTRL_FRAME_PING);
+    nl_ws_send_frame(state, WS_CTRL_FRAME_PING, NULL, 0);
 }
 
-void nl_ws_pong(websocket_state *state)
+/* A control frame, with at most WS_CTRL_MAX_PAYLOAD bytes */
+static void nl_ws_send_frame(websocket_state *state, int opcode,
+                             const unsigned char *payload, size_t len)
 {
-    nl_ws_send_frame(state, WS_CTRL_FRAME_PONG);
-}
-
-static void nl_ws_send_frame(websocket_state *state, int opcode)
-{
-    if (state->close_sent) {
+    /* No socket : the connection isn't made yet, or is gone */
+    if (state->close_sent || state->socket == NULL) {
         return;
     }
 
     /* 0x80 == FIN frame (no continuation frame) */
-    unsigned char payload_head[2] = { 0x80 | opcode, 0x00 };
-
-    if (state->is_client) {
-        payload_head[1] |= 0x80;
-    }
+    unsigned char frame[2 + 4 + WS_CTRL_MAX_PAYLOAD]
+        = { 0x80 | opcode, (unsigned char)len };
+    size_t pos = 2;
 
     if (opcode == WS_CTRL_FRAME_CLOSE) {
         state->close_sent = 1;
     }
 
-    NL_socket_cork(state->socket);
-    NL_socket_write(state->socket, (void *)payload_head, 2, NL_DATA_COPY);
-
     if (state->is_client /* Masking */) {
         uint32_t cipherKey = nl_random32(state->socket->net);
 
-        NL_socket_write(state->socket, &cipherKey, sizeof(uint32_t),
-                         NL_DATA_COPY);
+        frame[1] |= 0x80;
+        memcpy(frame + pos, &cipherKey, sizeof(cipherKey));
+        pos += sizeof(cipherKey);
+
+        nl_ws_mask(frame + pos, payload, len, frame + 2, 0);
+    } else if (len > 0) {
+        memcpy(frame + pos, payload, len);
     }
-    NL_socket_uncork(state->socket);
+
+    NL_socket_write(state->socket, frame, pos + len, NL_DATA_COPY);
 }
 
 static void nl_ws_reset_frame_state(websocket_state *websocket)
@@ -294,9 +401,11 @@ static void nl_ws_reset_frame_state(websocket_state *websocket)
     The frame can't be accepted : close the connection and ignore what
     the other end still sends.
 */
-static int nl_ws_refuse_frame(websocket_state *websocket)
+static int nl_ws_refuse_frame(websocket_state *websocket, int code)
 {
-    nl_ws_close(websocket);
+    const unsigned char payload[2] = { code >> 8, code & 0xFF };
+
+    nl_ws_close_with(websocket, payload, sizeof(payload));
 
     nl_ws_release(websocket);
 
@@ -357,20 +466,68 @@ static void nl_ws_deliver_message(websocket_state *websocket)
 static int nl_ws_process_end_message(websocket_state *websocket);
 
 /*
+    The first byte of a frame : no extension gives a meaning to its reserved
+    bits, and what a frame can be depends on the message that is open.
+*/
+static int nl_ws_check_start(websocket_state *websocket)
+{
+    unsigned char start = websocket->frame_payload.start;
+    int fin             = start & 0x80;
+
+    if (start & 0x70) {
+        return 0;
+    }
+
+    switch (start & 0x0F) {
+        case WS_CTRL_FRAME_CLOSE:
+        case WS_CTRL_FRAME_PING:
+        case WS_CTRL_FRAME_PONG:
+            /* Never in several frames */
+            return fin != 0;
+        case WS_FRAME_TEXT:
+        case WS_FRAME_BINARY:
+            /*
+                The message before didn't end : only control frames come
+                between the frames of a message
+            */
+            return websocket->message_opcode == 0;
+        case WS_FRAME_CONTINUATION:
+            return websocket->message_opcode != 0;
+        default:
+            return 0;
+    }
+}
+
+/* The frame is a text, or goes on with one */
+static int nl_ws_is_text(websocket_state *websocket)
+{
+    int opcode = websocket->frame_payload.start & 0x0F;
+
+    return opcode == WS_FRAME_TEXT
+           || (opcode == WS_FRAME_CONTINUATION
+               && websocket->message_opcode == WS_FRAME_TEXT);
+}
+
+/*
     The length of the payload is known : check it and go to the next step.
     Returns 0 if nothing more must be processed.
 */
 static int nl_ws_length_done(websocket_state *websocket)
 {
     if (websocket->frame_payload.extended_length > NL_WS_MAX_PAYLOAD_SIZE) {
-        return nl_ws_refuse_frame(websocket);
+        return nl_ws_refuse_frame(websocket, WS_CLOSE_TOO_BIG);
+    }
+
+    if ((websocket->frame_payload.start & 0x08)
+        && websocket->frame_payload.extended_length > WS_CTRL_MAX_PAYLOAD) {
+        return nl_ws_refuse_frame(websocket, WS_CLOSE_PROTOCOL_ERROR);
     }
 
     /* A message in several frames has the limit of one in a frame */
     if ((websocket->frame_payload.start & 0x0F) == WS_FRAME_CONTINUATION
         && websocket->frame_payload.extended_length
                > NL_WS_MAX_PAYLOAD_SIZE - websocket->message_len) {
-        return nl_ws_refuse_frame(websocket);
+        return nl_ws_refuse_frame(websocket, WS_CLOSE_TOO_BIG);
     }
 
     websocket->step = websocket->mask ? WS_STEP_KEY : WS_STEP_DATA;
@@ -391,28 +548,35 @@ static int nl_ws_process_end_message(websocket_state *websocket)
 {
     unsigned char opcode = websocket->frame_payload.start & 0x0F;
     int fin              = websocket->frame_payload.start & 0x80;
-    int retval           = 1;
+    int wrong;
+
+    /* A text that ends in the middle of a character */
+    if (fin && nl_ws_is_text(websocket) && websocket->utf8 != 0) {
+        return nl_ws_refuse_frame(websocket, WS_CLOSE_INVALID_DATA);
+    }
 
     switch (opcode) {
         case WS_CTRL_FRAME_CLOSE:
-            nl_ws_close(websocket);
-            retval = 0; /* Don't process anything more */
-            break;
+            wrong = nl_ws_check_close(websocket->data, websocket->data_inkey);
+            if (wrong) {
+                return nl_ws_refuse_frame(websocket, wrong);
+            }
+            /* Answered with the code it has, if any (once : see close_sent) */
+            nl_ws_close_with(websocket, websocket->data,
+                             websocket->data_inkey >= 2 ? 2 : 0);
+            nl_ws_reset_frame_state(websocket);
+            /* Don't process anything more */
+            websocket->step = WS_STEP_END;
+            return 0;
         case WS_CTRL_FRAME_PING:
-            nl_ws_pong(websocket);
+            /* The payload tells the other end which ping this answers */
+            nl_ws_send_frame(websocket, WS_CTRL_FRAME_PONG, websocket->data,
+                             websocket->data_inkey);
             break;
         case WS_CTRL_FRAME_PONG:
             break;
         case WS_FRAME_TEXT:
         case WS_FRAME_BINARY:
-            if (websocket->message_opcode) {
-                /*
-                    The message before didn't end : only control frames
-                    come between the frames of a message
-                */
-                return nl_ws_refuse_frame(websocket);
-            }
-
             if (fin) {
                 websocket->on_frame(websocket, websocket->data,
                                     websocket->data_inkey,
@@ -427,10 +591,9 @@ static int nl_ws_process_end_message(websocket_state *websocket)
             }
             break;
         case WS_FRAME_CONTINUATION:
-            if (!websocket->message_opcode
-                || !nl_ws_append_to_message(websocket)) {
-                /* Nothing to continue, or more than a message can have */
-                return nl_ws_refuse_frame(websocket);
+            if (!nl_ws_append_to_message(websocket)) {
+                /* More than a message can have, or than the memory has */
+                return nl_ws_refuse_frame(websocket, WS_CLOSE_TOO_BIG);
             }
 
             if (fin) {
@@ -438,13 +601,13 @@ static int nl_ws_process_end_message(websocket_state *websocket)
             }
             break;
         default:
-            NL_ERROR("loop", "[Websocket] Got an unknown frame with opcode %.2x\n", opcode);
+            /* Not reached, see nl_ws_check_start() */
             break;
     }
 
     nl_ws_reset_frame_state(websocket);
 
-    return retval;
+    return 1;
 }
 
 void nl_ws_process_frame(websocket_state *websocket, const char *buf,
@@ -478,6 +641,15 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
             case WS_STEP_START:
                 /* Contain fragmentation infos & opcode (+ reserved bits) */
                 websocket->frame_payload.start = *pData;
+
+                if (!nl_ws_check_start(websocket)) {
+                    (void)nl_ws_refuse_frame(websocket, WS_CLOSE_PROTOCOL_ERROR);
+                    return;
+                }
+                if (websocket->message_opcode == 0) {
+                    websocket->utf8 = 0;
+                }
+
                 websocket->step                = WS_STEP_LENGTH;
                 websocket->data_inkey          = 0;
 
@@ -532,7 +704,7 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
                     /* The 4 upper bytes of the length must be 0 */
                     if ((websocket->frame_payload.extended_length
                          & 0xFFFFFFFFULL) != 0) {
-                        (void)nl_ws_refuse_frame(websocket);
+                        (void)nl_ws_refuse_frame(websocket, WS_CLOSE_TOO_BIG);
                         return;
                     }
 
@@ -576,7 +748,7 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
                     grown = (unsigned char *)realloc(websocket->data, size);
 
                     if (grown == NULL) {
-                        (void)nl_ws_refuse_frame(websocket);
+                        (void)nl_ws_refuse_frame(websocket, WS_CLOSE_TOO_BIG);
                         return;
                     }
 
@@ -590,6 +762,13 @@ void nl_ws_process_frame(websocket_state *websocket, const char *buf,
                                (size_t)websocket->data_inkey);
                 } else {
                     memcpy(websocket->data + websocket->data_inkey, pData, n);
+                }
+
+                if (nl_ws_is_text(websocket)
+                    && !nl_ws_utf8(&websocket->utf8,
+                                   websocket->data + websocket->data_inkey, n)) {
+                    (void)nl_ws_refuse_frame(websocket, WS_CLOSE_INVALID_DATA);
+                    return;
                 }
 
                 websocket->data_inkey += (int)n;

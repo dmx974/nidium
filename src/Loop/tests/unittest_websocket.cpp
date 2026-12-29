@@ -14,7 +14,14 @@
 
 #include "unittest.h"
 
+#include <nl_netlib.h>
 #include <nl_websocket.h>
+
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
 
 TEST(Websocket, Simple)
 {
@@ -356,4 +363,216 @@ TEST(Websocket, ComputeKey)
 
     // Keys are 24 characters : a longer one is refused
     EXPECT_TRUE(nl_ws_compute_key("0123456789012345678901234567890123", 34) == NULL);
+}
+
+/*
+    A state whose socket is one end of a connection : what it sends is read
+    from the other
+*/
+struct ws_pair {
+    nl_global *net;
+    websocket_state wss;
+    int fd = -1;
+
+    explicit ws_pair(int isclient) : net(NL_init())
+    {
+        struct sockaddr_in addr;
+        socklen_t len = sizeof(addr);
+        int listener  = static_cast<int>(socket(AF_INET, SOCK_STREAM, 0));
+        int accepted;
+
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family      = AF_INET;
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+
+        /* Any port that is free */
+        EXPECT_EQ(bind(listener, (struct sockaddr *)&addr, sizeof(addr)), 0);
+        EXPECT_EQ(listen(listener, 1), 0);
+        EXPECT_EQ(getsockname(listener, (struct sockaddr *)&addr, &len), 0);
+
+        fd = static_cast<int>(socket(AF_INET, SOCK_STREAM, 0));
+        EXPECT_EQ(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+        accepted = static_cast<int>(accept(listener, NULL, NULL));
+        sclose(listener);
+
+        nl_ws_init(&wss, isclient);
+        wss.on_frame             = ws_on_frame;
+        wss.socket               = NL_socket_new(NL_SOCKET_PT_TCP, accepted, net);
+        wss.socket->states.state = NL_SOCKET_ST_ONLINE;
+        wss.socket->states.type  = NL_SOCKET_TP_CLIENT;
+        ws_frames                = 0;
+        ws_messages.clear();
+    }
+
+    ~ws_pair()
+    {
+        nl_ws_release(&wss);
+        if (wss.socket) {
+            nl_socket_destroy(wss.socket);
+        }
+        sclose(fd);
+        NL_destroy(net);
+    }
+
+    void receive(const std::string &data)
+    {
+        nl_ws_process_frame(&wss, data.data(), data.size());
+    }
+
+    /* All it sent : read until the end of what it sends, so only once */
+    std::string sent()
+    {
+        std::string all;
+        char data[512];
+        int len;
+
+        shutdown(wss.socket->s.fd, 1 /* SHUT_WR, SD_SEND */);
+        while ((len = static_cast<int>(recv(fd, data, sizeof(data), 0))) > 0) {
+            all.append(data, len);
+        }
+
+        return all;
+    }
+};
+
+/* What the server answers to |data|, given whole, then byte by byte */
+static std::string ws_answer(const std::string &data)
+{
+    std::string answers[2];
+
+    for (int cut = 0; cut < 2; cut++) {
+        ws_pair server(0);
+
+        for (size_t pos = 0; pos < data.size(); pos += cut ? 1 : data.size()) {
+            server.receive(data.substr(pos, cut ? 1 : data.size()));
+        }
+        answers[cut] = server.sent();
+    }
+    EXPECT_EQ(answers[0], answers[1]);
+
+    return answers[0];
+}
+
+static std::string ws_closed(int code)
+{
+    return std::string("\x88\x02", 2) + static_cast<char>(code >> 8)
+           + static_cast<char>(code & 0xFF);
+}
+
+static std::string ws_text(const std::string &text, char start = '\x81')
+{
+    return std::string(1, start) + static_cast<char>(text.size()) + text;
+}
+
+/* The answer has what the ping had (RFC 6455, 5.5.3) */
+TEST(Websocket, PongHasThePayloadOfThePing)
+{
+    EXPECT_EQ(ws_answer(std::string("\x89\x02hi", 4)), std::string("\x8a\x02hi", 4));
+    EXPECT_EQ(ws_answer(std::string("\x89\x00", 2)), std::string("\x8a\x00", 2));
+
+    /* The longest one */
+    std::string most(125, 'p');
+    EXPECT_EQ(ws_answer(ws_text(most, '\x89')), ws_text(most, '\x8a'));
+
+    /* Masked by a client */
+    ws_pair client(1);
+
+    client.receive(std::string("\x89\x05hello", 7));
+    std::string pong = client.sent();
+
+    ASSERT_EQ(pong.size(), 11u);
+    EXPECT_EQ(pong.substr(0, 2), "\x8a\x85");
+    for (int i = 0; i < 5; i++) {
+        EXPECT_EQ(pong[6 + i] ^ pong[2 + i % 4], "hello"[i]);
+    }
+}
+
+/* Answered with its code, once, and nothing is read after it */
+TEST(Websocket, CloseIsAnsweredWithItsCode)
+{
+    {
+        ws_pair closed(0);
+
+        closed.receive(std::string("\x88\x04\x03\xe8ok\x81\x01x", 9));
+        EXPECT_EQ(closed.wss.step, WS_STEP_END);
+        closed.receive(ws_text("y") + ws_text("", '\x88'));
+
+        EXPECT_EQ(ws_frames, 0);
+        EXPECT_EQ(closed.sent(), ws_closed(1000));
+    }
+
+    EXPECT_EQ(ws_answer(ws_text("", '\x88')), std::string("\x88\x00", 2));
+}
+
+TEST(Websocket, RefusedFrames)
+{
+    /* Reserved bits, opcodes that don't exist, control frames in parts */
+    for (int start : { 0xC1, 0xA1, 0x91, 0x83, 0x87, 0x8B, 0x8F, 0x09, 0x0A, 0x08 }) {
+        EXPECT_EQ(ws_answer(std::string(1, static_cast<char>(start)) + "\x01x"), ws_closed(1002)) << start;
+    }
+    /* Nothing to continue, and a message in another one */
+    EXPECT_EQ(ws_answer(ws_text("x", '\x80')), ws_closed(1002));
+    EXPECT_EQ(ws_answer(ws_text("x", '\x01') + ws_text("y")), ws_closed(1002));
+    /* A control frame that is too long, a message that is */
+    EXPECT_EQ(ws_answer(std::string("\x89\x7e\x00\x7e", 4)), ws_closed(1002));
+    EXPECT_EQ(ws_answer(std::string("\x82\x7f\x00\x00\x00\x00\xff\xff\xff\xff", 10)), ws_closed(1009));
+    EXPECT_EQ(ws_answer(std::string("\x82\x7f\x00\x00\x00\x01\x00\x00\x00\x00", 10)), ws_closed(1009));
+}
+
+TEST(Websocket, Utf8)
+{
+    /* The limits of each length */
+    for (const char *text : { "", "abcdefghijklmnop", "\x7f", "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80",
+                              "\xed\x9f\xbf", "\xee\x80\x80", "\xef\xbf\xbf", "\xf0\x90\x80\x80",
+                              "\xf4\x8f\xbf\xbf", "abcdefgh\xce\xba" }) {
+        EXPECT_EQ(ws_answer(ws_text(text)), "") << text;
+        /* Cut in two frames, with a ping between them that isn't a text */
+        for (size_t cut = 0; cut <= strlen(text); cut++) {
+            EXPECT_EQ(ws_answer(ws_text(std::string(text, cut), '\x01') + ws_text("\xff", '\x89')
+                                + ws_text(text + cut, '\x80')),
+                      ws_text("\xff", '\x8a')) << text << " cut at " << cut;
+        }
+    }
+
+    /* Too long for what they say, surrogates, after the last one, alone, not ended */
+    for (const char *text : { "\x80", "\xc0\x80", "\xc1\xbf", "\xe0\x9f\xbf", "\xed\xa0\x80", "\xf0\x8f\xbf\xbf",
+                              "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xff", "\xce", "\xe2\x82", "\xf0\x9f\x98",
+                              "abcdefgh\xce", "\xce" "a" }) {
+        EXPECT_EQ(ws_answer(ws_text(text)), ws_closed(1007)) << text;
+        /* Bytes are bytes */
+        EXPECT_EQ(ws_answer(ws_text(text, '\x82')), "") << text;
+    }
+}
+
+/* A client masks what the server gets : it's checked once unmasked */
+TEST(Websocket, Utf8Masked)
+{
+    const std::string text = "ab\xc3\xa9 \xf0\x9f\x98\x80!";
+    const char key[4]      = { '\x81', '\xff', '\x7f', '\xc0' };
+    std::string frame      = { '\x81', static_cast<char>(0x80 | text.size()) };
+
+    frame.append(key, 4);
+    for (size_t i = 0; i < text.size(); i++) {
+        frame += static_cast<char>(text[i] ^ key[i % 4]);
+    }
+
+    EXPECT_EQ(ws_answer(frame), "");
+    ASSERT_EQ(ws_messages.size(), 1u);
+    EXPECT_EQ(ws_messages[0].first, text);
+}
+
+TEST(Websocket, CloseCodes)
+{
+    auto close = [](int code, const std::string &reason) {
+        return ws_text(ws_closed(code).substr(2) + reason, '\x88');
+    };
+
+    for (int code : { 1000, 1003, 1007, 1014, 3000, 4999 }) {
+        EXPECT_EQ(ws_answer(close(code, "why")), ws_closed(code)) << code;
+    }
+    for (int code : { 0, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000, 65535 }) {
+        EXPECT_EQ(ws_answer(close(code, "why")), ws_closed(1002)) << code;
+    }
+    EXPECT_EQ(ws_answer(ws_text("x", '\x88')), ws_closed(1002));
+    EXPECT_EQ(ws_answer(close(1000, "\xce")), ws_closed(1007));
 }

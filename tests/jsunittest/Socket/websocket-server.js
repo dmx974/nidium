@@ -341,3 +341,81 @@ Tests.registerAsync("Websocket - NUL in a string", function(next) {
         next();
     };
 }, 3000);
+
+// Half a pair of surrogates has no UTF-8 : the other end would refuse the text
+Tests.registerAsync("Websocket - half a pair of surrogates", function(next) {
+    var server = new WebSocketServer("ws://127.0.0.1:9056/");
+    var client = new WebSocket("ws://127.0.0.1:9056/");
+    var got = [];
+
+    server.onmessage = function(peer, ev) {
+        peer.send(ev.data + "\ud83d");
+    };
+
+    client.onopen = function() {
+        client.send("a\ud83db \u00e9\ud83d\ude00");
+    };
+
+    client.onmessage = function(ev) {
+        got.push(ev.data);
+        client.close();
+    };
+
+    client.onclose = function() {
+        Assert.equal(got.join("|"), "a\ufffdb \u00e9\ud83d\ude00\ufffd");
+        next();
+    };
+}, 3000);
+
+// Refused with their code, and never given to the application
+Tests.registerAsync("Websocket - frames the protocol doesn't allow", function(next) {
+    var server = new WebSocketServer("ws://127.0.0.1:9057/");
+    var messages = [];
+    var answers = [];
+    var cases = [
+        [0x81, 0x82, 0, 0, 0, 0, 0xce, 0x61],   // a text that isn't UTF-8 : 1007
+        [0xc1, 0x81, 0, 0, 0, 0, 0x61],         // a reserved bit : 1002
+        [0x88, 0x82, 0, 0, 0, 0, 0x03, 0xed]    // a code that is never sent : 1002
+    ];
+
+    server.onmessage = function(peer, ev) {
+        messages.push(ev.data);
+    };
+
+    function run() {
+        var bytes = cases.shift();
+
+        if (!bytes) {
+            Assert.equal(answers.join(" "), "136,2,3,239 136,2,3,234 136,2,3,234");
+            Assert.equal(messages.length, 0);
+            next();
+            return;
+        }
+
+        var raw = new Socket("127.0.0.1", 9057).connect();
+        var upgraded = false;
+
+        raw.binary = true;
+
+        raw.onconnect = function() {
+            raw.write("GET / HTTP/1.1\r\nHost: 127.0.0.1:9057\r\nUpgrade: websocket\r\n"
+                      + "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                      + "Sec-WebSocket-Version: 13\r\n\r\n");
+        };
+
+        raw.onread = function(data) {
+            if (!upgraded) {
+                upgraded = true;
+                raw.write(new Uint8Array(bytes));
+                return;
+            }
+
+            answers.push(Array.from(new Uint8Array(data)).join(","));
+            raw.onread = null;
+            raw.disconnect();
+            run();
+        };
+    }
+
+    run();
+}, 3000);
