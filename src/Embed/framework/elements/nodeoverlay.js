@@ -25,12 +25,12 @@
         goto(elem) {
             let { aleft, atop, width, height } = elem.getDimensions();
 
-            setAnimation((elem) => {
-                elem.left   = aleft;
-                elem.top    = atop;
-                elem.width  = width;
-                elem.height = height;
-            }, 200, Easing.Exponential.Out, this);
+            Animate(200, Animate.ease.outExpo, () => {
+                this.left   = aleft;
+                this.top    = atop;
+                this.width  = width;
+                this.height = height;
+            });
         }
     }
 

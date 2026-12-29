@@ -2461,13 +2461,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ###############################################################################
-easing - Easing functions
-###############################################################################
-Easing functions from http://robertpenner.com/easing/ <Robert Penner, http://robertpenner.com/easing_terms_of_use.html>
-JavaScript from Phaser <https://github.com/photonstorm/phaser/blob/master/license.txt|MIT License>
-
-
-###############################################################################
 JNIPP - A C++11 Java Native Interface wrapper supposed to make life easier.
 ###############################################################################
 Copyright 2015 Moritz Moeller

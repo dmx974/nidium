@@ -39,54 +39,44 @@
             this._closing = false;
         }
 
-        open(duration=1200, easing=Easing.Exponential.Out) {
+        open(duration=1200, easing=Animate.ease.outExpo) {
             if (this._opening) return false;
 
-            if (this._closing) {
-                this._closing = false;
-                this.anim.cancel();
-            }
-
+            this._closing = false;
             this.bringToFront();
 
             this._opening = true;
-            this.anim = setAnimation(
-                s => {
-                    s.opacity = this.finalOpacity;
-                },
-                duration,
-                easing,
-                this.style
-            );
+            this.anim = Animate(duration, easing, () => {
+                this.opacity = this.finalOpacity;
+            });
 
-            this.anim.onFinish = () => {
+            /* (false when the other way took over) */
+            this.anim.finished.then((finished) => {
+                if (!finished) {
+                    return;
+                }
                 this._opening = false;
-            };
+            });
         }
 
-        close(duration=1200, easing=Easing.Exponential.Out) {
+        close(duration=1200, easing=Animate.ease.outExpo) {
             if (this._closing) return false;
 
-            if (this._opening) {
-                this._opening = false;
-                //this.anim.cancel();
-            }
-
+            this._opening = false;
             this.bringToFront();
             this._closing = true;
-            this.anim = setAnimation(
-                s => {
-                    s.opacity = 0;
-                },
-                duration,
-                easing,
-                this.style
-            );
+            this.anim = Animate(duration, easing, () => {
+                this.opacity = 0;
+            });
 
-            this.anim.onFinish = () => {
+            /* (false when the other way took over) */
+            this.anim.finished.then((finished) => {
+                if (!finished) {
+                    return;
+                }
                 this._closing = false;
                 this.sendToBack();
-            };
+            });
         }
     }
 

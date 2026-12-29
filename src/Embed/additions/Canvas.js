@@ -5,9 +5,6 @@
 */
 
 
-const { setAnimation, Easing } = require("AnimationBlock");
-
-
 {
     const s_ShadowRoot = require("../Symbols.js").ElementShadowRoot;
 

@@ -170,17 +170,10 @@
 
                 this._opened = true;
 
-                this.anim = setAnimation(
-                    (side, view) => {
-                        //side.width = this.sidewidth;
-                        side.opacity = __opacity_hi__;
-                        view.left = this.sidewidth;
-                    },
-                    __next_duration__,
-                    Easing.Exponential.Out,
-                    side,
-                    this.view
-                );
+                this.anim = Animate(__next_duration__, Animate.ease.outExpo, () => {
+                    side.opacity = __opacity_hi__;
+                    this.view.left = this.sidewidth;
+                });
                 this.view.__overlay__.open(__next_duration__);
             }
 
@@ -190,22 +183,21 @@
                 this._opened = false;
 
                 this.show();
-                this.anim = setAnimation(
-                    (side, view) => {
-                        side.opacity = __opacity_lo__;
-                        view.left = 0;
-                    },
-                    __back_duration__,
-                    Easing.Exponential.Out,
-                    side,
-                    this.view
-                );
+                this.anim = Animate(__back_duration__, Animate.ease.outExpo, () => {
+                    side.opacity = __opacity_lo__;
+                    this.view.left = 0;
+                });
 
-                this.anim.onFinish = () => {
+                this.anim.finished.then((finished) => {
+                    /* It was opened again meanwhile */
+                    if (!finished) {
+                        return;
+                    }
+
                     this.hide();
                     this.style.display = "none";
                     callback.call(this);
-                };
+                });
 
                 this.view.__overlay__.close(__back_duration__);
 

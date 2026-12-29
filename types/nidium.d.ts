@@ -3122,13 +3122,6 @@ declare module "BackButton" {
     }): { readonly canvas: Canvas | null; visible: boolean; remove(): void } | null;
 }
 
-declare module "AnimationBlock" {
-    /** Animates what |change| sets on |objects|, for |duration| ms */
-    export function setAnimation(change: (...objects: any[]) => any, duration: number, ease: (...args: any[]) => number,
-        ...objects: any[]): { onFinish: () => void; readonly finished: boolean };
-    export const Easing: Record<string, any>;
-}
-
 declare module "Elements" {
     const Elements: NidiumElementsModule;
     export = Elements;
@@ -3151,6 +3144,62 @@ declare module "Navigator" {
         reset(): void;
     }
 }
+
+// ============================================================================
+// Animation
+// ============================================================================
+
+/** From 0 to 1, how far a value is at a time from 0 to 1 */
+type NidiumEase = (time: number) => number;
+
+type NidiumEaseName = "linear" | "in" | "out" | "inOut" |
+    `${"in" | "out" | "inOut"}${"Quad" | "Cubic" | "Quart" | "Quint" | "Sine" | "Expo" | "Circ" | "Elastic" | "Back" | "Bounce"}`;
+
+interface NidiumAnimateOptions {
+    /** Milliseconds, of one way. 250 by default, or the time a spring takes to stop */
+    duration?: number;
+    /** Animate.ease.inOut by default */
+    ease?: NidiumEase;
+    /** Milliseconds before it starts */
+    delay?: number;
+    /** How many times it's played, or true for one that never ends */
+    loop?: number | boolean;
+    /** Each time, it goes there and comes back */
+    reverse?: boolean;
+    /** 2 is two times faster. 1 by default */
+    speed?: number;
+}
+
+interface NidiumAnimation {
+    /** True once it's at its end, false when it was stopped, or when others took all it had */
+    readonly finished: Promise<boolean>;
+    readonly playing: boolean;
+    /** Milliseconds, of one way */
+    readonly duration: number;
+    pause(): void;
+    resume(): void;
+    /** What it animates stays where it is */
+    stop(): void;
+    /** What it animates goes to its end */
+    finish(): void;
+}
+
+interface NidiumAnimate {
+    /** Animates what |block| sets : the canvases, the elements, their styles, and the |objects| it's given */
+    <T extends any[]>(block: (...objects: T) => void, ...objects: T): NidiumAnimation;
+    <T extends any[]>(options: number | NidiumAnimateOptions, block: (...objects: T) => void, ...objects: T): NidiumAnimation;
+    <T extends any[]>(options: number | NidiumAnimateOptions, ease: NidiumEase, block: (...objects: T) => void,
+        ...objects: T): NidiumAnimation;
+    /** Gives |change| a value that goes from one number to another, at each frame */
+    value(from: number, to: number, options: number | NidiumAnimateOptions, change: (value: number) => void): NidiumAnimation;
+    readonly ease: Readonly<Record<NidiumEaseName, NidiumEase>>;
+    /** cubic-bezier() of CSS */
+    bezier(x1: number, y1: number, x2: number, y2: number): NidiumEase;
+    steps(count: number, atStart?: boolean): NidiumEase;
+    spring(options?: { stiffness?: number; damping?: number }): NidiumEase;
+}
+
+declare const Animate: NidiumAnimate;
 
 // ============================================================================
 // Ambient Component & Asset Module Declarations (.nts, .nc, .nml, .nss)

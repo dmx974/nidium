@@ -6,7 +6,6 @@
 
 (function() {
     const { StyleContainer, ElementStyle, OwnStyles } = require("ElementsStyles");
-    const { setAnimation, Easing } = require("AnimationBlock");
     const Elements = require("Elements");
     const drawer = require("../core/drawer.js");
     const VM = require("VM");
@@ -589,20 +588,11 @@
 
             var node = this.getActiveElement();
 
-            if (this.activeAnimation) {
-                this.activeAnimation.cancel();
-            }
-
             node.show();
             node.style.opacity = 0.15;
-            this.activeAnimation = setAnimation(
-                (node) => {
-                    node.opacity = 0.25;
-                },
-                500,
-                Easing.Exponential.In,
-                node
-            );
+            this.activeAnimation = Animate(500, Animate.ease.inExpo, () => {
+                node.opacity = 0.25;
+            });
 
             this.__activelayer__ = node;
             this.setActiveElementShader();
@@ -641,24 +631,18 @@
             var node = this.__activelayer__;
             var time = (+new Date()) - this.__activedate__;
 
-            this.activeAnimation.cancel();
+            this.activeAnimation.stop();
 
             if (time<50) {
                 this.stopActiveElement();
             } else {
                 node.style.opacity = 0.75;
-                this.activeAnimation = setAnimation(
-                    (node) => {
-                        node.opacity = 0.0;
-                    },
-                    800,
-                    Easing.Sinusoidal.Out,
-                    node
-                );
+                this.activeAnimation = Animate(800, Animate.ease.outSine, () => {
+                    node.opacity = 0.0;
+                });
 
-                this.activeAnimation.onFinish = () => {
-                    this.stopActiveElement();
-                };
+                /* (false when another press took over) */
+                this.activeAnimation.finished.then((finished) => finished && this.stopActiveElement());
             }
         }
 
@@ -839,21 +823,17 @@
         }
 
         fadein(duration, callback) {
-            var callback = callback || function(){};
-
-            setAnimation((style) => {
-                style.opacity = 1;
-            }, duration, Easing.Sinusoidal.Out, this.style)(callback);
+            Animate(duration, Animate.ease.outSine, () => {
+                this.opacity = 1;
+            }).finished.then((finished) => finished && callback && callback.call(this));
 
             return this;
         }
 
         fadeout(duration, callback) {
-            var callback = callback || function(){};
-
-            setAnimation((style) => {
-                style.opacity = 0;
-            }, duration, Easing.Sinusoidal.In, this.style)(callback);
+            Animate(duration, Animate.ease.inSine, () => {
+                this.opacity = 0;
+            }).finished.then((finished) => finished && callback && callback.call(this));
 
             return this;
         }

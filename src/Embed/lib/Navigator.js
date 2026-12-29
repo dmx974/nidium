@@ -144,20 +144,17 @@ class Navigator extends Elements.Element {
     slideToLeft(scene, duration, callback=function(){}) {
         scene.opacity = __opacity_hi__;
 
-        var anim = setAnimation(
-            c => {
-                c.left = -this.parentWidth;
-                c.opacity = __opacity_lo__;
-            },
-            duration,
-            Easing.Exponential.Out,
-            scene
-        );
+        Animate(duration, Animate.ease.outExpo, () => {
+            scene.left = -this.parentWidth;
+            scene.opacity = __opacity_lo__;
+        }).finished.then((finished) => {
+            if (!finished) {
+                return;
+            }
 
-        anim.onFinish = () => {
             this.hideScene(scene);
             callback.call(this);
-        };
+        });
     }
 
     slideFromRight(scene, duration, callback=function(){}) {
@@ -166,19 +163,16 @@ class Navigator extends Elements.Element {
         scene.left = this.parentWidth;
         scene.opacity = __opacity_lo__;
 
-        var anim = setAnimation(
-            c => {
-                c.left = 0;
-                c.opacity = __opacity_hi__;
-            },
-            duration,
-            Easing.Exponential.Out,
-            scene
-        );
+        Animate(duration, Animate.ease.outExpo, () => {
+            scene.left = 0;
+            scene.opacity = __opacity_hi__;
+        }).finished.then((finished) => {
+            if (!finished) {
+                return;
+            }
 
-        anim.onFinish = () => {
             callback.call(this);
-        };
+        });
     }
 
     slideFromLeft(scene, duration, callback=function(){}) {
@@ -187,19 +181,16 @@ class Navigator extends Elements.Element {
         scene.left = -this.parentWidth;
         scene.opacity = __opacity_lo__;
 
-        var anim = setAnimation(
-            c => {
-                c.left = 0;
-                c.opacity = __opacity_hi__;
-            },
-            __back_duration__,
-            Easing.Exponential.Out,
-            scene
-        );
+        Animate(__back_duration__, Animate.ease.outExpo, () => {
+            scene.left = 0;
+            scene.opacity = __opacity_hi__;
+        }).finished.then((finished) => {
+            if (!finished) {
+                return;
+            }
 
-        anim.onFinish = () => {
             callback.call(this);
-        };
+        });
     }
 
     push(nextScene, duration = 0) {
@@ -229,21 +220,18 @@ class Navigator extends Elements.Element {
         var currScene = this.history.pop();
         currScene.opacity = __opacity_hi__;
 
-        var anim = setAnimation(
-            c => {
-                c.left = this.parentWidth;
-                c.opacity = __opacity_lo__;
-            },
-            __back_duration__,
-            Easing.Exponential.Out,
-            currScene
-        );
+        Animate(__back_duration__, Animate.ease.outExpo, () => {
+            currScene.left = this.parentWidth;
+            currScene.opacity = __opacity_lo__;
+        }).finished.then((finished) => {
+            if (!finished) {
+                return;
+            }
 
-        anim.onFinish = () => {
             currScene.emit("destroy", {});
             currScene.removeFromParent();
             callback.call(this);
-        };
+        });
 
         var prevScene = this.history[this.history.length - 1];
         this.slideFromLeft(prevScene, __back_duration__);
