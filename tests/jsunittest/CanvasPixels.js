@@ -3937,6 +3937,51 @@ Tests.registerAsync("Canvas transform, what moves is drawn from a texture", func
     }, 200);
 }, 6000);
 
+Tests.registerAsync("Canvas transform, what turns over the edge of a clip keeps its texture", function(next) {
+    // Its canvases come in the clip and go out of it as it turns : what is in the texture stays the same
+    function make(parent, color, left, top, width, height, position) {
+        var c = new Canvas(width, height);
+        c.position = position;
+        c.left = left;
+        c.top = top;
+        c.ownSurface = false;
+        parent.add(c);
+        var ctx = c.getContext("2d");
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, width, height);
+        return c;
+    }
+    var holder = make(document.canvas, "#808080", 40, 20, 200, 160, "absolute");
+    holder.overflow = false;
+    // Its center is on the right edge of the holder
+    var panel = make(holder, "#0000ff", 120, 20, 160, 120, "relative");
+    for (var i = 0; i < 30; i++) {
+        make(panel, i % 2 ? "#ff0000" : "#0000ff", 4 + (i % 6) * 26, 4 + Math.floor(i / 6) * 23, 20, 18, "relative");
+    }
+
+    document.getScreenData();
+    setTimeout(function() {
+        var before = document.getFrameStats(), frame = 0;
+        requestAnimationFrame(function step() {
+            if (frame++ < 24) {
+                panel.rotate = frame * 3;
+                requestAnimationFrame(step);
+                return;
+            }
+            try {
+                var stats = document.getFrameStats(), screen = document.getScreenData();
+                var out = ((100 * RATIO) * screen.width + 250 * RATIO) * 4;
+                Assert.equal(stats.moving - before.moving, 1, "one texture while it turns");
+                Assert.equal(stats.mismatches, before.mismatches, "what was drawn of the window is what all of it is");
+                assertColor(Array.from(screen.data.slice(out, out + 4)), WHITE, "nothing of it out of the clip");
+            } finally {
+                holder.removeFromParent();
+                next();
+            }
+        });
+    }, 200);
+}, 6000);
+
 Tests.register("Canvas2D resized, then drawn at once", function() {
     // The new size is the one of the context at once, not at the next layout
     var c = new Canvas(10, 10), ctx = c.getContext("2d");
