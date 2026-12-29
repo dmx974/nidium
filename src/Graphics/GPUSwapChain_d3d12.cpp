@@ -155,9 +155,10 @@ WGPUTexture GPUSwapChain::acquire()
     begin.initialized    = false;
 
     if (m_Read && !D3D12Context::IsDone(read)) {
-        begin.fenceCount     = 1;
-        begin.fences         = &m_Read;
-        begin.signaledValues = &read;
+        begin.fenceCount         = 1;
+        begin.fences             = &m_Read;
+        begin.signaledValueCount = 1;
+        begin.signaledValues     = &read;
     }
 
     m_Accessed = wgpuSharedTextureMemoryBeginAccess(buffer.memory, m_Texture, &begin) == WGPUStatus_Success;
