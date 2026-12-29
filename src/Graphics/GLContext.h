@@ -45,7 +45,7 @@ namespace Graphics {
     } while (false)
 #endif
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
 /*
     No OpenGL at all with Metal (and none on iOS) : nothing has a context of
     it, GLContext.cpp and GLState.cpp aren't built, and these calls are never

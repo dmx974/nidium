@@ -353,7 +353,10 @@ target_include_directories(nidiumfrontend PUBLIC Interface AV)
 target_compile_definitions(nidiumfrontend PRIVATE NIDIUM_SVG)
 if(WIN32)
     # opengl32.dll only has OpenGL 1.1, see Graphics/GLHeader.h
-    target_sources(nidiumfrontend PRIVATE Graphics/GLLoader_win.cpp Graphics/ImageGenerator_win.cpp)
+    target_sources(nidiumfrontend PRIVATE Graphics/ImageGenerator_win.cpp)
+    if(NOT NIDIUM_D3D12)
+        target_sources(nidiumfrontend PRIVATE Graphics/GLLoader_win.cpp)
+    endif()
 elseif(NOT NIDIUM_METAL)
     target_compile_definitions(nidiumfrontend PUBLIC GL_GLEXT_PROTOTYPES)
 endif()
@@ -423,7 +426,9 @@ if(NIDIUM_WEBGPU)
                                           ${webgpu_gen}/Binding/JSWebGPUGenerated.cpp)
 
     # What a canvas shows : memory that Dawn and Skia both have, which is what each platform has for that
-    if(WIN32)
+    if(NIDIUM_D3D12)
+        target_sources(nidiumfrontend PRIVATE Graphics/GPUSwapChain_d3d12.cpp)
+    elseif(WIN32)
         target_sources(nidiumfrontend PRIVATE Graphics/GPUSwapChain_win.cpp)
     else()
         target_sources(nidiumfrontend PRIVATE Graphics/GPUSwapChain.cpp)
@@ -444,10 +449,33 @@ endif()
 # The window drawn with the OpenGL of the system : its contexts, and the programs that
 # draw the canvases that have one (a shader, deformed vertices). Not with Metal, which
 # has no OpenGL at all, as iOS (Vulkan has no OpenGL context either, but still builds them)
-if(NOT NIDIUM_METAL)
+if(NOT NIDIUM_METAL AND NOT NIDIUM_D3D12)
     target_sources(nidiumfrontend PRIVATE
         Graphics/GLContext.cpp
         Graphics/GLState.cpp)
+endif()
+# Skia draws with Graphite, through a device of Dawn on Direct3D 12 : no OpenGL at all
+if(NIDIUM_D3D12)
+    if(NIDIUM_WEBGL AND NOT NIDIUM_WEBGL_ANGLE)
+        message(FATAL_ERROR "NIDIUM_D3D12 : WebGL needs NIDIUM_WEBGL_ANGLE, there is no OpenGL context")
+    endif()
+    target_sources(nidiumfrontend PRIVATE
+        Graphics/D3D12Context.cpp
+        Graphics/DawnDevice.cpp
+        Graphics/GraphitePipelines.cpp
+        Graphics/ShaderLayer.cpp
+        Graphics/SharedImage_win.cpp)
+    target_compile_definitions(nidiumfrontend PUBLIC
+        NIDIUM_D3D12 NIDIUM_NO_OPENGL NIDIUM_WINDOW_RENDERER NIDIUM_GRAPHITE NIDIUM_DAWN)
+    # The shader of a 2D canvas is run by ANGLE, whether there is WebGL or not
+    if(NOT (NIDIUM_WEBGL AND NIDIUM_WEBGL_ANGLE))
+        target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp)
+    endif()
+    # What Dawn compiled is kept with what WebGPU does
+    if(NOT NIDIUM_WEBGPU)
+        target_sources(nidiumfrontend PRIVATE Binding/WebGPUPlatform.cpp)
+    endif()
+    target_link_libraries(nidiumfrontend PUBLIC dep::dawn dcomp d3d12 dxgi d3d11)
 endif()
 # Skia draws with Metal, in a layer of Metal : no OpenGL context at all
 if(NIDIUM_METAL)
@@ -459,7 +487,7 @@ if(NIDIUM_METAL)
     endif()
     target_sources(nidiumfrontend PRIVATE Graphics/MetalContext.mm Graphics/ShaderLayer.cpp)
     # NIDIUM_WINDOW_RENDERER : the window isn't drawn with OpenGL (Graphics/WindowRenderer.h)
-    target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_METAL NIDIUM_WINDOW_RENDERER)
+    target_compile_definitions(nidiumfrontend PUBLIC NIDIUM_METAL NIDIUM_NO_OPENGL NIDIUM_WINDOW_RENDERER)
     # The shader of a 2D canvas is run by ANGLE, whether there is WebGL or not
     if(NOT (NIDIUM_WEBGL AND NIDIUM_WEBGL_ANGLE))
         target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp Graphics/IOSurfaceImage.cpp)
@@ -516,10 +544,13 @@ if(NIDIUM_AUDIO)
         set_source_files_properties(AV/SoundEngine.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     if(WIN32)
-        # The frames of D3D11VA drawn by OpenGL
-        target_sources(nidiumfrontend PRIVATE
-            Graphics/VideoConverter_win.cpp Graphics/VideoTextures_win.cpp Graphics/VideoFrameImage_win.cpp
-            AV/DecodeQueue_win.cpp)
+        # The frames of D3D11VA, given to who draws the window
+        target_sources(nidiumfrontend PRIVATE Graphics/VideoConverter_win.cpp AV/DecodeQueue_win.cpp)
+        if(NIDIUM_D3D12)
+            target_sources(nidiumfrontend PRIVATE Graphics/VideoFrameImage_d3d12.cpp)
+        else()
+            target_sources(nidiumfrontend PRIVATE Graphics/VideoTextures_win.cpp Graphics/VideoFrameImage_win.cpp)
+        endif()
         # MIDI input (winmm), WASAPI input/output, MMCSS
         target_sources(nidiumfrontend PRIVATE AV/MIDI_win.cpp AV/WasapiOutput.cpp AV/AudioInput_win.cpp)
         target_link_libraries(nidiumfrontend PUBLIC winmm avrt ole32)

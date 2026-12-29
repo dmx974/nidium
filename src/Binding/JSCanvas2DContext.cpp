@@ -31,7 +31,7 @@
 #include "Binding/JSPath2D.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
 #include "Graphics/ShaderLayer.h"
 
 #include <angle_entry_points.h>
@@ -95,11 +95,13 @@ AutoGLProgram::~AutoGLProgram()
 {
     NIDIUM_GL_CALL_MAIN(UseProgram(0));
 
-    GrDirectContext *gr = SkiaContext::GetGrContext();
+#ifndef NIDIUM_GRAPHITE
+    SkiaGPU *gr = SkiaContext::GetGrContext();
 
     if (gr) {
         gr->resetContext(kProgram_GrGLBackendState);
     }
+#endif
 }
 // }}}
 
@@ -1218,7 +1220,7 @@ bool Canvas2DContext::JS_attachFragmentShader(v8::Isolate *cx, JSCallArgs &args)
     }
 
     JSCanvasGLProgram *glProgram = new JSCanvasGLProgram(cx, program);
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     glProgram->m_Layer = m_ShaderLayer;
 #endif
     v8::Local<v8::Object> canvasProgram = glProgram->getJSObject();
@@ -2075,7 +2077,7 @@ uint32_t Canvas2DContext::compileCoopFragmentShader(const char *glslversion)
 
 void Canvas2DContext::drawTexture(uint32_t textureID, bool border)
 {
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /*
         Skia uses sampler objects (OpenGL 3.3) : one left bound to the unit
         overrides the parameters of the texture below. Skia's state is reset
@@ -2147,7 +2149,7 @@ sk_sp<SkImage> Canvas2DContext::composeImage(Composed *info)
 {
     sk_sp<SkImage> image;
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     /* A shader or deformed vertices : the image is what the program draws */
     if (m_ShaderLayer) {
         Graphics::CanvasHandler *handler = this->getHandler();
@@ -2198,10 +2200,17 @@ sk_sp<SkImage> Canvas2DContext::composeImage(Composed *info)
     /* The same image until something is drawn */
     info->content = image ? image->uniqueID() : 0;
 
+#ifdef NIDIUM_GRAPHITE
+    /* Another object each time there, over the same pixels : the surface tells when they change */
+    if (image && !m_Skia->isRecording()) {
+        info->content = (1ull << 32) | m_Skia->getSurface()->generationID();
+    }
+#endif
+
     return image;
 }
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
 static Graphics::ShaderLayer::Backdrop LayerBackdrop(const Graphics::CanvasContext::Backdrop &from)
 {
     Graphics::ShaderLayer::Backdrop backdrop;
@@ -2271,7 +2280,7 @@ bool Canvas2DContext::useShaderLayer()
 
 uint32_t Canvas2DContext::attachShader(const char *string)
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     /*
         No OpenGL : the program is run by ANGLE, see Graphics::ShaderLayer,
         which also has what a shader is given (n_backdrop...)
@@ -2331,7 +2340,7 @@ void Canvas2DContext::detachShader()
 
 void Canvas2DContext::setVertexDeformation(uint32_t vertex, float x, float y)
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     if (this->useShaderLayer()) {
         m_ShaderLayer->setVertexDeformation(vertex, x, y);
     }

@@ -9,7 +9,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreVideo/CoreVideo.h>
 #include <IOSurface/IOSurfaceRef.h>
-#else
+#elif defined(__linux__)
 #include <unistd.h>
 
 #include <vector>
@@ -24,8 +24,8 @@
 #include "Graphics/GLHeader.h"
 #include "Graphics/SkiaContext.h"
 
-#ifdef NIDIUM_METAL
-#include "Graphics/MetalContext.h"
+#ifdef NIDIUM_NO_OPENGL
+#include "Graphics/NativeDevice.h"
 #elif defined(__APPLE__)
 #include <OpenGL/CGLIOSurface.h>
 #include <OpenGL/OpenGL.h>
@@ -38,6 +38,14 @@
 #endif
 
 #include <angle_entry_points.h>
+
+#ifdef _WIN32
+#include <d3d11.h>
+#include <wrl/client.h>
+
+/* Without its header (eglext_angle.h only names its type) */
+extern "C" EGLDeviceEXT EGL_CreateDeviceANGLE(EGLint type, void *device, const EGLAttrib *attributes);
+#endif
 
 namespace Nidium {
 namespace Graphics {
@@ -71,6 +79,15 @@ static EGLDisplay Display()
         EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE,
         EGL_NONE
     };
+#elif defined(_WIN32)
+    /* The device of Direct3D 11 whose textures Skia has too */
+    ID3D11Device *device      = D3D12Context::Device();
+    EGLDeviceEXT nativeDevice = device ? EGL_CreateDeviceANGLE(EGL_D3D11_DEVICE_ANGLE, device, nullptr) : nullptr;
+
+    if (!nativeDevice) {
+        ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't use the device of Direct3D (EGL error 0x%x)", EGL_GetError());
+        return EGL_NO_DISPLAY;
+    }
 #else
     /* The OpenGL ES of the system, through its EGL, without a window nor a display server */
     const EGLAttrib displayAttributes[] = {
@@ -80,9 +97,13 @@ static EGLDisplay Display()
     };
 #endif
 
+#ifdef _WIN32
+    EGLDisplay dpy = EGL_GetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, nativeDevice, nullptr);
+#else
     EGLDisplay dpy = EGL_GetPlatformDisplay(
         EGL_PLATFORM_ANGLE_ANGLE, reinterpret_cast<void *>(EGL_DEFAULT_DISPLAY),
         displayAttributes);
+#endif
 
     if (dpy == EGL_NO_DISPLAY || !EGL_Initialize(dpy, nullptr, nullptr)) {
         ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a display (EGL error 0x%x)",
@@ -108,7 +129,7 @@ static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &a
     static EGLConfig configs[16];
     static bool tried[16];
 
-#ifdef __APPLE__
+#ifndef __linux__
     const bool alpha = true;
 #else
     const bool alpha = attributes.alpha;
@@ -207,8 +228,8 @@ int ANGLEContext::MaxSize()
 #if defined(__APPLE__) && TARGET_OS_SIMULATOR
     /* A texture of the Metal of the simulator, which ends the process when it's asked for a larger one */
     return 8192;
-#elif defined(__APPLE__)
-    /* A texture of Metal */
+#elif !defined(__linux__)
+    /* A texture of Metal, or of Direct3D 11 */
     return 16384;
 #else
     static int size = 0;
@@ -306,7 +327,7 @@ ANGLEContext::~ANGLEContext()
 {
     EGLDisplay display = Display();
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     for (int slot = 0; slot < 2; slot++) {
         if (m_WrappedImage[slot] && this->makeCurrent()) {
             GL_DeleteTextures(1, &m_WrappedTexture[slot]);
@@ -321,6 +342,79 @@ ANGLEContext::~ANGLEContext()
         EGL_DestroyContext(display, static_cast<EGLContext>(m_Context));
     }
 }
+
+#ifdef _WIN32
+/* 4 samples per pixel, for ANGLE to draw in. Null when it can't be made */
+static ID3D11Texture2D *MakeSamples(int width, int height)
+{
+    ID3D11Device *device     = D3D12Context::Device();
+    ID3D11Texture2D *texture = nullptr;
+    CD3D11_TEXTURE2D_DESC shape(DXGI_FORMAT_B8G8R8A8_UNORM, width, height, 1, 1,
+                                D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, 4);
+
+    return device && SUCCEEDED(device->CreateTexture2D(&shape, nullptr, &texture)) ? texture : nullptr;
+}
+
+void ANGLEContext::resolve()
+{
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+
+    if (m_Samples && m_Images[0].handle()) {
+        D3D12Context::Device()->GetImmediateContext(&context);
+        context->ResolveSubresource(m_Images[0].handle(), 0, m_Samples, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+    }
+}
+
+bool ANGLEContext::createSurface(int width, int height)
+{
+    EGLDisplay display = Display();
+    EGLConfig config   = static_cast<EGLConfig>(m_Config);
+    /* What has samples is copied to what is shown : it's the other buffer */
+    const int count = m_Attributes.preserve || m_Attributes.antialias ? 1 : 2;
+    /* The rest is the one of the texture. GL_RGB : its alpha is one and stays so, ANGLE never writes it */
+    const EGLint surfaceAttributes[] = {
+        EGL_TEXTURE_INTERNAL_FORMAT_ANGLE, m_Attributes.alpha ? 0x80E1 /* GL_BGRA_EXT */ : 0x1907 /* GL_RGB */,
+        EGL_NONE
+    };
+
+    width  = nidium_max(width, 1);
+    height = nidium_max(height, 1);
+
+    if (m_Attributes.antialias && !(m_Samples = MakeSamples(width, height))) {
+        ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a texture of %dx%d with 4 samples", width, height);
+        return false;
+    }
+
+    for (int i = 0; i < count; i++) {
+        if (!m_Images[i].create(width, height, SharedImage::kBGRA8_Format)) {
+            ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a shared image of %dx%d", width, height);
+            this->destroySurface();
+
+            return false;
+        }
+
+        m_Surfaces[i] = EGL_CreatePbufferFromClientBuffer(display, EGL_D3D_TEXTURE_ANGLE,
+                                                          m_Samples ? m_Samples : m_Images[i].handle(), config,
+                                                          surfaceAttributes);
+
+        if (m_Surfaces[i] == EGL_NO_SURFACE) {
+            ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't create a surface of %dx%d (EGL error 0x%x)", width, height,
+                     EGL_GetError());
+            m_Surfaces[i] = nullptr;
+            this->destroySurface();
+
+            return false;
+        }
+    }
+
+    m_Back   = 0;
+    m_Front  = 0;
+    m_Width  = width;
+    m_Height = height;
+
+    return true;
+}
+#endif
 
 #ifdef __APPLE__
 bool ANGLEContext::createSurface(int width, int height)
@@ -380,7 +474,9 @@ bool ANGLEContext::createSurface(int width, int height)
 
     return true;
 }
+#endif
 
+#ifndef __linux__
 void ANGLEContext::destroySurface()
 {
     EGLDisplay display = Display();
@@ -391,18 +487,31 @@ void ANGLEContext::destroySurface()
     }
 
     for (int i = 0; i < 2; i++) {
+#ifdef __APPLE__
         m_Images[i].reset();
+#endif
 
         if (m_Surfaces[i]) {
             EGL_DestroySurface(display, static_cast<EGLSurface>(m_Surfaces[i]));
             m_Surfaces[i] = nullptr;
         }
 
+#ifdef __APPLE__
         if (m_IOSurfaces[i]) {
             CFRelease(m_IOSurfaces[i]);
             m_IOSurfaces[i] = nullptr;
         }
+#else
+        m_Images[i].reset();
+#endif
     }
+
+#ifdef _WIN32
+    if (m_Samples) {
+        m_Samples->Release();
+        m_Samples = nullptr;
+    }
+#endif
 }
 
 bool ANGLEContext::makeCurrent()
@@ -435,12 +544,33 @@ void ANGLEContext::flush()
         return;
     }
 
+#ifdef _WIN32
+    if (m_Attributes.preserve) {
+        this->resolve();
+    }
+
+    /* (a sync object or a query of the application is never done without it) */
+    GL_Flush();
+    /* What Skia draws next waits for it, on the GPU */
+    D3D12Context::Drawn();
+#else
     GL_Flush();
     EGL_WaitUntilWorkScheduledANGLE(Display());
+#endif
 }
 
 bool ANGLEContext::present()
 {
+#ifdef _WIN32
+    if (m_Samples && !m_Attributes.preserve && this->makeCurrent()) {
+        GL_Flush();
+        this->resolve();
+        this->flush();
+
+        return true;
+    }
+#endif
+
     if (!m_Surfaces[1]) {
         return false;
     }
@@ -461,8 +591,13 @@ bool ANGLEContext::present()
 sk_sp<SkImage> ANGLEContext::image()
 {
     /* The first row of the surface is the bottom of what GL drew */
+#ifdef _WIN32
+    return m_Images[m_Front].image(true, !m_Attributes.alpha,
+                                   m_Attributes.alpha && !m_Attributes.premultipliedAlpha);
+#else
     return m_Images[m_Front].get(m_IOSurfaces[m_Front], m_Width, m_Height, IOSurfaceImage::kBGRA8_Format, true,
                                  false, 0, m_Attributes.alpha && !m_Attributes.premultipliedAlpha);
+#endif
 }
 
 #else
@@ -751,8 +886,8 @@ sk_sp<SkImage> ANGLEContext::image()
 
 #endif
 
-#ifdef NIDIUM_METAL
-uint32_t ANGLEContext::wrapMetalTexture(void *texture, int slot)
+#ifdef NIDIUM_NO_OPENGL
+uint32_t ANGLEContext::wrapTexture(void *texture, int slot)
 {
     EGLDisplay display = Display();
 
@@ -775,11 +910,15 @@ uint32_t ANGLEContext::wrapMetalTexture(void *texture, int slot)
         return 0;
     }
 
-    EGLImage image = EGL_CreateImage(display, EGL_NO_CONTEXT, EGL_METAL_TEXTURE_ANGLE,
-                                     static_cast<EGLClientBuffer>(texture), nullptr);
+#ifdef _WIN32
+    const EGLenum kind = EGL_D3D11_TEXTURE_ANGLE;
+#else
+    const EGLenum kind = EGL_METAL_TEXTURE_ANGLE;
+#endif
+    EGLImage image = EGL_CreateImage(display, EGL_NO_CONTEXT, kind, static_cast<EGLClientBuffer>(texture), nullptr);
 
     if (image == EGL_NO_IMAGE) {
-        ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't use a texture of Metal (EGL error 0x%x)",
+        ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't use a texture of the device (EGL error 0x%x)",
                  EGL_GetError());
         return 0;
     }
@@ -796,6 +935,7 @@ uint32_t ANGLEContext::wrapMetalTexture(void *texture, int slot)
 
 void ANGLEContext::waitEvent(void *event, uint64_t value)
 {
+#ifndef _WIN32
     EGLDisplay display = Display();
 
     const EGLAttrib attributes[] = {
@@ -819,6 +959,7 @@ void ANGLEContext::waitEvent(void *event, uint64_t value)
     /* Encoded in the commands of the context : the CPU doesn't wait */
     EGL_WaitSync(display, sync, 0);
     EGL_DestroySync(display, sync);
+#endif
 }
 #endif
 

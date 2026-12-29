@@ -52,17 +52,22 @@
 #include "include/core/SkTypeface.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkImageFilters.h"
-#include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/GrContextOptions.h"
+#ifndef NIDIUM_GRAPHITE
+#include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/GrRecordingContext.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/gl/GrGLBackendSurface.h"
 #include "include/gpu/ganesh/gl/GrGLDirectContext.h"
 #include "include/gpu/ganesh/gl/GrGLInterface.h"
+#endif
 #include "include/utils/SkParse.h"
 #ifdef NIDIUM_WINDOW_RENDERER
 #include "Graphics/WindowRenderer.h"
+#endif
+#ifdef NIDIUM_GRAPHITE
+#include "Graphics/GraphiteContext.h"
 #endif
 #include "Graphics/TextShaper.h"
 #ifdef __APPLE__
@@ -817,7 +822,7 @@ sk_sp<SkSurface> SkiaContext::CreateGLSurface(int width, int height,
 #endif
 }
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
 uint32_t SkiaContext::getWindowFBO()
 {
     if (m_CanvasBindMode != BIND_GL || !m_CSurface) {
@@ -887,6 +892,7 @@ SkiaContext *SkiaContext::CreateWithFBOBackend(Frontend::Context *fctx,
     return skcontext;
 }
 
+#ifndef NIDIUM_NO_OPENGL
 /*
     The programs Skia compiles, kept on disk between runs (in the cache directory of the
     user, skia-shaders/): the first use of an effect (a shadow, a gradient, a blend mode...)
@@ -981,13 +987,14 @@ private:
 
     std::string m_Dir;
 };
+#endif
 
 sk_sp<SkiaGPU> SkiaContext::CreateGrContext(Frontend::Context *fctx)
 {
     GrContextOptions options;
 
     options.fInternalMultisampleCount = NIDIUM_SKIA_MSAA_SAMPLES;
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     options.fPersistentCache = ShaderDiskCache::Get();
 #endif
 
@@ -1011,7 +1018,7 @@ uint32_t SkiaContext::getOpenGLTextureId()
 {
 #ifdef NIDIUM_WINDOW_RENDERER
     return 0;
-#endif
+#else
     GrGLTextureInfo info;
     GrBackendTexture texture = SkSurfaces::GetBackendTexture(
         getSurface().get(), SkSurfaces::BackendHandleAccess::kFlushRead);
@@ -1021,6 +1028,7 @@ uint32_t SkiaContext::getOpenGLTextureId()
     }
 
     return info.fID;
+#endif
 }
 
 SkiaGPU *SkiaContext::GetGrContext(Frontend::Context *fctx)
@@ -1055,7 +1063,10 @@ SkiaGPU *SkiaContext::GetGrContext(Frontend::Context *fctx)
 
 void SkiaContext::resetGrBackendContext(uint32_t flag)
 {
+#ifndef NIDIUM_GRAPHITE
+    /* Graphite keeps nothing of the state of the device from a submission to the next */
     GetGrContext()->resetContext(flag ? flag : kAll_GrBackendState);
+#endif
 }
 
 bool SkiaContext::setSize(float width, float height, bool redraw)

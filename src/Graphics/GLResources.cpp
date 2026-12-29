@@ -34,7 +34,7 @@ void GLResources::add(uint32_t glid, ResourceType type, const char *name)
 
 GLResources::Resource::~Resource()
 {
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     switch (m_Type) {
         case GLResources::RPROGRAM:
             glDeleteProgram(m_Glid);

@@ -439,7 +439,7 @@ v8::Local<v8::Object> JSDocument::JS_getFrameStats(v8::Isolate *cx)
 
     /* OpenGL : the image the window is drawn in (SkiaContext::CreateGLSurface()) */
     double windowBytes = 0;
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     uint32_t windowFBO;
     int windowWidth, windowHeight;
 
@@ -448,6 +448,21 @@ v8::Local<v8::Object> JSDocument::JS_getFrameStats(v8::Isolate *cx)
     }
 #endif
     v8::Local<v8::Value> windowValue = v8::Number::New(cx, windowBytes);
+
+    /* What draws the window : its pixels are smoothed its own way, which who compares some has to know */
+#if defined(NIDIUM_D3D12)
+    const char *renderer = "direct3d12";
+#elif defined(NIDIUM_METAL)
+    const char *renderer = "metal";
+#elif defined(NIDIUM_VULKAN)
+    const char *renderer = "vulkan";
+#else
+    const char *renderer = "opengl";
+#endif
+
+    if (!JSUtils::SetProperty(cx, stats, "renderer", JSUtils::NewString(cx, renderer).As<v8::Value>())) {
+        return {};
+    }
 
     if (!JSUtils::SetProperty(cx, stats, "windowBytes", windowValue)) {
         return {};

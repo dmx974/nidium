@@ -388,6 +388,11 @@ const BOXES = [
 */
 const BOX_TOLERANCE = [2, 2, 2, 2, 2, 2, 10];
 
+// Graphite works out the edges of what JS paints another way than the boxes nidium draws together : 7 at most
+if (document.getFrameStats().renderer == "direct3d12") {
+    BOX_TOLERANCE.forEach((tolerance, i) => BOX_TOLERANCE[i] = Math.max(tolerance, 8));
+}
+
 Tests.registerAsync("NSS native painting, the same pixels as JS", function(next) {
     var ids = BOXES.map(() => [name("native"), name("js")]);
     // As many in a row as the window has room for (a phone) : what is out of it isn't painted

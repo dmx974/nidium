@@ -22,6 +22,12 @@
 
 #include "Binding/JSWebGLInternal.h"
 #include "Binding/NidiumJS.h"
+#ifdef NIDIUM_D3D12
+#include "Graphics/D3D12Context.h"
+#endif
+
+/* <windows.h> came after the constants : WGL::WAIT_FAILED */
+#undef WAIT_FAILED
 
 namespace Nidium {
 namespace Binding {
@@ -1500,6 +1506,9 @@ v8::Local<v8::Object> WebGLContext::fenceSync(v8::Isolate *cx, GLenum condition,
 
     if (!object.IsEmpty()) {
         JSWebGLSync::GetInstance(object)->m_Turn = WebGL::Turn();
+#ifdef NIDIUM_D3D12
+        JSWebGLSync::GetInstance(object)->m_Drawn = Graphics::D3D12Context::DrawnValue();
+#endif
     }
 
     return object;
@@ -1533,6 +1542,17 @@ GLenum WebGLContext::clientWaitSync(v8::Isolate *cx, JSWebGLSync *sync, GLbitfie
     if (!this->attempt([&]() { result = GL_ClientWaitSync(WebGL::SyncOf(sync->id()), flags, 0); })) {
         return WGL::WAIT_FAILED;
     }
+
+#ifdef NIDIUM_D3D12
+    /*
+        The one of ANGLE is an event query of Direct3D 11, which the driver of
+        NVIDIA can leave without an answer whatever was flushed since : a fence
+        is what tells. The call above is for the errors.
+    */
+    if (result != WGL::WAIT_FAILED) {
+        result = !Graphics::D3D12Context::IsDrawn(sync->m_Drawn) ? WGL::TIMEOUT_EXPIRED : WGL::ALREADY_SIGNALED;
+    }
+#endif
 
     if (result == WGL::ALREADY_SIGNALED || result == WGL::CONDITION_SATISFIED) {
         if (!sync->m_Signaled && sync->m_Turn == WebGL::Turn()) {
@@ -1572,6 +1592,10 @@ v8::Local<v8::Value> WebGLContext::getSyncParameter(v8::Isolate *cx, JSWebGLSync
     }
 
     if (pname == WGL::SYNC_STATUS) {
+#ifdef NIDIUM_D3D12
+        /* See clientWaitSync() */
+        value = Graphics::D3D12Context::IsDrawn(sync->m_Drawn) ? WGL::SIGNALED : WGL::UNSIGNALED;
+#endif
         if (value == static_cast<GLint>(WGL::SIGNALED) && !sync->m_Signaled && sync->m_Turn == WebGL::Turn()) {
             value = WGL::UNSIGNALED;
         } else if (value == static_cast<GLint>(WGL::SIGNALED)) {

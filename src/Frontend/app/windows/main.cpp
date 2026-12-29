@@ -90,8 +90,10 @@ static void SetupConsole(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+#ifndef NIDIUM_NO_OPENGL
     /* First : the driver loads while everything else starts */
     Nidium::Interface::WarmUpOpenGL();
+#endif
 
     SetupConsole(argc, argv);
     Nidium::Core::Utils::StartupMark("main()");

@@ -883,7 +883,7 @@ public:
 
     /* Show the frame that was drawn */
     void present();
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /*
         The image of the window (Frontend::Context::getWindowImage()) copied
         to its framebuffer, before a swap

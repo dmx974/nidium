@@ -292,6 +292,10 @@ public:
     /* The turn of the loop it was made in : it isn't signaled before another one, but for who waits for it */
     uint64_t m_Turn = 0;
     bool m_Signaled = false;
+#ifdef NIDIUM_D3D12
+    /* What it waits for (D3D12Context::IsDrawn()) */
+    uint64_t m_Drawn = 0;
+#endif
 };
 
 /* The buffers a transform feedback writes in, by index : the ones of an object, or of the context without one */

@@ -375,7 +375,7 @@ public:
     */
     static sk_sp<SkSurface> CreateGLSurface(int width, int height,
         Frontend::Context *fctx, int fbo = 0);
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /*
         The context of the window (OpenGL) : the framebuffer of the image of
         the window, 0 when it draws in the framebuffer of the window
@@ -680,7 +680,7 @@ private:
 
     double m_FontSkew;
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /* See getWindowFBO() : the surface it was asked for (kept, so its address isn't reused) */
     sk_sp<SkSurface> m_WindowFBOSurface;
     uint32_t m_WindowFBO = 0;

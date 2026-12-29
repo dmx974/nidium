@@ -25,12 +25,12 @@ struct _Vertices;
 
 /*
     The shader (or the deformed vertices) of a 2D canvas in a build with
-    NIDIUM_METAL, where there is no OpenGL : what the GLState and
+    NIDIUM_NO_OPENGL (Metal, Direct3D 12) : what the GLState and
     CanvasContext::preComposeOn() do with OpenGL.
 
     The program is a GLES one, run by ANGLE in a context of its own. At each
     frame it draws the content of the canvas (the texture of its Skia surface,
-    used as it is) in an IOSurface, which the compositor draws as the image
+    used as it is, or a copy of it with Graphite) in an IOSurface, which the compositor draws as the image
     of the canvas. A shader sees what it does with OpenGL (n_texture,
     n_Resolution, n_Padding, gl_FragCoord relative to the canvas).
 
@@ -125,6 +125,19 @@ private:
     void updateOutsets(int width, int height, float windowWidth, float windowHeight);
     /* The same place of the canvas in the same backdrop : the uniforms about it are the same */
     bool samePlace(const Backdrop *backdrop) const;
+
+#ifdef NIDIUM_GRAPHITE
+    /* The surface the canvas is copied in is there, with its size */
+    bool hasSource(SkSurface *content) const
+    {
+        return m_Source && m_Source->width() == content->width() && m_Source->height() == content->height();
+    }
+
+    /* The canvas, upside down, in a texture of the device ANGLE has too, and the one of m_BackdropSurface */
+    sk_sp<SkSurface> m_Source;
+    void *m_SourceTexture  = nullptr;
+    void *m_BackdropShared = nullptr;
+#endif
 
     ANGLEContext *m_ANGLE     = nullptr;
     struct _Vertices *m_Grid  = nullptr;

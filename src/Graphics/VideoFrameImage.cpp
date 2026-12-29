@@ -12,8 +12,10 @@
 #include "include/core/SkPixmap.h"
 #include "include/core/SkYUVAInfo.h"
 #include "include/core/SkYUVAPixmaps.h"
+#ifndef NIDIUM_GRAPHITE
 #include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
+#endif
 #include "include/effects/SkRuntimeEffect.h"
 
 #include <algorithm>
@@ -303,7 +305,15 @@ static sk_sp<SkImage> ImageFromSurface(SkiaGPU *context, const AVFrame *frame)
                     SkYUVAInfo::Subsampling::k420, FrameColorSpace(frame, full, deep));
 
     /* Calls Release() in every case */
-    return ImageFromYUVA(context, info, backendTextures, SurfaceTextures::Release, textures);
+    sk_sp<SkImage> image = ImageFromYUVA(context, info, backendTextures, SurfaceTextures::Release, textures);
+
+#ifdef NIDIUM_GRAPHITE
+    /* The image has its references */
+    MetalContext::ReleaseTexture(backendTextures[0]);
+    MetalContext::ReleaseTexture(backendTextures[1]);
+#endif
+
+    return image;
 }
 #endif
 

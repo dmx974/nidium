@@ -81,7 +81,7 @@ char *CanvasContext::ProcessShader(const char *content, shaderType type)
 
 uint32_t CanvasContext::CompileShader(const char *data[], int numdata, int type)
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     /* No OpenGL : a program is compiled by ANGLE (ShaderLayer) */
     return 0;
 #else
@@ -195,7 +195,7 @@ Vertices *CanvasContext::BuildVerticesStripe(int resolution)
 
 void CanvasContext::resetGLContext()
 {
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     if (m_GLState) {
         m_GLState->setActive();
     }
@@ -252,7 +252,7 @@ uint32_t CanvasContext::CreatePassThroughFragment()
 
 uint32_t CanvasContext::CreatePassThroughProgram(GLResources &resource)
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     return 0;
 #else
     uint32_t vertexshader   = CanvasContext::CreatePassThroughVertex();
@@ -335,7 +335,7 @@ CanvasContext::~CanvasContext()
         m_Handler->m_Context = nullptr;
     }
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     if (m_BackdropTexture) {
         NIDIUM_GL_CALL_MAIN(DeleteTextures(1, &m_BackdropTexture));
         m_BackdropTexture = 0;
@@ -551,7 +551,7 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
     this->updateMatrix(left * ratio, top * ratio, layerSize.width(),
                        layerSize.height(), layer->m_GLState, matrix);
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     bool backdrop = this->bindBackdrop(left * ratio, top * ratio, width, height, layerSize,
                                        matrix);
 #endif
@@ -563,7 +563,7 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
     */
     layer->drawTexture(this->getTextureID(), m_Mode == CONTEXT_2D);
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     if (backdrop) {
         NIDIUM_GL_CALL_MAIN(ActiveTexture(GL_TEXTURE1));
         NIDIUM_GL_CALL_MAIN(BindTexture(GL_TEXTURE_2D, 0));
@@ -580,7 +580,7 @@ void CanvasContext::preComposeOn(Canvas2DContext *layer,
 bool CanvasContext::bindBackdrop(float x, float y, int width, int height, SkISize layerSize,
                                  const SkMatrix *matrix)
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     return false;
 #else
     int32_t sampler = m_GLState ? m_GLState->m_GLObjects.uniforms.u_backdrop : -1;

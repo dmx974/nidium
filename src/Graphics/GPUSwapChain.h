@@ -14,6 +14,8 @@
 
 #ifdef __APPLE__
 #include "Graphics/IOSurfaceImage.h"
+#elif defined(NIDIUM_D3D12)
+#include "Graphics/SharedImage.h"
 #else
 #include "include/core/SkImage.h"
 #include "include/core/SkRefCnt.h"
@@ -39,6 +41,10 @@ namespace Graphics {
     Windows (GPUSwapChain_win.cpp) : a texture of Direct3D 11 that Dawn has
     as a resource of Direct3D 12 and OpenGL as a texture, copied by the GPU
     in an image of Skia each time something is presented.
+
+    Windows, when the window is drawn with Direct3D 12 (GPUSwapChain_d3d12.cpp) :
+    two textures used in turn as on macOS, that Skia has too. Fences order the
+    queues : present() waits for nothing.
 */
 class GPUSwapChain
 {
@@ -118,6 +124,21 @@ private:
     int m_Front = -1;
     /* The one the texture is of */
     int m_Back = 0;
+#elif defined(NIDIUM_D3D12)
+    struct Buffer
+    {
+        SharedImage image;
+        WGPUSharedTextureMemory memory = nullptr;
+    };
+
+    bool prepare(Buffer &buffer);
+
+    Buffer m_Buffers[2];
+    /* The one that is displayed, -1 : none, and the one the texture is of */
+    int m_Front = -1;
+    int m_Back  = 0;
+    /* What Skia read, for the device */
+    WGPUSharedFence m_Read = nullptr;
 #else
     /* The texture that is shared, and what was presented of it */
     struct Shared;

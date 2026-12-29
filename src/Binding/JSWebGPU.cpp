@@ -39,6 +39,13 @@
 #include <nl_events_loop.h>
 #include <nl_timers_next.h>
 
+#ifdef NIDIUM_D3D12
+#include <windows.h>
+#include <dawn/native/D3DBackend.h>
+
+#include "Graphics/D3D12Context.h"
+#endif
+
 #include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkSurface.h"
@@ -1205,6 +1212,16 @@ bool JSGPU::JS_requestAdapter(v8::Isolate *cx, JSCallArgs &args)
             request->resolve(v8::Null(request->cx));
         }
     };
+
+#ifdef NIDIUM_D3D12
+    /* The GPU of the window : its canvases are shared with it, whatever the application prefers */
+    dawn::native::d3d::RequestAdapterOptionsLUID window;
+
+    if (Graphics::D3D12Context::AdapterID(&window.adapterLUID)) {
+        window.nextInChain  = reinterpret_cast<const wgpu::ChainedStruct *>(options.nextInChain);
+        options.nextInChain = reinterpret_cast<WGPUChainedStruct *>(&window);
+    }
+#endif
 
     wgpuInstanceRequestAdapter(Events::Instance(), &options, CallbackInfo(info, new Request(cx, promise)));
 

@@ -2761,7 +2761,7 @@ Context::~Context()
 #endif
     destroyJS();
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /* Without OpenGL (Metal) there is none */
     delete m_GLState;
 #endif

@@ -32,7 +32,9 @@
 #else
 #include "Graphics/SkiaContext.h"
 #endif
+#ifndef NIDIUM_GRAPHITE
 #include "include/gpu/ganesh/GrDirectContext.h"
+#endif
 #ifdef NIDIUM_METAL
 #include "Graphics/MetalContext.h"
 #endif
@@ -906,7 +908,7 @@ void UIInterface::present()
 #endif
 }
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
 void UIInterface::copyWindowImage()
 {
     uint32_t fbo;
@@ -931,7 +933,7 @@ void UIInterface::copyWindowImage()
 
 double UIInterface::waitForGPU()
 {
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     return 0;
 #else
     GLsync &oldest = reinterpret_cast<GLsync &>(m_FrameFences[m_FrameFenceIdx]);

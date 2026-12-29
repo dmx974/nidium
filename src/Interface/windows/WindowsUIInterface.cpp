@@ -31,6 +31,9 @@
 #include "System.h"
 #include "Frontend/NML.h"
 #include "Frontend/Context.h"
+#ifdef NIDIUM_D3D12
+#include "Graphics/D3D12Context.h"
+#endif
 
 namespace Nidium {
 namespace Interface {
@@ -1025,6 +1028,12 @@ void UIWindowsInterface::onSizeMoveTick()
     this->pumpModalLoop();
 
     if (m_NidiumCtx && this->isContextReady() && m_NidiumCtx->needsFrame()) {
+#ifdef NIDIUM_WINDOW_RENDERER
+        m_NidiumCtx->setFrameTime(Core::Utils::GetTick());
+        if (m_NidiumCtx->frame(true)) {
+            this->present();
+        }
+#else
         int oswap = 0;
         SDL_GL_GetSwapInterval(&oswap);
         SDL_GL_SetSwapInterval(0);
@@ -1038,6 +1047,7 @@ void UIWindowsInterface::onSizeMoveTick()
         }
 
         SDL_GL_SetSwapInterval(oswap);
+#endif
     }
 
     s_InTick = false;
@@ -1122,6 +1132,12 @@ bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
 
     m_Transparent = !none || (!m_NativeCorners && m_CustomTitleBar && m_CornerRadius > 0);
     m_Backdrop    = backdrop;
+
+#ifdef NIDIUM_D3D12
+    if (m_Renderer) {
+        static_cast<Graphics::D3D12Context *>(m_Renderer)->setTransparent(m_Transparent);
+    }
+#endif
 
     this->updateCorners();
 

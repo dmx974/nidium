@@ -13,6 +13,8 @@
 #include "Graphics/IOSurfaceImage.h"
 
 typedef struct __IOSurface *IOSurfaceRef;
+#elif defined(_WIN32)
+#include "Graphics/SharedImage.h"
 #else
 #include "Graphics/VulkanContext.h"
 #endif
@@ -29,6 +31,13 @@ namespace Graphics {
     of ANGLE is its own, and its functions are the GL_Xxx() ones
     (<angle_entry_points.h>). The IOSurface is what the two share : image()
     is what was drawn, for the compositor.
+
+    On Windows (NIDIUM_D3D12) it's the same with Direct3D 11 : ANGLE has the
+    device nidium made for it (D3D12Context::Device()), and a texture of it
+    instead of the IOSurface. ANGLE doesn't resolve the samples of a texture
+    it's given : with antialiasing it draws in one that has them, which nidium
+    resolves in the image when it's shown (present(), or flush() when the
+    drawing buffer is preserved).
 
     On Linux ANGLE draws with the OpenGL ES of the system, without a window
     (the "surfaceless" display of Mesa), and nidium with Vulkan : what the
@@ -121,18 +130,21 @@ public:
     */
     bool present();
 
-#ifdef NIDIUM_METAL
+#ifdef NIDIUM_NO_OPENGL
     /*
         A texture of the context (the current one) that is |texture|, an
-        id<MTLTexture> of the device of nidium : the same memory. The last one
+        id<MTLTexture> or an ID3D11Texture2D of the device of nidium : the
+        same memory. The last one
         of each |slot| (0 or 1) is kept, 0 if it can't be done. It's left
         bound to the texture unit that is active.
     */
-    uint32_t wrapMetalTexture(void *texture, int slot = 0);
+    uint32_t wrapTexture(void *texture, int slot = 0);
 
     /*
         What the context (the current one) draws from now on is executed by
-        the GPU once |event|, an id<MTLSharedEvent>, has reached |value|
+        the GPU once |event|, an id<MTLSharedEvent>, has reached |value|.
+        Nothing to do on Windows, where the device waits by itself
+        (D3D12Context::Submitted())
     */
     void waitEvent(void *event, uint64_t value);
 #endif
@@ -176,6 +188,14 @@ private:
 #ifdef __APPLE__
     /* The IOSurfaces for Skia */
     IOSurfaceImage m_Images[2];
+#elif defined(_WIN32)
+    /* What the surfaces draw in, and Skia shows */
+    SharedImage m_Images[2];
+    /* With antialiasing, what the only surface draws in */
+    ID3D11Texture2D *m_Samples = nullptr;
+
+    /* What was drawn goes to the image. Nothing of the state of ANGLE is changed */
+    void resolve();
 #else
     /* The image that is shown : ours until Skia has it (m_Image), then its own */
     VulkanContext::SharedImage m_Shared;
@@ -191,7 +211,7 @@ private:
     void resolve();
 #endif
 
-    /* wrapMetalTexture() : the id<MTLTexture>, its EGLImage and its texture */
+    /* wrapTexture() : the texture of the device, its EGLImage and its texture */
     void *m_Wrapped[2]           = { nullptr, nullptr };
     void *m_WrappedImage[2]      = { nullptr, nullptr };
     uint32_t m_WrappedTexture[2] = { 0, 0 };

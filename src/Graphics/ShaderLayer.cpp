@@ -12,13 +12,13 @@
 #include <vector>
 
 #include "include/core/SkSurface.h"
-#include "include/gpu/ganesh/GrDirectContext.h"
 
 #include "Core/Utils.h"
 #include "Graphics/ANGLEContext.h"
 #include "Graphics/CanvasContext.h"
-#include "Graphics/MetalContext.h"
+#include "Graphics/NativeDevice.h"
 #include "Graphics/SkiaContext.h"
+#include "Graphics/SkiaGPU.h"
 
 #include <angle_entry_points.h>
 
@@ -35,7 +35,7 @@
 #define SHADER_LAYER_GRID_RESOLUTION 4
 /* The room for the vertices out of the canvas grows by steps, in pixels */
 #define SHADER_LAYER_OUTSET_STEP 64
-/* What a texture of Metal can have : 16384, 8192 in the simulator of iOS */
+/* What a texture can have : 16384, 8192 in the simulator of iOS */
 #define SHADER_LAYER_MAX_SIZE ANGLEContext::MaxSize()
 
 namespace Nidium {
@@ -452,7 +452,16 @@ bool ShaderLayer::pending(SkSurface *content, float padding, float windowWidth,
                           float windowHeight, const Backdrop *backdrop)
 {
     SkIPoint origin;
-    void *texture = MetalContext::TextureOf(content);
+#ifdef NIDIUM_GRAPHITE
+    if (content && !this->hasSource(content)) {
+        /* render() makes it */
+        return m_Program != 0;
+    }
+
+    void *texture = content ? m_SourceTexture : nullptr;
+#else
+    void *texture = NativeDevice::TextureOf(content);
+#endif
 
     if (!texture || !m_Program) {
         return false;
@@ -479,8 +488,18 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
                                    SkIPoint *origin, const Backdrop *backdrop)
 {
     SkiaGPU *gr = SkiaContext::GetGrContext();
+#ifdef NIDIUM_GRAPHITE
+    /* Graphite doesn't give the texture of its surfaces : the canvas is copied in one ANGLE has */
+    if (gr && content && !this->hasSource(content)) {
+        m_Source         = NativeDevice::MakeSharedSurface(gr, content->width(), content->height(), &m_SourceTexture);
+        m_ContentTexture = nullptr;
+    }
+
+    void *texture = m_Source ? m_SourceTexture : nullptr;
+#else
     /* Also has Skia draw what the canvas still waits for */
-    void *texture = MetalContext::TextureOf(content);
+    void *texture = NativeDevice::TextureOf(content);
+#endif
 
     if (!gr || !texture || !m_Program) {
         return nullptr;
@@ -524,7 +543,21 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
         Skia that draw the canvas first. They were, if the content is the one
         of the last frame.
     */
-    uint64_t drawn = sameContent ? 0 : MetalContext::SignalWhenDrawn(gr, content);
+#ifdef NIDIUM_GRAPHITE
+    if (!sameContent) {
+        SkCanvas *copy = m_Source->getCanvas();
+        SkPaint paint;
+
+        /* The first row of a texture of OpenGL is the bottom of the picture */
+        paint.setBlendMode(SkBlendMode::kSrc);
+        copy->save();
+        copy->translate(0, height);
+        copy->scale(1, -1);
+        copy->drawImage(ImageOfSurface(content), 0, 0, SkSamplingOptions(), &paint);
+        copy->restore();
+    }
+#endif
+    uint64_t drawn = sameContent ? 0 : NativeDevice::SignalWhenDrawn(gr, content);
     void *under    = nullptr;
 
     if (reads) {
@@ -532,12 +565,20 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
 
         if (!m_BackdropSurface || m_BackdropSurface->width() != w
             || m_BackdropSurface->height() != h) {
+#ifdef NIDIUM_GRAPHITE
+            m_BackdropSurface = NativeDevice::MakeSharedSurface(gr, w, h, &m_BackdropShared);
+#else
             m_BackdropSurface = backdrop->window->makeSurface(
                 backdrop->window->imageInfo().makeWH(w, h));
+#endif
         }
 
         /* The window itself when it can be a texture, or a copy of this part */
+#ifdef NIDIUM_GRAPHITE
+        sk_sp<SkImage> image = ImageOfSurface(backdrop->window);
+#else
         sk_sp<SkImage> image = backdrop->window->makeTemporaryImage();
+#endif
         SkRect from          = SkRect::Make(backdrop->rect);
 
         if (!image) {
@@ -563,8 +604,14 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
             /* Nothing else is drawn on the window while it's read */
             image.reset();
 
-            if ((under = MetalContext::TextureOf(m_BackdropSurface.get()))) {
-                uint64_t copied = MetalContext::SignalWhenDrawn(gr, m_BackdropSurface.get());
+#ifdef NIDIUM_GRAPHITE
+            under = m_BackdropShared;
+#else
+            under = NativeDevice::TextureOf(m_BackdropSurface.get());
+#endif
+
+            if (under) {
+                uint64_t copied = NativeDevice::SignalWhenDrawn(gr, m_BackdropSurface.get());
 
                 /* Signaled in their order : the last one is after the others */
                 drawn = copied ? copied : drawn;
@@ -590,10 +637,10 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
     m_Dirty          = false;
 
     if (drawn) {
-        m_ANGLE->waitEvent(MetalContext::Event(), drawn);
+        m_ANGLE->waitEvent(NativeDevice::Event(), drawn);
     }
 
-    uint32_t source = m_ANGLE->wrapMetalTexture(texture);
+    uint32_t source = m_ANGLE->wrapTexture(texture);
 
     if (!source) {
         return nullptr;
@@ -601,7 +648,7 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
 
     if (under) {
         const int w = backdrop->rect.width(), h = backdrop->rect.height();
-        uint32_t copy = m_ANGLE->wrapMetalTexture(under, 1);
+        uint32_t copy = m_ANGLE->wrapTexture(under, 1);
 
         if (copy) {
             if (!m_BackdropTexture) {

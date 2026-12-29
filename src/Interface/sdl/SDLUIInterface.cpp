@@ -27,6 +27,9 @@
 #ifdef NIDIUM_VULKAN
 #include "Graphics/VulkanContext.h"
 #endif
+#ifdef NIDIUM_D3D12
+#include "Graphics/D3D12Context.h"
+#endif
 #include "Interface/sdl/SDL_keycode_translate.h"
 
 #define NIDIUM_VSYNC 1
@@ -162,8 +165,10 @@ bool SDLUIInterface::createWindowNow(int width, int height)
         }
     }
 
+#ifndef NIDIUM_NO_OPENGL
     /* Ignored by SDL if it isn't initialized */
     this->setGLContextAttribute();
+#endif
 
     /*
         NIDIUM_BACKGROUND=1 : a window for tests and tools, that never takes
@@ -192,7 +197,10 @@ bool SDLUIInterface::createWindowNow(int width, int height)
 #endif
 #else
     m_Win = SDL_CreateWindow("nidium", width, height,
-                             SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | hidden
+#ifndef NIDIUM_D3D12
+                             SDL_WINDOW_OPENGL |
+#endif
+                             SDL_WINDOW_HIGH_PIXEL_DENSITY | hidden
                                  | (m_Transparent ? SDL_WINDOW_TRANSPARENT : 0)
 #ifdef _WIN32
                                  /* Made invisible, then shown, by onWindowCreated() */
@@ -236,6 +244,16 @@ bool SDLUIInterface::createWindowNow(int width, int height)
 #elif defined(NIDIUM_VULKAN)
     /* No OpenGL context either */
     if ((m_Renderer = Graphics::VulkanContext::Create(m_Win, m_Turn)) == NULL) {
+        return false;
+    }
+#elif defined(NIDIUM_D3D12)
+    /* The swap chain is made with the first image */
+    m_Renderer = Graphics::D3D12Context::Create(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(m_Win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr),
+        m_Transparent);
+
+    if (!m_Renderer) {
+        ndm_log(NDM_LOG_ERROR, "UIInterface", "Can't draw in the window with Direct3D 12");
         return false;
     }
 #else

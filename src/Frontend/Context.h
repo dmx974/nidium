@@ -273,7 +273,7 @@ public:
         std::vector<float> damage;
     };
 
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /*
         The image the window is drawn in (OpenGL, see
         SkiaContext::CreateGLSurface()) : its framebuffer and its size in
@@ -634,7 +634,7 @@ private:
     uint64_t m_BackdropCount     = 0;
     uint64_t m_RedrawMismatches  = 0;
     std::deque<FrameRecord> m_FrameRecords;
-#ifndef NIDIUM_METAL
+#ifndef NIDIUM_NO_OPENGL
     /*
         The time the GPU spends on each frame : a GL_TIME_ELAPSED query from
         the beginning of the frame to its end (the commands of the main
