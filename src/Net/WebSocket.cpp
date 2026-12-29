@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
 #include <strings.h>
@@ -183,6 +184,16 @@ bool WebSocketClientConnection::onUpgrade(const char *to)
         return false;
     }
 
+    /*
+        Null for a key that is too long (it has 24 characters) : not a
+        handshake either, and nobody is told that a client is there
+    */
+    char *ws_computed_key = nl_ws_compute_key(ws_key, strlen(ws_key));
+
+    if (ws_computed_key == NULL) {
+        return false;
+    }
+
     /* The URL of the parser is the one of the next request once this one ends */
     m_RequestURL = this->getURL();
 
@@ -191,6 +202,7 @@ bool WebSocketClientConnection::onUpgrade(const char *to)
     check[0].set(this);
     if (!m_HTTPServer->fireEventSync<WebSocketServer>(
             WebSocketServer::kEvents_ServerUpgrade, check)) {
+        free(ws_computed_key);
         m_Refused = true;
         NL_socket_write(m_SocketClient,
                          (void *)CONST_STR_LEN("HTTP/1.1 403 Forbidden\r\n"
@@ -201,8 +213,6 @@ bool WebSocketClientConnection::onUpgrade(const char *to)
         /* What follows is given to onContent(), which ignores it */
         return true;
     }
-
-    char *ws_computed_key = nl_ws_compute_key(ws_key, strlen(ws_key));
 
     NL_socket_cork(m_SocketClient);
     NL_socket_write(m_SocketClient,

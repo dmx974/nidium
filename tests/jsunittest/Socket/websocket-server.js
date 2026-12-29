@@ -260,6 +260,45 @@ Tests.registerAsync("Websocket - onrequest answers plain HTTP", function(next) {
     });
 }, 3000);
 
+// One request was enough to crash the server
+Tests.registerAsync("Websocket - A key that is too long is refused", function(next) {
+    var server = new WebSocketServer("ws://127.0.0.1:9107/");
+    var told = [];
+    var answer = "";
+
+    server.onupgrade = function() {
+        told.push("onupgrade");
+        return true;
+    }
+
+    server.onopen = function() {
+        told.push("onopen");
+    }
+
+    var raw = new Socket("127.0.0.1", 9107).connect();
+
+    raw.onconnect = function() {
+        raw.write("GET / HTTP/1.1\r\nHost: 127.0.0.1:9107\r\nUpgrade: websocket\r\n"
+                  + "Connection: Upgrade\r\nSec-WebSocket-Key: " + "A".repeat(33) + "\r\n"
+                  + "Sec-WebSocket-Version: 13\r\n\r\n");
+    }
+
+    raw.onread = function(data) {
+        answer += data;
+
+        if (answer.indexOf("\r\n\r\n") == -1) {
+            return;
+        }
+
+        raw.onread = null;
+        raw.disconnect();
+
+        Assert(answer.startsWith("HTTP/1.1 426"), answer);
+        Assert.equal(told.join(","), "", "Nobody is told of a client");
+        next();
+    }
+}, 3000);
+
 /*
 Tests.registerAsync("Websocket - Echo local server (Secure)", function(next) {
     var server = new WebSocketServer("wss://127.0.0.1:9102/");
