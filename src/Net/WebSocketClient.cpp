@@ -143,6 +143,8 @@ bool WebSocketClient::connect(bool ssl, nl_global *net, bool verifyCertificate)
     NL_socket_set_verify(m_Socket, verifyCertificate);
 
     if (NL_socket_connect(m_Socket, m_Port, m_Host, 0) == -1) {
+        /* The loop frees it */
+        m_Socket = NULL;
         return false;
     }
 
@@ -180,7 +182,7 @@ HTTPParser::HeadersAction WebSocketClient::onHTTPHeaders()
 
 void WebSocketClient::write(uint8_t *data, size_t len, bool binary)
 {
-    if (!m_Socket) return;
+    if (!m_Socket || !m_HandShakeDone) return;
 
     nl_ws_write(&m_WSState, data, len, binary, NL_DATA_COPY);
 }
@@ -189,12 +191,22 @@ void WebSocketClient::close()
 {
     if (!m_Socket) return;
 
+    if (!m_HandShakeDone) {
+        /*
+            Nothing to say to the server yet. onClose() comes later, not from
+            here, and an answer that comes meanwhile opens nothing
+        */
+        m_Closing = true;
+        NL_socket_shutdown_delay(m_Socket, 0);
+        return;
+    }
+
     nl_ws_close(&m_WSState);
 }
 
 void WebSocketClient::ping()
 {
-    if (!m_Socket) return;
+    if (!m_Socket || !m_HandShakeDone) return;
 
     nl_ws_ping(&m_WSState);
 }
@@ -278,6 +290,10 @@ void WebSocketClient::onDataHandshake(const uint8_t *data, size_t len)
 {
     const char *cdata = reinterpret_cast<const char *>(data);
     size_t off        = 0;
+
+    if (m_Closing) {
+        return;
+    }
 
     while (off < len) {
         size_t used   = 0;

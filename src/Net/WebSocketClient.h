@@ -67,6 +67,8 @@ private:
     uint16_t m_Port;
     bool m_SSL;
     bool m_HandShakeDone = false;
+    /* close() was called before the handshake was done */
+    bool m_Closing = false;
     /* The lines of setHeader(), and their names in lower case */
     std::string m_Headers;
     std::vector<std::string> m_HeaderNames;

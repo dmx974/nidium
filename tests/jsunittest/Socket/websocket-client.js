@@ -209,3 +209,83 @@ Tests.register("WebSocket : invalid headers", function() {
         }
     });
 });
+
+// There was no socket to write to yet : it crashed
+Tests.registerAsync("WebSocket : send(), ping() and close() before the connection", function(next) {
+    var server = new WebSocketServer("ws://127.0.0.1:9045/");
+    var client = new WebSocket("ws://127.0.0.1:9045/");
+    var returned = false;
+    var closed = 0;
+
+    client.onopen = function() {
+        throw new Error("It was closed before");
+    };
+
+    client.onclose = function() {
+        Assert.equal(returned, true, "onclose isn't called by close() itself");
+        closed++;
+
+        // On an object that has no socket anymore
+        client.send("dropped");
+        client.ping();
+        client.close();
+
+        setTimeout(function() {
+            Assert.equal(closed, 1, "onclose is called once");
+            next();
+        }, 50);
+    };
+
+    client.ping();
+    client.send("dropped");
+    client.close();
+    client.close();
+    returned = true;
+}, 3000);
+
+Tests.registerAsync("WebSocket : close() while the server hasn't answered the handshake", function(next) {
+    var received = "";
+    var server = new Socket("127.0.0.1", 9046).listen();
+    var client = new WebSocket("ws://127.0.0.1:9046/");
+
+    server.onread = function(peer, data) {
+        received += data;
+
+        if (received.endsWith("\r\n\r\n")) {
+            Tests.step("the server was asked");
+            client.ping();
+            client.send("dropped");
+            client.close();
+        }
+    };
+
+    client.onopen = function() {
+        throw new Error("Nobody answered");
+    };
+
+    client.onclose = function() {
+        // What a server is sent before it accepts is the request, nothing else
+        Assert(received.endsWith("\r\n\r\n"), JSON.stringify(received));
+        server.disconnect();
+        next();
+    };
+}, 3000);
+
+// connect() fails at once : nothing was told, and the object thought it had a socket
+["ws://255.255.255.255:1/", "ws://127.0.0.1:0/"].forEach(function(url) {
+    Tests.registerAsync("WebSocket : a connection that fails at once (" + url + ")", function(next) {
+        var client = new WebSocket(url);
+
+        client.onopen = function() {
+            throw new Error("There is nobody there");
+        };
+
+        client.onclose = function() {
+            client.close();
+            next();
+        };
+
+        client.send("dropped");
+        client.close();
+    }, 3000);
+});

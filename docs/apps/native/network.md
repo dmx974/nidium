@@ -357,6 +357,8 @@ ws.onclose = () => console.log("closed");
 This is not the WebSocket of the browsers: no `readyState`, no `onerror` (a refused connection or certificate
 calls `onclose` without `onopen`), no close code or reason, no `bufferedAmount`, no `binaryType` (binary frames
 are always `ArrayBuffer`s). **`send()` before `onopen` drops the message silently**: send from `onopen` on.
+`close()` before `onopen` gives the connection up: `onclose` comes, never `onopen`. `onclose` is always called
+later, also for a connection that fails at once.
 
 ## WebSocketServer
 
