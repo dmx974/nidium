@@ -543,6 +543,10 @@ bool UIInterface::environmentEvent(const char *type, int a, int b, int c, int d)
                               static_cast<float>(d), 0.25);
     } else if (!strcmp(type, "textselect")) {
         this->textSelect(a, b);
+#ifdef NIDIUM_WINDOW_RENDERER
+    } else if (!strcmp(type, "devicelost")) {
+        return m_Renderer && m_Renderer->loseDevice();
+#endif
     } else {
         return false;
     }

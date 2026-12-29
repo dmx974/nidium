@@ -54,6 +54,12 @@ public:
     void present(SkiaGPU *gr) override;
     bool presentPending() const override;
     bool readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height) override;
+    /*
+        Direct3D 12 has one device per GPU in a process : the ones of WebGPU on this GPU are lost with the one of
+        Skia. The devices of Direct3D 11 (Device(), the decoder's) stay, nothing can remove one : a real loss
+        takes them too.
+    */
+    bool loseDevice() override;
 
     /* The alpha of what is drawn is the one of the window. From the next image on */
     void setTransparent(bool transparent);

@@ -756,6 +756,19 @@ bool D3D12Context::copyToImage()
     return true;
 }
 
+bool D3D12Context::loseDevice()
+{
+    ComPtr<ID3D12Device5> device;
+
+    if (!Get().device || FAILED(Get().device.As(&device))) {
+        return false;
+    }
+
+    device->RemoveDevice();
+
+    return true;
+}
+
 void D3D12Context::present(SkiaGPU *gr)
 {
     Window *window = m_Window.get();

@@ -74,6 +74,15 @@ public:
         RGBA pixels, from the top. What is out of the surface is left as it is.
     */
     virtual bool readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height) = 0;
+
+    /*
+        For the tests : the device is lost, as when its driver is updated or
+        crashes. Only the one of this process. False when it can't be.
+    */
+    virtual bool loseDevice()
+    {
+        return false;
+    }
 };
 
 } // namespace Graphics

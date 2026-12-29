@@ -903,6 +903,7 @@ bool JSWindow::JS_simulateText(v8::Isolate *cx, v8::Local<v8::String> text)
         _systemEvent("keyboard", x, y, width, height)   the keyboard of the screen, zeros when it goes
         _systemEvent("textselect", start, end)   the system selected in the field that has the focus
         _systemEvent("openurl", "nidium://...")  the system gave a link to open
+        _systemEvent("devicelost", 0)            the device of the GPU is lost (WindowRenderer::loseDevice())
 */
 bool JSWindow::JS__systemEvent(v8::Isolate *cx,
                                v8::Local<v8::String> type,
