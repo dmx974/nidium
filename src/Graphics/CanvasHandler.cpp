@@ -1004,6 +1004,27 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
     /* Dragging the window from here : said by this canvas, or by the closest parent that says */
     bool drag = m_WindowDrag == kWindowDrag_Inherit ? layerContext.m_Drag : m_WindowDrag == kWindowDrag_Yes;
 
+    /*
+        The outermost canvas that has a matrix : what it and its children give to the list is told to the
+        frame once they did, whatever way this function is left (see ComposeGroup)
+    */
+    struct Group
+    {
+        CanvasHandler *root                    = nullptr;
+        std::vector<ComposeGroup> *groups      = nullptr;
+        const std::vector<ComposeContext> *all = nullptr;
+        size_t first                           = 0;
+
+        ~Group()
+        {
+            if (groups && all->size() > first) {
+                groups->push_back({ root, static_cast<uint32_t>(first), static_cast<uint32_t>(all->size()),
+                                    root->m_Matrix, static_cast<float>(root->p_Left.getCachedValue()),
+                                    static_cast<float>(root->p_Top.getCachedValue()) });
+            }
+        }
+    } group;
+
     /* The parent asks for it, whether this canvas shows or not */
     m_LaidOut = LaidOutNode(m_YogaRef);
 
@@ -1109,6 +1130,14 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 local.preRotate(t.rotate);
                 local.preScale(t.scaleX, t.scaleY);
                 local.preTranslate(-ox, -oy);
+
+                if (!m_Transformed && draw && layerContext.m_Groups) {
+                    /* No parent has a matrix */
+                    group.root   = this;
+                    group.groups = layerContext.m_Groups;
+                    group.all    = &compList;
+                    group.first  = compList.size();
+                }
 
                 m_Matrix.preConcat(local);
                 m_Transformed = true;
@@ -1366,7 +1395,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                    .m_tLeft      = layerContext.m_tLeft + shiftLeft,
                    .m_tTop       = layerContext.m_tTop + shiftTop,
                    .m_Drag       = drag,
-                   .m_Matrices   = layerContext.m_Matrices};
+                   .m_Matrices   = layerContext.m_Matrices,
+                   .m_Groups     = layerContext.m_Groups};
 
             cur->layerize(ctx, compList, draw, frame);
 

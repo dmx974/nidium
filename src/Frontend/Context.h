@@ -229,6 +229,12 @@ public:
         return m_BackdropCount;
     }
 
+    /* The textures made of what moves with a matrix (see Moving) */
+    uint64_t getMovingCount() const
+    {
+        return m_MovingCount;
+    }
+
     uint64_t getRedrawMismatches() const
     {
         return m_RedrawMismatches;
@@ -520,6 +526,11 @@ private:
         */
         uint64_t effect         = 0;
         int32_t effectBounds[4] = { 0, 0, 0, 0 };
+        /*
+            Drawn from the texture of what moves with it (see Moving) : a number made of what the texture holds
+            and of its scale, 0 when it's drawn by itself. Its pixels aren't the same either way.
+        */
+        uint64_t moving = 0;
 
         bool operator==(const Composition &) const = default;
 
@@ -607,6 +618,42 @@ private:
     };
 
     std::vector<Composition> m_Drawn;
+    /*
+        What moves with a matrix, drawn once (Graphics::ComposeGroup : a canvas that is scaled or rotated,
+        with all it has). While its matrix changes from a frame to the next and what it shows doesn't, the
+        frame draws it in a texture, in its own space, and draws the texture through the matrix : one image
+        where there was every canvas of it, one by one (they aren't in the batch of the boxes). After
+        kMovingStill frames without a change of the matrix the texture is released and everything is drawn
+        by itself again, as sharp as it can be. NIDIUM_NO_MOVING_TEXTURE=1 never makes one (to compare).
+
+        Not for : another matrix inside, what is drawn behind a canvas or reads the window (an effect, a late
+        image), a canvas that can't tell what it shows or has its own OpenGL program, clips of what is around
+        it that aren't the same one for all it has, more than twice the window.
+    */
+    struct Moving
+    {
+        /* The last frame it was a group of, and its matrix then */
+        uint64_t frame = 0;
+        uint64_t shape = 0;
+        /* The frames since its matrix changed : at rest to begin with */
+        int still = 1 << 20;
+        /* What it showed, but for its matrix, the frames it stayed so, and the times in a row it didn't */
+        uint64_t content = 0;
+        int settled      = 0;
+        int changes      = 0;
+        /* Not tried anymore until it's at rest */
+        bool refused = false;
+        /* The texture, of |drawn| : |bounds| of the space of the group (pixels, from its root), |scale| times */
+        sk_sp<SkImage> image;
+        uint64_t drawn = 0;
+        SkRect bounds  = SkRect::MakeEmpty();
+        float scale    = 1;
+        /* As large as it may be : a matrix that enlarges more doesn't make another one */
+        bool capped = false;
+    };
+
+    std::unordered_map<const Graphics::CanvasHandler *, Moving> m_Moving;
+    uint64_t m_MovingCount = 0;
     /* The boxes of the frame that is drawn */
     Graphics::BoxBatch m_Boxes;
     /*

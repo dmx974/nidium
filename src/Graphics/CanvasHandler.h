@@ -85,6 +85,21 @@ struct ComposeMatrices
     SkMatrix clipMatrix;
 };
 
+/*
+    What the outermost canvas that has a matrix of its own (a scale, a rotation : not the ones that are only
+    moved, whose position is shifted) and its children gave to the list of a frame. While that matrix changes
+    the frame draws them once in a texture, and draws the texture (Context::frame(), Context::Moving).
+*/
+struct ComposeGroup
+{
+    CanvasHandler *root;
+    /* The canvases of the list : from |first|, before |end| */
+    uint32_t first, end;
+    /* Its matrix, which every canvas in it without a transformation of its own has, and where it is (points) */
+    SkMatrix matrix;
+    float left, top;
+};
+
 struct LayerizeContext
 {
     CanvasHandler *m_Layer;
@@ -108,6 +123,8 @@ struct LayerizeContext
     bool m_Drag;
     /* ComposeContext::matrices */
     std::vector<ComposeMatrices> *m_Matrices = nullptr;
+    /* The groups of the frame (see ComposeGroup), in the order of the list */
+    std::vector<ComposeGroup> *m_Groups = nullptr;
 
     void reset()
     {

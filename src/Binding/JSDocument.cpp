@@ -419,6 +419,7 @@ v8::Local<v8::Object> JSDocument::JS_getFrameStats(v8::Isolate *cx)
     v8::Local<v8::Value> pixels = v8::Number::New(cx, static_cast<double>(nctx->getPixelsDrawn()));
     v8::Local<v8::Value> backdrops = v8::Number::New(cx, static_cast<double>(nctx->getBackdropCount()));
     v8::Local<v8::Value> mismatches = v8::Number::New(cx, static_cast<double>(nctx->getRedrawMismatches()));
+    v8::Local<v8::Value> moving = v8::Number::New(cx, static_cast<double>(nctx->getMovingCount()));
 
     Graphics::SurfaceCache::Stats surf = nctx->m_ContextCache.stats();
     v8::Local<v8::Value> surfaces = v8::Number::New(cx, static_cast<double>(surf.count));
@@ -431,6 +432,7 @@ v8::Local<v8::Object> JSDocument::JS_getFrameStats(v8::Isolate *cx)
         || !JSUtils::SetProperty(cx, stats, "pixels", pixels)
         || !JSUtils::SetProperty(cx, stats, "backdrops", backdrops)
         || !JSUtils::SetProperty(cx, stats, "mismatches", mismatches)
+        || !JSUtils::SetProperty(cx, stats, "moving", moving)
         || !JSUtils::SetProperty(cx, stats, "surfaces", surfaces)
         || !JSUtils::SetProperty(cx, stats, "surfacesUsed", surfacesUsed)
         || !JSUtils::SetProperty(cx, stats, "surfaceBytes", surfaceBytes)) {

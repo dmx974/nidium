@@ -3773,6 +3773,170 @@ Tests.registerAsync("Canvas transform (scale, rotate, translate)", function(next
     });
 }, 3000);
 
+// What moves with a matrix (a canvas that is scaled or turned, with all it has) is drawn once in a texture while it
+// moves, and one by one again once it rests (Context::Moving)
+Tests.registerAsync("Canvas transform, what moves is drawn from a texture", function(next) {
+    var root = document.canvas, GREY = [128, 128, 128, 255], YELLOW = [255, 255, 0, 255];
+    function make(parent, color, left, top, width, height, position) {
+        var c = new Canvas(width, height);
+        c.position = position;
+        c.left = left;
+        c.top = top;
+        c.ownSurface = false;
+        parent.add(c);
+        paint(c, color);
+        return c;
+    }
+    function paint(c, color) {
+        var ctx = c.getContext("2d");
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, c.width, c.height);
+    }
+
+    var backdrop = make(root, "#808080", 40, 20, 300, 200, "absolute");
+    var side = make(root, "#ffff00", 44, 24, 16, 16, "absolute");
+    // 200 by 120 around 180,120 : 24 canvases in it, and one over its center
+    var panel = make(root, "#202020", 80, 60, 200, 120, "absolute");
+    var colors = ["#ff0000", "#00ff00", "#ffffff", "#ff00ff"];
+
+    for (var i = 0; i < 24; i++) {
+        make(panel, colors[i % 4], 6 + (i % 6) * 32, 6 + Math.floor(i / 6) * 28, 28, 24, "relative");
+    }
+
+    var probe = make(panel, "#0000ff", 80, 45, 40, 30, "relative");
+    var list = [backdrop, side, panel];
+    // The pixels of the window around the panel, a copy
+    function shot() {
+        var screen = document.getScreenData();
+        return { width: screen.width, data: new Uint8Array(screen.data) };
+    }
+    function colorAt(picture, x, y) {
+        var i = (y * RATIO * picture.width + x * RATIO) * 4;
+        return Array.from(picture.data.slice(i, i + 4));
+    }
+    // Where two pictures differ, around the panel : the mean of a channel, and the share of the pixels that are far
+    function differ(a, b) {
+        var sum = 0, count = 0, far = 0, most = 0;
+        for (var y = 30 * RATIO; y < 210 * RATIO; y++) {
+            for (var x = 50 * RATIO; x < 330 * RATIO; x++) {
+                var i = (y * a.width + x) * 4, worst = 0;
+                for (var c = 0; c < 3; c++) {
+                    var d = Math.abs(a.data[i + c] - b.data[i + c]);
+                    sum += d;
+                    worst = Math.max(worst, d);
+                }
+                count++;
+                most = Math.max(most, worst);
+                if (worst > 64) far++;
+            }
+        }
+        return { mean: sum / (count * 3), far: far / count, most: most };
+    }
+    function frames(count, each, done) {
+        var frame = 0;
+        var step = function() {
+            if (frame == count) {
+                return done();
+            }
+            each(frame++);
+            requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+    }
+    function finish(error) {
+        list.forEach(function(c) { c.removeFromParent(); });
+        if (error) throw error;
+    }
+
+    var moved = 0;
+    // Smaller and turned a little more at each frame : the same texture is right for all of them
+    function move() {
+        moved++;
+        panel.scale = 1 - moved * 0.008;
+        panel.rotate = moved * 0.7;
+    }
+
+    // The first call only enables the readback
+    document.getScreenData();
+    setTimeout(function() {
+        var before = document.getFrameStats(), moving, turning;
+
+        Assert.equal(typeof before.moving, "number", "getFrameStats().moving");
+
+        frames(14, move, function() {
+            try {
+                // What shows is the frame of the last move
+                var stats = document.getFrameStats();
+                moving = shot();
+
+                Assert.equal(stats.moving - before.moving, 1, "one texture for all these frames");
+                assertColor(colorAt(moving, 180, 120), BLUE, "moving : its center");
+                assertColor(colorAt(moving, 84, 120), GREY, "moving : where it was before it got smaller");
+                assertColor(colorAt(moving, 52, 32), YELLOW, "moving : a canvas next to it");
+            } catch (e) {
+                finish(e);
+            }
+
+            // What it shows changes while it moves : another texture, once
+            paint(probe, "#00ff00");
+            frames(10, move, function() {
+                try {
+                    var stats = document.getFrameStats();
+                    turning = shot();
+
+                    Assert.equal(stats.moving - before.moving, 2, "another texture once what it shows changed");
+                    assertColor(colorAt(turning, 180, 120), GREEN, "changed : its center");
+                } catch (e) {
+                    finish(e);
+                }
+
+                // At rest it's drawn one by one again : the same picture, but for the pixels along its edges
+                frames(12, function() {}, function() {
+                    try {
+                        var stats = document.getFrameStats(), rest = shot(), d = differ(turning, rest);
+
+                        Assert.equal(stats.moving - before.moving, 2, "no texture at rest");
+                        assertColor(colorAt(rest, 180, 120), GREEN, "at rest : its center");
+                        assertColor(colorAt(rest, 84, 120), GREY, "at rest : where it was");
+                        assertColor(colorAt(rest, 52, 32), YELLOW, "at rest : a canvas next to it");
+                        /*
+                            The texture has the pixels of the panel before its matrix, and is drawn through the matrix
+                            with a linear filter : inside a color the two are the same, and a pixel an edge crosses
+                            gets the two colors in other shares than what Skia works out of the shape. The panel has
+                            3 100 points of edges for 50 400 points of pictures compared : measured, a mean of 0.3
+                            of 255, and no pixel by more than 50.
+                        */
+                        Assert(d.mean < 2, "the texture and the canvases drawn one by one : a mean of " + d.mean.toFixed(2)
+                                           + " of 255 between them");
+                        Assert(d.far < 0.01, "the texture and the canvases drawn one by one : "
+                                             + (d.far * 100).toFixed(2) + " % of the pixels far from each other");
+                        Assert.equal(stats.mismatches, before.mismatches, "what was drawn of the window is what all of it is");
+                        if (process.env.NIDIUM_TEST_VERBOSE) {
+                            console.log("moving texture, against the canvases : mean " + d.mean.toFixed(3) + ", far "
+                                        + (d.far * 100).toFixed(3) + " %, most " + d.most);
+                        }
+                    } catch (e) {
+                        finish(e);
+                    }
+
+                    // The texture was released while it rested : it gets another one when it moves again
+                    frames(10, move, function() {
+                        try {
+                            Assert.equal(document.getFrameStats().moving - before.moving, 3,
+                                         "the texture isn't kept at rest : another one once it moves again");
+                            assertColor(colorAt(shot(), 180, 120), GREEN, "moving again : its center");
+                        } catch (e) {
+                            finish(e);
+                        }
+                        finish();
+                        next();
+                    });
+                });
+            });
+        });
+    }, 200);
+}, 6000);
+
 Tests.register("Canvas2D resized, then drawn at once", function() {
     // The new size is the one of the context at once, not at the next layout
     var c = new Canvas(10, 10), ctx = c.getContext("2d");
