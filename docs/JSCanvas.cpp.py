@@ -297,7 +297,7 @@ var list = document.canvas.getChildren(); // returns [canvas1, canvas3, canvas2]
     ReturnDoc( "The list of children of this instance.", "[Canvas]" )
 )
 
-FunctionDoc( "Canvas.getVisibleRect", "Get the outerbounds of the canvas in absolute coordinates.",
+FunctionDoc( "Canvas.getVisibleRect", "Get the part of the canvas that shows in the window (what its parents clip left out), where the last frame placed it. Nothing (0, 0, 0, 0) when it isn't in the window.",
     SeesDocs( "Canvas.translate|Canvas.getVisibleRect" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,

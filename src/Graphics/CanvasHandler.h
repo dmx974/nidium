@@ -663,8 +663,9 @@ public:
     void setPositioning(CanvasHandler::COORD_POSITION mode);
     void setScrollTop(double value);
     void setScrollLeft(double value);
-    void computeAbsolutePosition();
+    void askedPosition(float *left, float *top);
     bool isOutOfBound();
+    Rect getPlacedRect();
     Rect getViewport();
     Rect getVisibleRect();
 

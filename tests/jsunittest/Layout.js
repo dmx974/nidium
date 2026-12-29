@@ -508,3 +508,43 @@ Tests.registerAsync("document.getFrameRecords() gives the steps and the damage o
     };
     requestAnimationFrame(step);
 }, 3000);
+
+// It read the size that was asked (NaN, or the number of a percentage) and the place that was asked
+Tests.registerAsync("Canvas.getVisibleRect()", function(next) {
+    var rect = function(canvas) {
+        var r = canvas.getVisibleRect();
+        return [r.left, r.top, r.width, r.height].join();
+    };
+    var clip = new Canvas(200, 100), half = new Canvas(10, 50), over = new Canvas(50, 50), out = new Canvas(20, 20);
+
+    Assert.equal(rect(clip), "0,0,0,0", "not in the window");
+
+    clip.position = "relative";
+    clip.left = 30;
+    clip.top = 40;
+    clip.overflow = false;
+    clip.flexDirection = "row";
+    half.width = "50%";
+    [over, out].forEach(function(canvas) { canvas.position = "relative"; clip.add(canvas); });
+    over.left = 180;
+    over.top = 10;
+    out.left = 500;
+    clip.add(half);
+    document.canvas.add(clip);
+    Assert.equal(rect(half), "0,0,0,0", "not placed yet");
+
+    setTimeout(function() {
+        // What it asks says nothing of where it is, nor changes it
+        Assert.equal(over.__outofbound, false);
+        var rects = [clip, half, over].map(rect), gone = out.getVisibleRect(), root = document.canvas.getVisibleRect();
+        clip.removeFromParent();
+
+        Assert.equal(rects[0], "30,40,200,100");
+        Assert.equal(rects[1], "30,40,100,50", "placed by the layout, with a size in percents");
+        Assert.equal(rects[2], "210,50,20,50", "clipped by its parent");
+        Assert.equal(gone.width, 0, "out of its parent");
+        Assert.equal(root.width, window.innerWidth, "the canvas of the window");
+        Assert.equal(rect(clip), "0,0,0,0", "taken out of the window");
+        next();
+    }, 80);
+}, 1000);
