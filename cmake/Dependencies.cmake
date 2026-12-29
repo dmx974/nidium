@@ -661,6 +661,9 @@ if(NIDIUM_FRONTEND AND (NIDIUM_WEBGPU OR NIDIUM_D3D12))
         nidium_dependency(dawn VERSION chromium/8154
             FETCH "'${dawn}/fetch.sh' 0628d9c29036aa59b0a6a27b9586ae8bf5340719"
             FETCH_WATCH ${dawn}/fetch.sh
+            # A device that was removed gives back what it has of Direct3D 12 when it's destroyed, whatever still
+            # refers to it : no other one can be made before (UIInterface::recoverDevice())
+            PATCHES ${patches}/dawn_d3d12_lost_device.patch
             BUILD_DIR out
             BUILD "sed -i -E 's/^(#define ABSL_OPTION_USE_INLINE_NAMESPACE) 0/\\1 1/' ../third_party/abseil-cpp/absl/base/options.h"
                   "sed -i -E 's/^(#define ABSL_OPTION_INLINE_NAMESPACE_NAME) head/\\1 dawn_absl/' ../third_party/abseil-cpp/absl/base/options.h"

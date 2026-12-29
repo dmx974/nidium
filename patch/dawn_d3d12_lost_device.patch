@@ -1,0 +1,160 @@
+--- a/src/dawn/native/d3d12/BindGroupD3D12.cpp
++++ b/src/dawn/native/d3d12/BindGroupD3D12.cpp
+@@ -262,6 +262,8 @@
+     BindGroupBase::DestroyImpl(reason);
+     ToBackend(GetLayout())->DeallocateDescriptor(&mCPUViewAllocation);
+     DAWN_ASSERT(!mCPUViewAllocation.IsValid());
++    // It refers to the cache of the device, which can go before this object (nidium).
++    mSamplerAllocationEntry = nullptr;
+ }
+ 
+ void BindGroup::DeleteThis() {
+--- a/src/dawn/native/d3d12/ComputePipelineD3D12.cpp
++++ b/src/dawn/native/d3d12/ComputePipelineD3D12.cpp
+@@ -164,7 +164,7 @@
+ 
+ void ComputePipeline::DestroyImpl(DestroyReason reason) {
+     ComputePipelineBase::DestroyImpl(reason);
+-    ToBackend(GetDevice())->ReferenceUntilUnused(mPipelineState);
++    ToBackend(GetDevice())->ReferenceUntilUnused(std::move(mPipelineState));
+     mPipelineLayoutHandle = nullptr;
+ }
+ 
+--- a/src/dawn/native/d3d12/DeviceD3D12.cpp
++++ b/src/dawn/native/d3d12/DeviceD3D12.cpp
+@@ -99,6 +99,11 @@
+ MaybeError Device::Initialize(const UnpackedPtr<DeviceDescriptor>& descriptor) {
+     mD3d12Device = ToBackend(GetPhysicalDevice())->GetDevice();
+ 
++    // The device of this adapter was lost (nidium, PhysicalDevice::ReleaseLostDevice()).
++    if (mD3d12Device == nullptr) {
++        return DAWN_BACKEND_DEVICE_LOST_ERROR("The device of the adapter was lost.");
++    }
++
+     // Querying for the ID3D12DebugDevice interface will tell us whether the debug layer
+     // is enabled. The debug layer can be enabled internally via command line flags or externally
+     // via dxcpl.exe or d3dconfig.exe.
+@@ -761,7 +766,7 @@
+     }
+ 
+     ComPtr<ID3D12InfoQueue> infoQueue;
+-    if (FAILED(mD3d12Device.As(&infoQueue))) {
++    if (mD3d12Device == nullptr || FAILED(mD3d12Device.As(&infoQueue))) {
+         return;
+     }
+     uint64_t totalErrors = infoQueue->GetNumStoredMessagesAllowedByRetrievalFilter();
+@@ -805,6 +810,34 @@
+     mUsedComObjectRefs->ClearUpTo(std::numeric_limits<ExecutionSerial>::max());
+ 
+     DAWN_ASSERT(mUsedComObjectRefs->Empty());
++
++    // Direct3D 12 has one device per adapter, and gives no other one as long as anything refers to
++    // the one that was removed (nidium). This object can live long after that, an object of the
++    // application is enough to keep it : it gives back everything it has of Direct3D now. In the
++    // order the destructor has : each of these uses the ones that come after it.
++    if (mD3d12Device == nullptr || SUCCEEDED(mD3d12Device->GetDeviceRemovedReason())) {
++        return;
++    }
++
++    mSamplerHeapCache.reset();
++    mSamplerShaderVisibleDescriptorAllocator.reset();
++    mViewShaderVisibleDescriptorAllocator.reset();
++    mDepthStencilViewAllocator.reset();
++    mRenderTargetViewAllocator.reset();
++    for (auto& allocator : mSamplerAllocators) {
++        allocator.reset();
++    }
++    for (auto& allocator : mViewAllocators) {
++        allocator.reset();
++    }
++    mResidencyManager.reset();
++    mDrawIndexedIndirectSignature = {};
++    mDrawIndirectSignature = {};
++    mDispatchIndirectSignature = {};
++    mD3d11On12Device.Reset();
++    ToBackend(GetQueue())->ReleaseLostDevice();
++    ToBackend(GetPhysicalDevice())->ReleaseLostDevice();
++    mD3d12Device.Reset();
+ }
+ 
+ ShaderVisibleDescriptorAllocator* Device::GetViewShaderVisibleDescriptorAllocator() const {
+--- a/src/dawn/native/d3d12/PhysicalDeviceD3D12.cpp
++++ b/src/dawn/native/d3d12/PhysicalDeviceD3D12.cpp
+@@ -69,6 +69,11 @@
+     CleanUpDebugLayerFilters();
+ }
+ 
++void PhysicalDevice::ReleaseLostDevice() {
++    CleanUpDebugLayerFilters();
++    mD3d12Device.Reset();
++}
++
+ bool PhysicalDevice::SupportsExternalImages() const {
+     // Via dawn::native::d3d::ExternalImageDXGI::Create
+     return true;
+--- a/src/dawn/native/d3d12/PhysicalDeviceD3D12.h
++++ b/src/dawn/native/d3d12/PhysicalDeviceD3D12.h
+@@ -57,6 +57,8 @@
+     const D3D12DeviceInfo& GetDeviceInfo() const;
+     Backend* GetBackend() const;
+     ComPtr<ID3D12Device> GetDevice() const;
++    // The device was removed : nothing is made with this adapter anymore (nidium).
++    void ReleaseLostDevice();
+ 
+     bool SupportsBufferMapExtendedUsages() const;
+ 
+--- a/src/dawn/native/d3d12/QueueD3D12.cpp
++++ b/src/dawn/native/d3d12/QueueD3D12.cpp
+@@ -92,9 +92,18 @@
+     mSharedFence = nullptr;
+ }
+ 
++void Queue::ReleaseLostDevice() {
++    mCommandAllocators = {};
++    mD3d12SharingContract.Reset();
++    mFence.Reset();
++}
++
+ ResultOrError<Ref<d3d::SharedFence>> Queue::GetOrCreateSharedFence() {
+     if (mSharedFence == nullptr) {
+         DAWN_ASSERT(!IsAlive());
++        if (mFence == nullptr) {
++            return DAWN_BACKEND_DEVICE_LOST_ERROR("The fence went with the device that was lost.");
++        }
+         return SharedFence::Create(ToBackend(GetDevice()), "Internal shared DXGI fence", mFence);
+     }
+     return mSharedFence;
+@@ -174,6 +183,10 @@
+     // TODO(crbug.com/40643114): Revisit whether this lock is needed for this backend.
+     auto deviceGuard = GetDevice()->GetGuard();
+ 
++    if (mFence == nullptr) {
++        return GetCompletedCommandSerial();
++    }
++
+     ExecutionSerial completedSerial = ExecutionSerial(mFence->GetCompletedValue());
+     if (completedSerial == ExecutionSerial(UINT64_MAX)) [[unlikely]] {
+         // GetCompletedValue returns UINT64_MAX if the device was removed.
+--- a/src/dawn/native/d3d12/QueueD3D12.h
++++ b/src/dawn/native/d3d12/QueueD3D12.h
+@@ -57,6 +57,9 @@
+ 
+     const Ref<SharedFence>& GetSharedFence() const { return mSharedFence; }
+ 
++    // The device was removed and destroyed, see Device::DestroyImpl() (nidium).
++    void ReleaseLostDevice();
++
+   private:
+     using d3d::Queue::Queue;
+     ~Queue() override;
+--- a/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
++++ b/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
+@@ -520,7 +520,7 @@
+ 
+ void RenderPipeline::DestroyImpl(DestroyReason reason) {
+     RenderPipelineBase::DestroyImpl(reason);
+-    ToBackend(GetDevice())->ReferenceUntilUnused(mPipelineState);
++    ToBackend(GetDevice())->ReferenceUntilUnused(std::move(mPipelineState));
+     mPipelineLayoutHandle = nullptr;
+ }
+ 
