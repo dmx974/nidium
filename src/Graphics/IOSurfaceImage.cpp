@@ -19,6 +19,7 @@
 /* The types and the constants of OpenGL */
 #include "Graphics/GLHeader.h"
 #include "Graphics/SkiaContext.h"
+#include "Graphics/SkiaGPU.h"
 
 #ifdef NIDIUM_METAL
 #include "Graphics/MetalContext.h"
@@ -147,15 +148,14 @@ sk_sp<SkImage> IOSurfaceImage::get(IOSurfaceRef surface, int width, int height, 
         return m_Image;
     }
 
-    GrDirectContext *direct = SkiaContext::GetGrContext();
+    SkiaGPU *direct = SkiaContext::GetGrContext();
 
     if (!direct || !surface) {
         return nullptr;
     }
 
-    GrSurfaceOrigin origin = bottomUp ? kBottomLeft_GrSurfaceOrigin : kTopLeft_GrSurfaceOrigin;
     SkAlphaType alpha      = opaque ? kOpaque_SkAlphaType : (straight ? kUnpremul_SkAlphaType : kPremul_SkAlphaType);
-    GrBackendTexture texture;
+    SkiaTexture texture;
 
 #ifdef NIDIUM_METAL
     /* A texture of Metal that is the IOSurface */
@@ -227,7 +227,12 @@ sk_sp<SkImage> IOSurfaceImage::get(IOSurfaceRef surface, int width, int height, 
     texture = GrBackendTextures::MakeGL(width, height, skgpu::Mipmapped::kNo, info);
 #endif
 
-    m_Image = SkImages::BorrowTextureFrom(direct, texture, origin, colorType, alpha, nullptr);
+    m_Image = WrapGPUTexture(direct, texture, bottomUp, colorType, alpha);
+
+#ifdef NIDIUM_GRAPHITE
+    /* The image has its reference */
+    MetalContext::ReleaseTexture(texture);
+#endif
 
     return m_Image;
 }
