@@ -415,7 +415,7 @@ private:
     void dropConnection(bool now);
     void releaseConnection();
     void read(const char *data, size_t len);
-    void disconnected(const char *certificateError);
+    void disconnected(const char *certificateError, bool broken);
     void responseEnded(bool connectionEnded);
     void fail(HTTPError err);
     void armTimeout();

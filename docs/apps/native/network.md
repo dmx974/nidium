@@ -241,6 +241,8 @@ as `data` and as `type`.
 
 The connection is kept open after a response (keep-alive) and reused by the next `request()` of the same object
 when it goes to the same server. A kept connection the server closed meanwhile is replaced without an error.
+A body without `Content-Length` nor chunks ends with its connection: when the connection is lost instead (a
+reset), the request ends with the error 3 ("Disconnected"), since a part of the body can be missing.
 The whole body is kept in memory until the `response` event (2 GB at most). Bodies aren't decompressed: no
 `Accept-Encoding` is sent.
 

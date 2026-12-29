@@ -6,14 +6,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "unittest.h"
 
+#include <nl_netlib.h>
+#include <nl_events_loop.h>
+#include <nl_socket.h>
+
 #include <Net/HTTP.h>
 #include <Net/HTTPParser.h>
 
+using Nidium::Net::HTTP;
+using Nidium::Net::HTTPDelegate;
 using Nidium::Net::HTTPHeaders;
 using Nidium::Net::HTTPParser;
 using Nidium::Net::HTTPRequest;
@@ -763,6 +771,130 @@ TEST(HTTPRequest, Methods)
 
     HTTPRequest invalid("http://");
     EXPECT_FALSE(invalid.isValid());
+}
+
+// }}}
+
+// {{{ HTTP
+
+namespace {
+
+/* How a request ended */
+class Outcome : public HTTPDelegate
+{
+public:
+    void onRequest(HTTP::HTTPData *h, HTTP::DataType) override
+    {
+        m_Complete = true;
+
+        if (h->m_Data) {
+            m_Body.assign(reinterpret_cast<char *>(h->m_Data->data),
+                          h->m_Data->used);
+        }
+
+        NL_loop_stop();
+    }
+
+    void onProgress(size_t, size_t, HTTP::HTTPData *, HTTP::DataType) override
+    {
+        m_Progress = true;
+    }
+
+    void onError(HTTP::HTTPError err) override
+    {
+        m_Error = err;
+        NL_loop_stop();
+    }
+
+    void onHeader() override
+    {
+    }
+
+    bool m_Complete           = false;
+    bool m_Progress           = false;
+    HTTP::HTTPError m_Error   = HTTP::ERROR_NOERR;
+    std::string m_Body;
+};
+
+int StopLoop(void *)
+{
+    NL_loop_stop();
+
+    return 0;
+}
+
+} // namespace
+
+/*
+    A body without length ends with its connection : when the server closes
+    it, not when it's lost (a reset), where a part of it can be missing. It was
+    given as complete, and kept by the cache of the streams.
+*/
+TEST(HTTP, BodyWithoutLengthOfALostConnection)
+{
+    for (bool reset : { false, true }) {
+        nl_global *net = NL_init();
+        int server     = static_cast<int>(socket(AF_INET, SOCK_STREAM, 0));
+        int reuse      = 1;
+        struct sockaddr_in addr;
+
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family      = AF_INET;
+        addr.sin_port        = htons(27364);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+        setsockopt(server, SOL_SOCKET, SO_REUSEADDR,
+                   reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+        ASSERT_EQ(bind(server, reinterpret_cast<struct sockaddr *>(&addr),
+                       sizeof(addr)), 0);
+        ASSERT_EQ(listen(server, 1), 0);
+
+        Outcome outcome;
+
+        {
+            HTTP http(net);
+
+            ASSERT_TRUE(http.request(
+                new HTTPRequest("http://127.0.0.1:27364/"), &outcome));
+
+            std::thread peer([server, reset] {
+                const char response[] = "HTTP/1.1 200 OK\r\n\r\nabc";
+                char request[4096];
+                int fd = static_cast<int>(accept(server, nullptr, nullptr));
+
+                recv(fd, request, sizeof(request), 0);
+                send(fd, response, sizeof(response) - 1, 0);
+
+                /* Read by then : a reset drops what isn't */
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+                if (reset) {
+                    struct linger linger = { 1, 0 };
+
+                    setsockopt(fd, SOL_SOCKET, SO_LINGER,
+                               reinterpret_cast<const char *>(&linger),
+                               sizeof(linger));
+                }
+
+                sclose(fd);
+            });
+
+            NL_timer_create(net, 3000, StopLoop, nullptr);
+            nl_running = 1;
+            NL_loop_run(net);
+            nl_running = 1;
+            peer.join();
+        }
+
+        EXPECT_TRUE(outcome.m_Progress);
+        EXPECT_EQ(outcome.m_Complete, !reset);
+        EXPECT_EQ(outcome.m_Error,
+                  reset ? HTTP::ERROR_DISCONNECTED : HTTP::ERROR_NOERR);
+        EXPECT_EQ(outcome.m_Body, reset ? "" : "abc");
+
+        sclose(server);
+        NL_destroy(net);
+    }
 }
 
 // }}}

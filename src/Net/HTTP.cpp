@@ -435,7 +435,7 @@ void HTTP::OnDisconnect(nl_socket *s, nl_global *net, void *arg)
         return;
     }
 
-    nhttp->disconnected(error);
+    nhttp->disconnected(error, NL_socket_is_broken(s) != 0);
 }
 
 void HTTP::OnRead(nl_socket *s,
@@ -778,10 +778,13 @@ void HTTP::read(const char *data, size_t len)
     }
 }
 
-void HTTP::disconnected(const char *certificateError)
+void HTTP::disconnected(const char *certificateError, bool broken)
 {
-    /* A body without length ends with the connection */
-    if (this->finish() == kStatus_Message && !m_Interim) {
+    /*
+        A body without length ends with the connection, unless it was lost :
+        nothing says that a part of it isn't missing
+    */
+    if (!broken && this->finish() == kStatus_Message && !m_Interim) {
         this->responseEnded(true);
 
         return;

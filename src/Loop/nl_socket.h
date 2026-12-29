@@ -53,7 +53,9 @@
 enum nl_socket_flags
 {
     NL_SOCKET_WOULD_BLOCK = (1 << 0),
-    NL_SOCKET_CORK        = (1 << 1)
+    NL_SOCKET_CORK        = (1 << 1),
+    /* See NL_socket_is_broken() */
+    NL_SOCKET_BROKEN      = (1 << 2)
 };
 
 enum nl_socket_proto
@@ -291,6 +293,12 @@ void NL_socket_cork(nl_socket *socket);
 void NL_socket_uncork(nl_socket *socket);
 int NL_sendfile(nl_socket *socket, const char *file);
 int NL_socket_is_online(nl_socket *socket);
+/*
+    For |on_disconnect| : the connection was lost (a reset, a write that
+    failed), it isn't an end the peer chose. What it sent may be cut. TLS that
+    ends without its closing alert isn't told as one : some servers never send it.
+*/
+int NL_socket_is_broken(nl_socket *socket);
 
 uint16_t NL_socket_port(nl_socket *socket);
 char *NL_socket_ipv4(nl_socket *socket);

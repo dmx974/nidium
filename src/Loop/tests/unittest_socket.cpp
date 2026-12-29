@@ -93,6 +93,7 @@ TEST(Socket, Simple)
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 #ifndef _WIN32
 #include <netinet/tcp.h>
@@ -644,4 +645,92 @@ TEST(Socket, ListenThatFailsClosesItsDescriptorOnce)
     EXPECT_EQ(t.disconnected, 0);
 
     NL_destroy(g_net);
+}
+
+/* A server that isn't of the loop, whose sockets block */
+static int broken_listen(uint16_t port)
+{
+    struct sockaddr_in addr;
+    int reuse = 1;
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    int fd = (int)socket(AF_INET, SOCK_STREAM, 0);
+
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse,
+               sizeof(reuse));
+
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0
+        || listen(fd, 1) != 0) {
+        sclose(fd);
+        return -1;
+    }
+
+    return fd;
+}
+
+struct broken_test
+{
+    int broken;
+    std::string got;
+};
+
+static void broken_read(nl_socket *s, const uint8_t *data, size_t len,
+                        nl_global *net, void *arg)
+{
+    ((struct broken_test *)arg)->got.append((const char *)data, len);
+}
+
+static void broken_closed(nl_socket *s, nl_global *net, void *arg)
+{
+    ((struct broken_test *)arg)->broken = NL_socket_is_broken(s);
+    NL_loop_stop();
+}
+
+// A connection that was lost isn't an end the peer chose
+TEST(Socket, Broken)
+{
+    for (int reset = 0; reset < 2; reset++) {
+        struct broken_test t = { -1, "" };
+        nl_global *g_net     = NL_init();
+        int server           = broken_listen(27362);
+
+        ASSERT_NE(server, -1);
+
+        nl_socket *client = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+        client->callbacks.on_read       = broken_read;
+        client->callbacks.on_disconnect = broken_closed;
+        client->callbacks.arg           = &t;
+        ASSERT_NE(NL_socket_connect(client, 27362, "127.0.0.1", 0), -1);
+
+        int accepted = (int)accept(server, NULL, NULL);
+
+        send(accepted, "abc", 3, 0);
+
+        if (reset) {
+            /* Closed with a reset */
+            struct linger linger = { 1, 0 };
+
+            setsockopt(accepted, SOL_SOCKET, SO_LINGER, (const char *)&linger,
+                       sizeof(linger));
+        }
+
+        std::thread closer([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            sclose(accepted);
+        });
+
+        NL_timer_create(g_net, 2000, cork_stop, NULL);
+        nl_running = 1;
+        NL_loop_run(g_net);
+        closer.join();
+
+        EXPECT_EQ(t.broken, reset);
+        EXPECT_EQ(t.got, "abc");
+        sclose(server);
+        NL_destroy(g_net);
+    }
 }

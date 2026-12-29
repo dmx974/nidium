@@ -1034,6 +1034,7 @@ int NL_socket_writev(nl_socket *socket, const struct iovec *iov, int iovcnt)
     /* TODO: Verify if the write was finished */
     if (wroteBytes == -1) {
         NL_ERROR("loop", "[Socket] IO error (%d) : %s\n", NL_SOCKET_FD(socket), strerror(errno));
+        socket->states.flags |= NL_SOCKET_BROKEN;
         NL_socket_shutdown_now(socket);
         return -1;
     }
@@ -1264,6 +1265,7 @@ int NL_socket_write(nl_socket *socket, void *data, size_t len,
 
     if (io_error) {
         NL_ERROR("loop", "[Socket] IO error (%d) : %s\n", NL_SOCKET_FD(socket), strerror(rerrno));
+        socket->states.flags |= NL_SOCKET_BROKEN;
         NL_socket_shutdown_now(socket);
         return -1;
     }
@@ -1299,6 +1301,11 @@ char *NL_socket_ipv4(nl_socket *socket)
 int NL_socket_is_online(nl_socket *socket)
 {
     return (socket && socket->states.state == NL_SOCKET_ST_ONLINE);
+}
+
+int NL_socket_is_broken(nl_socket *socket)
+{
+    return (socket && (socket->states.flags & NL_SOCKET_BROKEN) != 0);
 }
 
 int nl_socket_do_jobs(nl_socket *socket)
@@ -1354,6 +1361,7 @@ int nl_socket_do_jobs(nl_socket *socket)
                                     nl_socket_would_block(socket);
                                     return 0;
                                 default:
+                                    socket->states.flags |= NL_SOCKET_BROKEN;
                                     NL_socket_shutdown_now(socket);
                                     return 0;
                             }
@@ -1388,6 +1396,7 @@ int nl_socket_do_jobs(nl_socket *socket)
                             goto rewrite;
                         } else {
                             NL_ERROR("loop", "[Socket] writev() IO error: disconnect\n");
+                            socket->states.flags |= NL_SOCKET_BROKEN;
                             NL_socket_shutdown_now(socket);
                             return -1;
                         }
@@ -1936,6 +1945,10 @@ int nl_socket_read(nl_socket *socket)
                     case SSL_ERROR_WANT_READ:
                         break;
                     default:
+                        if (ERR_GET_REASON(ERR_peek_error())
+                            != SSL_R_UNEXPECTED_EOF_WHILE_READING) {
+                            socket->states.flags |= NL_SOCKET_BROKEN;
+                        }
                         NL_socket_shutdown_now(socket);
                         return 0;
                 }
@@ -1992,6 +2005,7 @@ int nl_socket_read(nl_socket *socket)
         if (io_error) {
             NL_ERROR("loop", "[Socket] Socket %d disconnected because of IO error\n",
                     socket->s.fd);
+            socket->states.flags |= NL_SOCKET_BROKEN;
         }
         nl_socket_destroy(socket);
 
