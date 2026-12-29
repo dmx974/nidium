@@ -16,6 +16,16 @@
 
 #define SK_GANESH
 #define SK_GL
+#ifdef NIDIUM_GRAPHITE
+// The renderer that replaces Ganesh (NIDIUM_GRAPHITE), with what compiles its pipelines ahead. Ganesh is still
+// in the library : the linker leaves out what nothing calls
+#define SK_GRAPHITE
+#define SK_ENABLE_PRECOMPILE
+#endif
+#ifdef NIDIUM_DAWN
+// What Graphite draws with on Windows : Dawn, on Direct3D 12
+#define SK_DAWN
+#endif
 #define SK_DISABLE_TRACING
 
 #define SK_CODEC_DECODES_BMP

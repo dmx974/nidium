@@ -65,6 +65,10 @@ ProcessorCount(NIDIUM_JOBS)
 if(NIDIUM_JOBS EQUAL 0)
     set(NIDIUM_JOBS 4)
 endif()
+# How many compilers a dependency is built with, for a machine that does something else meanwhile
+if(NIDIUM_DEPS_JOBS)
+    set(NIDIUM_JOBS ${NIDIUM_DEPS_JOBS})
+endif()
 
 function(_nidium_dep_hash_files out)
     set(hashes "")

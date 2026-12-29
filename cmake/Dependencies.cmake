@@ -471,21 +471,50 @@ endif()
 if(skia_images)
     string(APPEND skia_text " -DIMAGES_SRC='${NIDIUM_DEPS_DIR}'")
 endif()
-nidium_dependency(skia VERSION m159
-    URL ${skia_url}
-    SHA256 ${skia_sha256}
-    PATCHES ${skia_patches}
-    ${skia_variant}
-    BUILD_DIR ${skia_out}
-    BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/skia'${skia_text} '${CMAKE_SOURCE_DIR}/cmake/skia'"
-          "${cmake_build}"
-    DEPENDS harfbuzz ${skia_vulkan} ${skia_images}
-    WATCH ${CMAKE_SOURCE_DIR}/cmake/skia
-    LIBRARIES ${skia_out}/${lib_prefix}skia${lib_suffix}
-    LINK ${skia_link})
-# The first directory has the SkUserConfig.h of nidium, which replaces the one of Skia
-target_include_directories(dep::skia INTERFACE
-    ${CMAKE_SOURCE_DIR}/cmake/skia/config ${NIDIUM_DEPS_DIR}/skia)
+# With Graphite it's another library, in a directory of its own (skia-graphite) : its sources have a patch more,
+# and a build with Ganesh can be next to it. dep::skia is the one nidium is built with
+set(skia_name skia)
+set(skia_depends harfbuzz ${skia_vulkan} ${skia_images})
+if(NIDIUM_FRONTEND AND NIDIUM_GRAPHITE)
+    set(skia_name skia-graphite)
+    string(APPEND skia_text " -DSKIA_GRAPHITE=ON")
+    list(APPEND skia_patches ${patches}/skia_graphite_dependencies.patch)
+    if(NIDIUM_D3D12)
+        # Its headers, built (webgpu.h is generated)
+        string(APPEND skia_text " -DDAWN_SRC='${NIDIUM_DEPS_DIR}/dawn'")
+        list(APPEND skia_depends dawn)
+    endif()
+endif()
+macro(nidium_skia)
+    nidium_dependency(${skia_name} VERSION m159
+        URL ${skia_url}
+        SHA256 ${skia_sha256}
+        PATCHES ${skia_patches}
+        ${skia_variant}
+        BUILD_DIR ${skia_out}
+        BUILD "${cmake_configure}${skia_flags} -DSKIA_SRC='${NIDIUM_DEPS_DIR}/${skia_name}'${skia_text} '${CMAKE_SOURCE_DIR}/cmake/skia'"
+              "${cmake_build}"
+        DEPENDS ${skia_depends}
+        WATCH ${CMAKE_SOURCE_DIR}/cmake/skia
+        LIBRARIES ${skia_out}/${lib_prefix}skia${lib_suffix}
+        LINK ${skia_link})
+    # The first directory has the SkUserConfig.h of nidium, which replaces the one of Skia
+    target_include_directories(dep::${skia_name} INTERFACE
+        ${CMAKE_SOURCE_DIR}/cmake/skia/config ${NIDIUM_DEPS_DIR}/${skia_name})
+    if(NOT skia_name STREQUAL "skia")
+        add_library(dep::skia INTERFACE IMPORTED GLOBAL)
+        target_link_libraries(dep::skia INTERFACE dep::${skia_name})
+        target_compile_definitions(dep::skia INTERFACE NIDIUM_GRAPHITE)
+        if(NIDIUM_D3D12)
+            target_compile_definitions(dep::skia INTERFACE NIDIUM_DAWN)
+            target_link_libraries(dep::skia INTERFACE dep::dawn)
+        endif()
+    endif()
+endmacro()
+# On Dawn it's built after it (below)
+if(NOT (NIDIUM_FRONTEND AND NIDIUM_D3D12))
+    nidium_skia()
+endif()
 
 # The shader translator, and the GLES implementation (EGL_Xxx() and GL_Xxx() functions, with a
 # WebGL mode) : on Metal on macOS, on the OpenGL ES of the system on Linux, see cmake/angle
@@ -524,11 +553,25 @@ else()
     set(angle_metal_includes)
     set(angle_link)
 endif()
-nidium_dependency(angle VERSION chromium/8154
+# With Direct3D 12 the contexts are the ones of ANGLE, on Direct3D 11 : in a directory of its own (its sources have a
+# patch), as the Skia of Graphite. NIDIUM_ANGLE_DIR is where the sources of the one that is used are
+set(angle_name angle)
+set(angle_patches)
+if(NIDIUM_FRONTEND AND NIDIUM_D3D12)
+    set(angle_name angle-d3d11)
+    set(angle_patches PATCHES ${patches}/angle_d3d_opaque_surface.patch)
+    string(APPEND angle_flags " -DANGLE_D3D11=ON")
+    set(angle_metal ${angle_out}/angle_d3d11.lib)
+    set(angle_metal_includes ${angle_out}/include)
+    set(angle_link LINK d3d11 dxgi dxguid user32 gdi32 setupapi synchronization)
+endif()
+set(NIDIUM_ANGLE_DIR ${NIDIUM_DEPS_DIR}/${angle_name})
+nidium_dependency(${angle_name} VERSION chromium/8154
     URL https://github.com/google/angle/archive/a7c669049dfa4981aa817c3132148d7e765645e2.tar.gz
     SHA256 7f361057b062512e26ab17a5b0a2f1b6d4a7003c76cbeab02fd504c28bec7090
+    ${angle_patches}
     BUILD_DIR ${angle_out}
-    BUILD "${cmake_configure}${angle_flags} -DANGLE_SRC='${NIDIUM_DEPS_DIR}/angle' -DZLIB_INCLUDE='${NIDIUM_DEPS_DIR}/zlib' '${CMAKE_SOURCE_DIR}/cmake/angle'"
+    BUILD "${cmake_configure}${angle_flags} -DANGLE_SRC='${NIDIUM_ANGLE_DIR}' -DZLIB_INCLUDE='${NIDIUM_DEPS_DIR}/zlib' '${CMAKE_SOURCE_DIR}/cmake/angle'"
           "${cmake_build}"
     DEPENDS zlib
     WATCH ${CMAKE_SOURCE_DIR}/cmake/angle
@@ -538,6 +581,10 @@ nidium_dependency(angle VERSION chromium/8154
               ${angle_out}/${lib_prefix}preprocessor${lib_suffix}
               ${angle_out}/${lib_prefix}angle_common${lib_suffix}
     ${angle_link})
+if(NOT angle_name STREQUAL "angle")
+    add_library(dep::angle INTERFACE IMPORTED GLOBAL)
+    target_link_libraries(dep::angle INTERFACE dep::${angle_name})
+endif()
 
 # WebGPU : Dawn, at the head of its branch for the release of Chrome that Skia and ANGLE
 # are the ones of (chromium/8154, Chrome 159). Fetched with git (tools/dawn/fetch.sh) :
@@ -549,7 +596,7 @@ nidium_dependency(angle VERSION chromium/8154
 # Its abseil gets a namespace of its own (absl::dawn_absl) : V8 has abseil too, another
 # build of the same names, and the linker would keep one function of each for both
 # (the baseline compiler of V8 then crashed in a hash table of the other).
-if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
+if(NIDIUM_FRONTEND AND (NIDIUM_WEBGPU OR NIDIUM_D3D12))
     if(NOT APPLE AND NOT WIN32)
         message(FATAL_ERROR "NIDIUM_WEBGPU is for macOS and Windows")
     endif()
@@ -626,6 +673,10 @@ if(NIDIUM_FRONTEND AND NIDIUM_WEBGPU)
             # and Direct3D 11 for the texture a canvas shares with it
             LINK user32 onecore_apiset dxguid dxgi d3d11)
     endif()
+endif()
+
+if(NIDIUM_FRONTEND AND NIDIUM_D3D12)
+    nidium_skia()
 endif()
 
 # Stylo, behind the C interface of its host (tools/stylo-host, Rust) : built by cargo as a static library, with

@@ -6,6 +6,7 @@
 # skia's third party dependencies. The lists of files come from skia's own .gni files,
 # what is built is skia_component("skia") of skia/BUILD.gn with :
 #   - Ganesh on OpenGL and, on Apple platforms, on Metal (Vulkan on Linux) as GPU backends
+#   - with SKIA_GRAPHITE, Graphite too : on Metal on Apple platforms, on Dawn (DAWN_SRC) elsewhere
 #   - CoreText (macOS), DirectWrite (Windows) or FreeType and fontconfig (Linux) for the fonts
 #   - CoreGraphics (macOS) or WIC (Windows) to decode & encode images, or the libpng,
 #     libjpeg-turbo and libwebp nidium builds (Linux : IMAGES_SRC is the directory that has
@@ -35,6 +36,8 @@ endif()
 set(SKIA_SRC "" CACHE PATH "Root of the skia sources")
 set(HARFBUZZ_SRC "" CACHE PATH "Root of the HarfBuzz sources")
 set(VMA_SRC "" CACHE PATH "Root of the sources of the Vulkan Memory Allocator (Linux)")
+set(DAWN_SRC "" CACHE PATH "Root of the sources of Dawn, built in out (what Graphite draws with out of Apple platforms)")
+option(SKIA_GRAPHITE "Graphite too, next to Ganesh" OFF)
 set(ICU_SRC "" CACHE PATH "The source directory of ICU (only its bidi files are built)")
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -144,6 +147,14 @@ gni_sources(SVG_SOURCES
 list(FILTER SVG_SOURCES EXCLUDE REGEX "SkXMLParser\\.cpp$")
 list(APPEND SVG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SkXMLParser_nidium.cpp)
 
+# The public headers change with them (SkUserConfig.h)
+if(SKIA_GRAPHITE)
+    add_compile_definitions(NIDIUM_GRAPHITE)
+    if(NOT APPLE)
+        add_compile_definitions(NIDIUM_DAWN)
+    endif()
+endif()
+
 add_library(skia STATIC ${ENCODER} ${SOURCES} ${FONT_SOURCES} ${PORT_SOURCES} ${SVG_SOURCES})
 if(NOT WIN32 AND NOT APPLE)
     target_include_directories(skia PRIVATE
@@ -162,6 +173,25 @@ if(APPLE)
     target_sources(skia PRIVATE ${METAL_SOURCES})
     target_compile_options(skia PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     set_target_properties(skia PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+endif()
+
+# Graphite (SK_GRAPHITE in SkUserConfig.h) : "skia_enable_graphite" and "skia_enable_precompile" in BUILD.gn
+if(SKIA_GRAPHITE)
+    gni_sources(GRAPHITE_SOURCES
+        gn/graphite.gni:skia_graphite_sources
+        gn/graphite.gni:skia_graphite_precompile_sources
+        gn/sksl.gni:skia_sksl_graphite_modules_sources)
+    target_sources(skia PRIVATE ${GRAPHITE_SOURCES})
+    if(APPLE)
+        # Without ARC, which the files of Ganesh are built with (above)
+        gni_sources(GRAPHITE_METAL_SOURCES gn/graphite.gni:skia_graphite_mtl_sources:objc)
+        set_source_files_properties(${GRAPHITE_METAL_SOURCES} PROPERTIES COMPILE_OPTIONS -fno-objc-arc)
+        target_sources(skia PRIVATE ${GRAPHITE_METAL_SOURCES})
+    else()
+        gni_sources(GRAPHITE_DAWN_SOURCES gn/graphite.gni:skia_graphite_dawn_sources)
+        target_sources(skia PRIVATE ${GRAPHITE_DAWN_SOURCES})
+        target_include_directories(skia PRIVATE ${DAWN_SRC}/include ${DAWN_SRC}/out/gen/include)
+    endif()
 endif()
 
 # The Vulkan backend of Ganesh (SK_VULKAN in SkUserConfig.h) : "skia_use_vulkan" and "skia_use_vma" in

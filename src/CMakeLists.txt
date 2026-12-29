@@ -334,6 +334,7 @@ add_library(nidiumfrontend STATIC EXCLUDE_FROM_ALL
     Graphics/CanvasContext.cpp
     Graphics/CanvasHandler.cpp
     Graphics/CanvasSurface.cpp
+    $<IF:$<BOOL:${NIDIUM_GRAPHITE}>,Graphics/GraphiteContext.cpp,Graphics/SkiaGPU.cpp>
     Graphics/TailwindEngine.cpp
     Graphics/GLResources.cpp
     Graphics/Gradient.cpp
@@ -369,8 +370,8 @@ if(NIDIUM_WEBGL)
 
     # Without it, WebGL uses a context of the OpenGL of the system
     if(NIDIUM_WEBGL_ANGLE)
-        if(NOT APPLE AND NOT NIDIUM_VULKAN)
-            message(FATAL_ERROR "NIDIUM_WEBGL_ANGLE : out of macOS, what ANGLE draws is shared with Vulkan (NIDIUM_VULKAN)")
+        if(NOT APPLE AND NOT NIDIUM_VULKAN AND NOT NIDIUM_D3D12)
+            message(FATAL_ERROR "NIDIUM_WEBGL_ANGLE : out of macOS, what ANGLE draws is shared with Vulkan (NIDIUM_VULKAN) or Direct3D 12 (NIDIUM_D3D12)")
         endif()
         target_sources(nidiumfrontend PRIVATE Graphics/ANGLEContext.cpp)
         if(APPLE)
@@ -386,7 +387,7 @@ if(NIDIUM_WEBGL)
                           ${webgl_gen}/Binding/JSWebGLConstants.h ${webgl_gen}/Binding/JSWebGLEntryPoints.h)
         add_custom_command(
             OUTPUT ${webgl_outputs}
-            COMMAND ${Python3_EXECUTABLE} -B ${webgl_tool}/generate.py ${webgl_tool}/idl ${NIDIUM_DEPS_DIR}/angle
+            COMMAND ${Python3_EXECUTABLE} -B ${webgl_tool}/generate.py ${webgl_tool}/idl ${NIDIUM_ANGLE_DIR}
                     ${webgl_gen}/Binding
             DEPENDS ${webgl_tool}/generate.py ${webgl_tool}/rules.py ${CMAKE_SOURCE_DIR}/tools/webidl/idl.py
                     ${webgl_tool}/idl/webgl.idl ${webgl_tool}/idl/webgl2.idl ${webgl_tool}/idl/extensions.idl
