@@ -263,8 +263,9 @@ void LoopPlatform::armDelayed(v8::Isolate *isolate)
     waker->timerTime = next;
 
     /*
-        The end of a turn comes after the loop computed how long it waits (its
-        timers then) : once more, for it to count this one
+        The loop computes how long it waits after the end of its turn, and
+        counts this one. A turn that isn't the loop's (iOS : what UIKit
+        calls) ends with nobody to compute it again : the loop is asked to.
     */
     NL_loop_wakeup(net);
 }

@@ -120,3 +120,25 @@ Tests.registerAsync("setImmediate - one made by another doesn't wait", function(
         }
     })();
 }, 2000);
+
+// What V8 runs between two turns of the loop (the end of a compilation) : a timer made there was up to 1 s late
+Tests.registerAsync("setTimeout - after WebAssembly.compile()", async function(next) {
+    // An engine without a JIT has none
+    if (typeof WebAssembly == "undefined") {
+        next();
+        return;
+    }
+
+    const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+    let latest = 0;
+
+    for (let i = 0; i < 5; i++) {
+        await WebAssembly.compile(wasm);
+        const start = Date.now();
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        latest = Math.max(latest, Date.now() - start);
+    }
+
+    Assert.equal(latest < 300, true, latest + " ms");
+    next();
+}, 8000);

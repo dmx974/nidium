@@ -352,7 +352,7 @@ static void pending_flush(nl_timers *timers)
     }
 }
 
-int64_t nl_timers_process_ns(nl_global *nl_ctx)
+static void timers_process(nl_global *nl_ctx)
 {
     nl_timers *timers = &nl_ctx->timersng;
 
@@ -435,8 +435,15 @@ int64_t nl_timers_process_ns(nl_global *nl_ctx)
     if (timers->pending != NULL) {
         pending_flush(timers);
     }
+}
 
-    /* Made by the ones that just ran */
+int64_t nl_timers_next_ns(nl_global *nl_ctx)
+{
+    nl_timers *timers = &nl_ctx->timersng;
+    nl_timer_t *cur;
+    uint64_t now;
+
+    /* Made by the ones that ran, or since */
     if (timers->head_async != NULL) {
         return 0;
     }
@@ -461,6 +468,13 @@ int64_t nl_timers_process_ns(nl_global *nl_ctx)
     }
 
     return (int64_t)(cur->schedule - now);
+}
+
+int64_t nl_timers_process_ns(nl_global *nl_ctx)
+{
+    timers_process(nl_ctx);
+
+    return nl_timers_next_ns(nl_ctx);
 }
 
 /* In milliseconds, at least 1 */

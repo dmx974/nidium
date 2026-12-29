@@ -83,6 +83,8 @@ void NL_async_setclearfunc(nl_timer_async_t *async, NL_timer_callback_t cb);
 */
 int nl_timers_process(nl_global *nl_ctx);
 int64_t nl_timers_process_ns(nl_global *nl_ctx);
+/* This time, asked again : what ran since can have made timers */
+int64_t nl_timers_next_ns(nl_global *nl_ctx);
 
 #ifdef __cplusplus
 }

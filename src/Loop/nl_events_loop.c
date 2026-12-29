@@ -269,7 +269,6 @@ int64_t NL_loop_step(nl_global *net, int64_t timeout_ns)
     int nfd, fd, bitev;
     nl_event_descriptor *evd;
     nl_socket *cursocket;
-    int64_t nexttimeout;
     int i;
 
     if (timeout_ns < 0) {
@@ -336,13 +335,14 @@ int64_t NL_loop_step(nl_global *net, int64_t timeout_ns)
         }
     }
 
-    nexttimeout = nl_timers_process_ns(net);
+    nl_timers_process_ns(net);
 
     if (net->turn.end) {
         net->turn.end(net, net->turn.arg);
     }
 
-    return nexttimeout;
+    /* Last : what ends the turn makes timers too */
+    return nl_timers_next_ns(net);
 }
 
 void NL_loop_run(nl_global *net)

@@ -794,3 +794,40 @@ TEST(TimersNg, AsyncDestroyed)
     NL_destroy(st.net);
 }
 // }}}
+
+// {{{ What ends a turn
+static void turn_makes_timer(nl_global *net, void *arg)
+{
+    if ((*static_cast<int *>(arg))++ == 0) {
+        NL_timer_create(net, 20, never_called, NULL);
+    }
+}
+
+static void turn_makes_async(nl_global *net, void *arg)
+{
+    if ((*static_cast<int *>(arg))++ == 0) {
+        NL_async(net, never_called, NULL);
+    }
+}
+
+/* The hook that ends a turn runs JS : a timer it makes counts in how long the loop waits */
+TEST(TimersNg, CreatedAtTheEndOfATurn)
+{
+    nl_global *g_net = NL_init();
+    int turns        = 0;
+
+    NL_timer_create(g_net, 5000, never_called, NULL);
+
+    g_net->turn.arg = &turns;
+    g_net->turn.end = turn_makes_timer;
+
+    EXPECT_LE(NL_loop_step(g_net, 0), 20 * 1000000LL);
+
+    turns           = 0;
+    g_net->turn.end = turn_makes_async;
+
+    EXPECT_EQ(NL_loop_step(g_net, 0), 0);
+
+    NL_destroy(g_net);
+}
+// }}}
