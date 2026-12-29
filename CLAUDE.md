@@ -757,7 +757,9 @@ Other tools:
   matrix changes (`Context::Moving`, `Graphics::ComposeGroup` from `layerize()`, since 2026-12-29): made once what it
   shows was the same for 3 frames, and released 4 frames after the matrix stopped, when everything is drawn by itself
   again (the two differ along the edges, a mean of 0.3 of 255). Not with another matrix inside, a background effect, a
-  late image nor a canvas with its own OpenGL program. A canvas that is only moved isn't one: its boxes stay in the
+  late image nor a canvas with its own OpenGL program. A group that is turned is listed whole while it moves
+  (`Context::movesWhole()`), what a clip leaves out included, so that its texture stays the same at the edge of the
+  window: its canvases out of the window get their `paint` event then. A canvas that is only moved isn't one: its boxes stay in the
   batch. `Composition::moving` makes the switch a change, `getFrameStats().moving` counts the textures made, and
   `NIDIUM_NO_MOVING_TEXTURE=1` never makes one. A panel of 1000 elements scaled and turned: 2.3 ms a frame, 0.5 with it.
   A canvas that clips and has 32 children or more in a column only looks at the rows near what is seen (since
