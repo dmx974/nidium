@@ -792,6 +792,27 @@ void DisplayNode::setStyle(std::shared_ptr<const DisplayStyle> style)
     }
 }
 
+static float Laid(float value)
+{
+    return std::isnan(value) ? 0 : value;
+}
+
+/* The text of |run| with the lines it has in its box : it may have been measured at another width since it was drawn */
+static skia::textlayout::Paragraph *TextInBox(DisplayRun *run)
+{
+    float width = Laid(run->m_Leaf->getComputedWidth());
+
+    if (run->m_Self) {
+        const CanvasHandler::Insets insets = run->m_Leaf->getInsets();
+
+        width -= insets.left + insets.right;
+    }
+
+    run->m_Paragraph->layout(std::max(width, 0.f));
+
+    return run->m_Paragraph->get();
+}
+
 bool DisplayNode::bounds(float *left, float *top, float *width, float *height)
 {
     DisplayTree *tree = this->tree();
@@ -815,7 +836,7 @@ bool DisplayNode::bounds(float *left, float *top, float *width, float *height)
         return false;
     }
 
-    skia::textlayout::Paragraph *paragraph = run->m_Paragraph->get();
+    skia::textlayout::Paragraph *paragraph = TextInBox(run);
     SkRect all                             = SkRect::MakeEmpty();
 
     for (const DisplayRun::Span &span : run->m_Spans) {
@@ -854,9 +875,9 @@ std::vector<DisplayNode::RunInfo> DisplayNode::runs()
     }
 
     for (const std::unique_ptr<DisplayRun> &run : m_Runs) {
-        skia::textlayout::Paragraph *paragraph = run->m_Paragraph ? run->m_Paragraph->get() : nullptr;
+        skia::textlayout::Paragraph *paragraph = run->m_Paragraph && run->m_Leaf ? TextInBox(run.get()) : nullptr;
 
-        if (!run->m_Leaf || !paragraph) {
+        if (!paragraph) {
             continue;
         }
 
@@ -2319,6 +2340,11 @@ void DisplayTree::layout(DisplayNode *box, DisplayNode *parent, int itemOf)
         };
         const float across = edge(YGEdgeLeft) + edge(YGEdgeRight), along = edge(YGEdgeTop) + edge(YGEdgeBottom);
         const float own = box->m_IntrinsicWidth, tall = box->m_IntrinsicHeight;
+
+        /* What it has to show : the least a row or a column makes of it, unless its style says a minimum */
+        YGNodeSetMinContentWidth(node, own + across);
+        YGNodeSetMinContentHeight(node, tall + along);
+
         const bool hasRatio = !std::isnan(YGNodeStyleGetAspectRatio(node));
 
         if (box->m_KeepsRatio && autoWidth != autoHeight && own > 0 && tall > 0) {
@@ -2344,6 +2370,9 @@ void DisplayTree::layout(DisplayNode *box, DisplayNode *parent, int itemOf)
                 YGNodeStyleSetHeight(node, tall + (outer ? along : 0));
             }
         }
+    } else {
+        YGNodeSetMinContentWidth(canvas->getYogaNode(), YGUndefined);
+        YGNodeSetMinContentHeight(canvas->getYogaNode(), YGUndefined);
     }
 
     /* What it is in its parent is another thing : who has its canvas may lay something of it out */
@@ -2373,11 +2402,6 @@ void DisplayTree::layout(DisplayNode *box, DisplayNode *parent, int itemOf)
 // }}}
 
 // {{{ DisplayTree : after the layout
-static float Laid(float value)
-{
-    return std::isnan(value) ? 0 : value;
-}
-
 /* How far under its top the baseline of a box is : the one of its first line of text, -1 without any */
 float DisplayTree::baselineOf(DisplayNode *box)
 {
@@ -2532,19 +2556,14 @@ DisplayNode *DisplayTree::spanAt(DisplayRun *run, float x, float y)
         return nullptr;
     }
 
-    float width = Laid(run->m_Leaf->getComputedWidth());
-
     if (run->m_Self) {
         const CanvasHandler::Insets insets = run->m_Leaf->getInsets();
 
         x -= insets.left;
         y -= insets.top;
-        width -= insets.left + insets.right;
     }
 
-    run->m_Paragraph->layout(std::max(width, 0.f));
-
-    skia::textlayout::Paragraph *paragraph = run->m_Paragraph->get();
+    skia::textlayout::Paragraph *paragraph = TextInBox(run);
 
     if (!paragraph) {
         return nullptr;

@@ -1478,6 +1478,9 @@ interface NidiumBoxLayout {
     minHeight?: NidiumLength;
     maxWidth?: NidiumLength;
     maxHeight?: NidiumLength;
+    /** What a canvas without child has to show, in points: the least a row or a column makes of it when it has no minimum */
+    minContentWidth?: number;
+    minContentHeight?: number;
     rowGap?: NidiumLength;
     columnGap?: NidiumLength;
     top?: NidiumLength;

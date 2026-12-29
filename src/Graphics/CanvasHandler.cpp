@@ -134,9 +134,29 @@ static YGSize MeasureParagraph(YGNodeConstRef node, float width, YGMeasureMode w
         fit   = Paragraph::Fit::kAtMost;
     }
 
+    if (fit == Paragraph::Fit::kAtMost && YGNodeGetConfig(handler->getYogaNode()) == CanvasHandler::StandardLayoutConfig()) {
+        /* A box of CSS whose size is the one of its text isn't narrower than its longest word */
+        const float least = paragraph->minContent();
+
+        width = std::max(width, maxWidth.unit == YGUnitPoint ? std::min(least, maxWidth.value) : least);
+    }
+
     const SkSize size = paragraph->measure(width, fit);
 
     return { size.width(), size.height() };
+}
+
+/* The least it can be : its longest word (Yoga asks with a width of 0), or as high as its lines are at |width| */
+static YGSize MeasureLeast(YGNodeConstRef node, float width, YGMeasureMode widthMode, float height, YGMeasureMode heightMode)
+{
+    if (widthMode == YGMeasureModeAtMost && width == 0) {
+        CanvasHandler *handler = static_cast<CanvasHandler *>(YGNodeGetContext(node));
+        Paragraph *paragraph   = handler ? handler->getMeasure() : nullptr;
+
+        return { paragraph ? paragraph->minContent() : 0, 0 };
+    }
+
+    return MeasureParagraph(node, width, widthMode, height, heightMode);
 }
 
 /* The baseline of its first line, for what is aligned on baselines */
@@ -160,6 +180,7 @@ void CanvasHandler::setMeasure(std::shared_ptr<Paragraph> paragraph)
 
     if (m_Measure) {
         YGNodeSetMeasureFunc(m_YogaRef, MeasureParagraph);
+        YGNodeSetMinContentMeasureFunc(m_YogaRef, MeasureLeast);
         YGNodeSetBaselineFunc(m_YogaRef, BaselineOfParagraph);
         /* The sizes it is given are rounded up : a narrower box would break its last word */
         YGNodeSetNodeType(m_YogaRef, YGNodeTypeText);
@@ -168,6 +189,7 @@ void CanvasHandler::setMeasure(std::shared_ptr<Paragraph> paragraph)
     } else if (YGNodeHasMeasureFunc(m_YogaRef)) {
         YGNodeMarkDirty(m_YogaRef);
         YGNodeSetMeasureFunc(m_YogaRef, nullptr);
+        YGNodeSetMinContentMeasureFunc(m_YogaRef, nullptr);
         YGNodeSetBaselineFunc(m_YogaRef, nullptr);
         YGNodeSetNodeType(m_YogaRef, YGNodeTypeDefault);
     }
@@ -175,11 +197,8 @@ void CanvasHandler::setMeasure(std::shared_ptr<Paragraph> paragraph)
 
 void CanvasHandler::ConfigureLayout(YGConfigRef config, YGErrata errata)
 {
-    /*
-        Yoga keeps its old mistakes unless it's told not to (YGErrataFlex..., the default of a new configuration) : it
-        does what CSS says here, but for the automatic minimum size of an item, which is 0
-    */
-    YGConfigSetErrata(config, static_cast<YGErrata>(YGErrataMinSizeUndefinedInsteadOfAuto | errata));
+    /* Yoga keeps its old mistakes unless it's told not to (YGErrataFlex..., the default of a new configuration) */
+    YGConfigSetErrata(config, errata);
     /* A basis in percents ("flex: 1" is 0%) is the size of the content while the one of the container isn't known */
     YGConfigSetExperimentalFeatureEnabled(config, YGExperimentalFeatureWebFlexBasis, true);
     YGConfigSetPointScaleFactor(config, Interface::SystemInterface::GetInstance()->backingStorePixelRatio());

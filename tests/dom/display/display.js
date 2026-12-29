@@ -1641,6 +1641,79 @@ window.addEventListener("load", async () => {
         }
         /* }}} */
 
+        /* {{{ The automatic minimum sizes of CSS : an item is as small as what it has, not smaller */
+        {
+            const brick = (width, height) => `<div style="width: ${width}px; height: ${height}px; flex-shrink: 0"></div>`;
+            const holder = document.createElement("div");
+            const show = async (style, markup) => {
+                holder.style.cssText = `position: absolute; left: 0; top: 0; font: 14px sans-serif; ${style}`;
+                holder.innerHTML = markup;
+                await draw();
+            };
+            const sizes = (list) => [...list].map((item) => { const at = place(item); return `${at.width}x${at.height}`; }).join(" ");
+            const widths = (list) => [...list].map((item) => place(item).width);
+
+            document.body.appendChild(holder);
+
+            await show("display: flex; width: 100px", `<div>${brick(80, 10)}</div><div style="width: 90px">${brick(40, 10)}</div>`);
+            check("boxes in a row that is too narrow", sizes(holder.children), "80x10 40x10");
+
+            await show("display: flex; flex-direction: column; width: 50px; height: 60px",
+                       `<div>${brick(10, 50)}</div><div style="overflow: hidden">${brick(10, 50)}</div><div style="min-height: 0">${brick(10, 50)}</div>`);
+            check("and in a column that is too low : what it hides, and min-height: 0, can be", sizes(holder.children), "50x50 50x5 50x5");
+
+            await show("display: flex; width: 300px", `<div style="flex: 0 1 40px">${brick(70, 10)}</div><div style="flex: 1">${brick(10, 10)}</div>`);
+            check("a basis smaller than what the item has", sizes(holder.children), "70x10 230x10");
+
+            await show("display: flex; flex-direction: column; width: 50px",
+                       `<div style="flex: 0 1 40px">${brick(10, 10)}</div><div style="flex: 1 1 0">${brick(10, 20)}</div>`);
+            check("a basis in a column as high as what it has", sizes([holder, ...holder.children]), "50x60 50x40 50x20");
+
+            await show("display: flex; width: 50px",
+                       `<canvas width="80" height="20"></canvas><canvas width="80" height="20" style="min-width: 0"></canvas>`);
+            check("a canvas isn't narrower than its bitmap", widths(holder.children).join(), "80,0");
+
+            await show("display: flex; width: 50px", `<input style="width: auto; padding: 0 4px; border: 0"/><input style="min-width: 0; padding: 0; border: 0"/>`);
+            check("nor a field than its text", widths(holder.children).join(), "158,0");
+
+            await show("display: flex; width: 300px", `<div style="flex: 1">home</div><div style="flex: 1">notifications</div><div style="flex: 1">me</div>`);
+            check("words that fit don't change flex: 1", widths(holder.children).join(), "100,100,100");
+
+            /* The longest word of a text, the whole of one that isn't broken, nothing of one an ellipsis cuts */
+            await show("", `<div>notifications</div>`);
+            const word = place(holder.children[0]).width;
+
+            await show("display: flex; width: 20px", `<div>all notifications</div>`);
+            check("a text alone in a row that is too narrow for its longest word", widths(holder.children).join(), `${word}`);
+
+            await show("", `<div style="display: inline-block">notifications</div>`);
+            check("an inline block in a box as wide as it", widths([holder, ...holder.children]).join(), `${word},${word}`);
+
+            await show("display: flex; width: 60px", `<div>all notifications</div><div>${brick(50, 10)}</div>`);
+            check("a text isn't narrower than its longest word", widths(holder.children).join(), `${word},50`);
+
+            await show("display: flex; width: 60px",
+                       `<div style="white-space: nowrap">all notifications</div><div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">all notifications</div>`);
+            check("a line that isn't broken is whole, unless it's cut", widths(holder.children).map((width) => width > word || width).join(), "true,0");
+
+            /* A part of a text is where it is in its box, whatever its lines were last measured for */
+            await show("height: 60px; width: 300px; overflow: auto", `<p style="width: 100px; margin: 0; line-height: 20px">some words, then others, `
+                       + `and others again that follow <b>notifications</b> ${"and more words ".repeat(12)}</p>`);
+
+            const bold = holder.querySelector("b");
+            const at = spanPlace(holder.children[0], bold).top;
+
+            if (!native) {
+                boxOf(holder.children[0]).runs[0].paragraph.layout(5000);
+            }
+
+            bold.scrollIntoView({ block: "start" });
+            await draw();
+            check("a part of a text that is shown", `${at > 60} ${holder.scrollTop}`, `true ${at}`);
+            holder.remove();
+        }
+        /* }}} */
+
         /* {{{ At rest */
         {
             /*

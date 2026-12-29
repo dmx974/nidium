@@ -94,6 +94,8 @@ public:
     void layout(float width);
     /* The size a box of this width needs, and the layout for it */
     SkSize measure(float width, Fit fit);
+    /* The narrowest it gets : its longest word, or its longest line when it isn't broken. 0 when an ellipsis cuts it */
+    float minContent();
     void paint(SkCanvas *canvas, float x, float y);
 
     /* What is laid out (layout() is called with the last width if needed), null without text */
@@ -133,6 +135,8 @@ private:
     /* The width asked, and the one the text was laid out for (negative : not yet) */
     float m_Width    = 0;
     float m_LaidOut  = -1;
+    /* What minContent() found (negative : not asked yet) */
+    float m_Least    = -1;
     bool m_Wrap      = true;
     bool m_Ellipsis  = false;
     uint32_t m_Revision = 0;

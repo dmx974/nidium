@@ -606,6 +606,14 @@ function layoutOf(style, itemOf, node) {
 
         const autoWidth = out.width === undefined || out.width === "auto";
         const autoHeight = out.height === undefined || out.height === "auto";
+        const across = pixels(out.paddingLeft) + pixels(out.paddingRight) + (borders === null ? 0 : borders.left + borders.right);
+        const along = pixels(out.paddingTop) + pixels(out.paddingBottom) + (borders === null ? 0 : borders.top + borders.bottom);
+
+        if (size !== null) {
+            /* What it has to show : the least a row or a column makes of it, unless its style says a minimum */
+            out.minContentWidth = size[0] + across;
+            out.minContentHeight = size[1] + along;
+        }
 
         if (size !== null && size.length === 3 && autoWidth !== autoHeight && size[0] > 0 && size[1] > 0) {
             /* An image that is given one of its sizes : the other follows */
@@ -614,8 +622,6 @@ function layoutOf(style, itemOf, node) {
             if (typeof given == "number" && out.aspectRatio === undefined) {
                 /* In pixels : the proportions are the ones of what is inside its paddings and its borders */
                 const outer = out.boxSizing === "border-box";
-                const across = pixels(out.paddingLeft) + pixels(out.paddingRight) + (borders === null ? 0 : borders.left + borders.right);
-                const along = pixels(out.paddingTop) + pixels(out.paddingBottom) + (borders === null ? 0 : borders.top + borders.bottom);
 
                 if (autoHeight) {
                     out.height = Math.max(given - (outer ? across : 0), 0) * size[1] / size[0] + (outer ? along : 0);
@@ -629,13 +635,11 @@ function layoutOf(style, itemOf, node) {
             const outer = out.boxSizing === "border-box";
 
             if (out.width === undefined || out.width === "auto") {
-                out.width = size[0] + (outer ? pixels(out.paddingLeft) + pixels(out.paddingRight)
-                                               + (borders === null ? 0 : borders.left + borders.right) : 0);
+                out.width = size[0] + (outer ? across : 0);
             }
 
             if (out.height === undefined || out.height === "auto") {
-                out.height = size[1] + (outer ? pixels(out.paddingTop) + pixels(out.paddingBottom)
-                                                + (borders === null ? 0 : borders.top + borders.bottom) : 0);
+                out.height = size[1] + (outer ? along : 0);
             }
         }
     }
@@ -2636,6 +2640,9 @@ class Display {
 
                     const place = run.leaf.getDimensions();
                     const insets = run.self ? insetsOf(box.style) : null;
+
+                    this.breakLines(run);
+
                     const rects = run.paragraph.rects(spans[i + 1], spans[i + 2]);
                     const left = place.aleft + (insets === null ? 0 : insets.left);
                     const top = place.atop + (insets === null ? 0 : insets.top);
@@ -4009,25 +4016,30 @@ class Display {
         return node !== null && node.isConnected ? node : this.doc.documentElement;
     }
 
+    /* Gives the text of |run| the lines it has in its box : it may have been measured at another width since it was drawn */
+    breakLines(run) {
+        const insets = run.self ? insetsOf(run.owner.style) : null;
+
+        run.paragraph.layout(Math.max((run.leaf.layoutWidth || 0) - (insets === null ? 0 : insets.left + insets.right), 0));
+    }
+
     /* The element of the span of |run| whose text is at a point of its canvas, null when none is */
     spanAt(run, x, y) {
         const paragraph = run.paragraph;
         const spans = run.spans;
-        let width = run.leaf.layoutWidth || 0;
 
         if (run.self) {
             const insets = insetsOf(run.owner.style);
 
             x -= insets.left;
             y -= insets.top;
-            width -= insets.left + insets.right;
         }
 
         if (!(x === x && y === y)) {
             return null;
         }
 
-        paragraph.layout(Math.max(width, 0));
+        this.breakLines(run);
 
         /* The closest place between two characters : the point is in the one before or the one after */
         const offset = paragraph.offsetAt(x, y);

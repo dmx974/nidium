@@ -140,6 +140,7 @@ void Paragraph::begin(const ParagraphStyle &style, bool wrap)
     m_Length   = 0;
     m_EndsWithBreak = false;
     m_LaidOut  = -1;
+    m_Least    = -1;
     m_Wrap     = wrap;
     m_Ellipsis = style.ellipsized();
     m_Revision++;
@@ -267,6 +268,25 @@ SkSize Paragraph::measure(float width, Fit fit)
     }
 
     return SkSize::Make(width, m_Paragraph->getHeight());
+}
+
+float Paragraph::minContent()
+{
+    if (m_Ellipsis || !this->hasText()) {
+        return 0;
+    }
+
+    if (m_Least < 0) {
+        /* On one line : Skia forgets the last letter of a word it had to break */
+        const float width = m_Width;
+
+        this->layout(std::numeric_limits<float>::infinity());
+
+        m_Width = width;
+        m_Least = std::ceil(m_Wrap ? m_Paragraph->getMinIntrinsicWidth() : m_Paragraph->getMaxIntrinsicWidth());
+    }
+
+    return m_Least;
 }
 
 void Paragraph::paint(SkCanvas *canvas, float x, float y)

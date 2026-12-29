@@ -508,6 +508,9 @@ bool JSCanvas::JS_setLayout(v8::Isolate *cx, JSCallArgs &args)
 
         if (from != nullptr && from != m_CanvasHandler) {
             m_CanvasHandler->setLayoutFrom(from->m_YogaRef, !from->canOverflow());
+            /* Of a canvas, not of a style */
+            YGNodeSetMinContentWidth(m_CanvasHandler->m_YogaRef, YGUndefined);
+            YGNodeSetMinContentHeight(m_CanvasHandler->m_YogaRef, YGUndefined);
         }
 
         return true;
@@ -684,6 +687,19 @@ bool JSCanvas::ReadLayout(v8::Isolate *cx, v8::Local<v8::Object> style, YGNodeRe
     LAYOUT_LIMIT("maxWidth", YGNodeStyleSetMaxWidth)
     LAYOUT_LIMIT("maxHeight", YGNodeStyleSetMaxHeight)
 #undef LAYOUT_LIMIT
+
+    /* What a canvas that has no child has to show : the least a row or a column makes of it without a minimum */
+    if (!ReadLayoutLength(cx, style, "minContentWidth", &length)) {
+        return false;
+    }
+
+    YGNodeSetMinContentWidth(node, length.kind == LayoutLength::kPoints ? length.value : YGUndefined);
+
+    if (!ReadLayoutLength(cx, style, "minContentHeight", &length)) {
+        return false;
+    }
+
+    YGNodeSetMinContentHeight(node, length.kind == LayoutLength::kPoints ? length.value : YGUndefined);
 
     if (!ReadLayoutLength(cx, style, "rowGap", &length)) {
         return false;

@@ -248,8 +248,12 @@ Context::Context(nl_global *net)
         of its parent, not after its padding : what Yoga did until its
         version 2, and what the applications and the framework expect (the
         layer of a pressed button covers the button).
+        And an item can be made smaller than what it has : the automatic
+        minimum size of CSS is for the boxes of setLayout().
     */
-    CanvasHandler::ConfigureLayout(m_YogaConfig, YGErrataAbsolutePositionWithoutInsetsExcludesPadding);
+    CanvasHandler::ConfigureLayout(m_YogaConfig,
+                                   static_cast<YGErrata>(YGErrataAbsolutePositionWithoutInsetsExcludesPadding
+                                                         | YGErrataMinSizeUndefinedInsteadOfAuto));
 
     Binding::NidiumLocalContext *nlc = Binding::NidiumLocalContext::Get();
     nlc->ptr = (void *)new LocalContext();

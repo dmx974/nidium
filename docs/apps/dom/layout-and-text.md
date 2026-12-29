@@ -37,7 +37,9 @@ This is the flexbox of Yoga, not the layout of CSS:
 
 - **A flex container** (`display: flex` or `inline-flex`) is one, with `flex-direction`, `flex-wrap`,
   `justify-content` (including `space-evenly`), `align-items`, `align-content`, `gap`; its items have
-  `flex-grow`, `flex-shrink`, `flex-basis`, `align-self`. `order` is ignored.
+  `flex-grow`, `flex-shrink`, `flex-basis`, `align-self`. `order` is ignored. As in CSS, an item isn't shrunk below
+  its content (its longest word, its boxes, the size of its image) unless you set `min-width: 0` (`min-height: 0` in a
+  column) or hide its overflow.
 - **A block** is a column: its children are stacked and stretched to its width, and it's as high as what it
   contains. Margins don't collapse.
 - **A run of text**: what a box has of text and inline boxes between two blocks is one paragraph, measured by
@@ -221,8 +223,8 @@ numbers.
 
 - `display: grid` lays out as a column, `float` does nothing, tables are rows of equal cells.
 - In a flex column of a bounded height (a page that scrolls: `flex: 1; min-height: 0; overflow-y: auto`), a child
-  that is itself a flex container is **shrunk** to make everything fit, and what it has overflows it: Yoga has
-  no `min-height: auto`. Give the children of such a column `flex-shrink: 0`.
+  that has a `height`, or that hides its overflow, is **shrunk** to make everything fit, as in a browser. Give it
+  `flex-shrink: 0`.
 - `z-index` is ignored: order the document so that what is above comes last.
 - `position: fixed` scrolls with its container: keep fixed overlays out of scrolling boxes.
 - `calc(100% - Npx)` is ignored for sizes.

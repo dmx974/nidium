@@ -323,6 +323,43 @@ Tests.registerAsync("Layout setLayout", function(next) {
     }, 80);
 }, 1000);
 
+// An item of setLayout() isn't made smaller than what it has, as in CSS. A canvas of an application is.
+Tests.registerAsync("Layout setLayout, automatic minimum sizes", function(next) {
+    var row = new Canvas(), item = new Canvas(), least = new Canvas(), shown = new Canvas(), copy = new Canvas();
+    var brick = new Canvas(), other = new Canvas();
+    var plain = new Canvas(100, 10), flexible = new Canvas();
+
+    row.setLayout({ position: "absolute", left: 0, top: 0, width: 100, height: 10, flexDirection: "row" });
+    item.setLayout({ width: 90, flexShrink: 1 });
+    least.setLayout({ width: 90, flexShrink: 1, minWidth: 0 });
+    // What a canvas without child has to show, which isn't a part of the style that is copied
+    shown.setLayout({ width: 90, flexShrink: 1, minContentWidth: 40 });
+    copy.setLayout(shown);
+    brick.setLayout({ width: 70, height: 10 });
+    other.setLayout({ width: 70, height: 10 });
+    item.add(brick);
+    least.add(other);
+    [item, least, shown, copy].forEach(function(canvas) { row.add(canvas); });
+    document.canvas.add(row);
+
+    plain.position = "absolute";
+    plain.flexDirection = "row";
+    flexible.width = 200;
+    flexible.flexShrink = 1;
+    flexible.add(new Canvas(150, 10));
+    plain.add(flexible);
+    document.canvas.add(plain);
+
+    setTimeout(function() {
+        var widths = [item, least, shown, copy, flexible].map(function(canvas) { return Math.round(canvas.getDimensions().width); });
+
+        row.removeFromParent();
+        plain.removeFromParent();
+        Assert.equal(widths.join(","), "70,0,40,0,100", "Only the boxes of CSS keep what they have");
+        next();
+    }, 80);
+}, 1000);
+
 Tests.register("Layout properties", function() {
     var canvas = new Canvas(10, 10);
 

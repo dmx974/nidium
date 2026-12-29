@@ -114,6 +114,12 @@ flex), `boxSizing` (`"border-box"` by default, or `"content-box"`), `overflow` (
 `bottom`, `left`, `margin*` (`"auto"` allowed), `padding*`, `border*Width` (`borderTopWidth`...). Lengths:
 a number, `"N%"`, `"auto"`, or nothing.
 
+As in CSS, an item that can shrink isn't made smaller than what it has (its children, the longest word of its text)
+unless it has a `minWidth` (`minHeight` in a column) or an `overflow` that clips. A canvas without child that draws
+something says how large it is with `minContentWidth` and `minContentHeight` (numbers, not copied from another canvas).
+The canvases laid out by their own properties (`canvas.flexShrink`...) and the elements of the framework have no such
+minimum: give them a `minWidth`.
+
 ```js
 card.setLayout({ flexDirection: "row", width: "100%", paddingLeft: 12, paddingRight: 12,
                  borderBottomWidth: 1, marginTop: "auto" });
