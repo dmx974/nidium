@@ -3203,6 +3203,11 @@ v8::Local<v8::Object> Context::ReadStructuredCloneOp(v8::Isolate *cx,
 
 void Context::loseGraphics()
 {
+#ifdef NIDIUM_AUDIO_ENABLED
+    /* Before the canvases they draw on */
+    AV::Video::DropDevice();
+#endif
+
     for (CanvasHandler *handler : m_CanvasSlots) {
         if (!handler) {
             continue;
@@ -3229,6 +3234,10 @@ void Context::remakeGraphics()
             context->remakeGraphics();
         }
     }
+
+#ifdef NIDIUM_AUDIO_ENABLED
+    AV::Video::DeviceRestored();
+#endif
 
     this->forceDraw();
     this->requestFrame();

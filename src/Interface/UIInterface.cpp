@@ -52,9 +52,6 @@
 #ifdef NIDIUM_WEBGPU
 #include "Binding/JSWebGPU.h"
 #endif
-#ifdef NIDIUM_AUDIO_ENABLED
-#include "AV/Video.h"
-#endif
 #endif
 
 #define NIDIUM_TITLEBAR_HEIGHT 0
@@ -819,10 +816,6 @@ void UIInterface::recoverDevice()
 #else
     const bool dropped = true;
 #endif
-#ifdef NIDIUM_AUDIO_ENABLED
-    AV::Video::DropDevice();
-#endif
-
     m_NidiumCtx->loseGraphics();
     m_Renderer->dropDevice();
     Graphics::SkiaContext::DropGrContext();
@@ -850,9 +843,6 @@ void UIInterface::recoverDevice()
     /* (the layers of the shaders make themselves again) */
     Graphics::ANGLEContext::DeviceRestored();
     Graphics::Canvas3DContext::DeviceRestored();
-#ifdef NIDIUM_AUDIO_ENABLED
-    AV::Video::DeviceRestored();
-#endif
 #ifdef NIDIUM_WEBGPU
     /* JS runs */
     Binding::JSWebGPU::DeviceRestored();
