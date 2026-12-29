@@ -284,7 +284,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-23): the 246 server tests and the 980 frontend ones (65 suites) all
+Expected on Windows (release, OpenGL, 2026-12-29): the 268 server tests and the 1025 frontend ones (67 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -355,7 +355,7 @@ of the others has its own two files, `cts.<platform>.expected` and `cts2.<platfo
 then compares with and updates: `windows` (the OpenGL of the system, where the others were recorded with ANGLE).
 
 C++ tests (gtest, `tests/gunittest` and `src/Loop/tests`) are built by `-DNIDIUM_UNIT_TESTS=ON`:
-`libnidiumcore-unittests` (195 tests) and `network-unittests` (the loop: 82 tests on Windows, 81 elsewhere: one is about its completion port) in the directory of the executables, all pass.
+`libnidiumcore-unittests` (197 tests) and `network-unittests` (the loop: 99 tests on Windows, 98 elsewhere: one is about its completion port) in the directory of the executables, all pass.
 A test of the loop that stops at a failed assertion leaves its loop, and a thread has one: it's destroyed after
 each test (`unittest_0.cpp`), the next one crashed otherwise. A test that is about time asks the machine first
 (`loop_lateness()` in `unittest_timersng.cpp`): the loop of a virtual machine wakes up milliseconds late, and
@@ -2949,13 +2949,13 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-21, the frontend and the C++ ones 2026-12-23): the 246 server tests, the C++ tests (195, and the 82 of `src/Loop`) and the 980
-  frontend tests in 65 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
+- Results on V8 (2026-12-29): the 268 server tests, the C++ tests (197, and the 99 of `src/Loop`) and the 1025
+  frontend tests in 67 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.
   `tests/dom/run.sh` (it runs there since 2026-12-18, see `tests/platform.sh`): `react-todo`, `vue-todo` and
   `vue-sfc` 8 of 8, `three-scene` (three.js on WebGPU) 9 of 9, `wpt` 21695 of 35617 in 1102 files (no file
-  passes less than `wpt.expected` says), `styles` 186312 of 186312, `interact` 103 of 103, `display` 217 of 217 (its
+  passes less than `wpt.expected` says), `styles` 186312 of 186312, `interact` 103 of 103, `display` 229 of 229 (its
   checks don't depend on the fonts nor on the keys of a platform: a height is asked to the paragraph, a
   shortcut is the one of `editing.js` for `OS.platform`). An NML of the DOM asks for
   it (`<application dom="standard">`): the framework is the default here.
