@@ -534,6 +534,8 @@ test("a video that is paused, and one that plays", async (root) => {
 
     if (await loseAndWait()) {
         assertColor((await readScreen()).at(50, 50), before.at(50, 50).slice(0, 3), "the picture of the one that is paused");
+    } else {
+        await wait(400);
     }
 
     Assert(playing.position > position && playing.shownFrames > shown, "The other goes on");
