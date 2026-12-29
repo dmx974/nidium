@@ -1338,6 +1338,7 @@ bool JSCanvas::JS_setTransformsBatch(v8::Isolate *cx, JSCallArgs &args)
             const float *p = data + updated * 2;
             cur->m_Transform.translateX = p[0];
             cur->m_Transform.translateY = p[1];
+            cur->inkChanged();
             cur = cur->getNextSibling();
             updated++;
         }
@@ -1349,6 +1350,7 @@ bool JSCanvas::JS_setTransformsBatch(v8::Isolate *cx, JSCallArgs &args)
             cur->m_Transform.scaleX     = p[2];
             cur->m_Transform.scaleY     = p[3];
             cur->m_Transform.rotate     = p[4];
+            cur->inkChanged();
             if (p[5] >= 0.0f) {
                 cur->setPropOpacity(p[5]);
             }
@@ -2078,7 +2080,7 @@ bool JSCanvas::JSSetter_pointerEvents(v8::Isolate *cx, v8::Local<v8::Value> vp)
     scale (both axes), scaleX, scaleY, rotate (degrees), translateX,
     translateY, originX, originY (a fraction of the size)
 */
-static bool TransformNumber(v8::Isolate *cx, v8::Local<v8::Value> vp, float *out)
+static bool TransformNumber(v8::Isolate *cx, v8::Local<v8::Value> vp, CanvasHandler *handler, float *out)
 {
     double value;
 
@@ -2086,8 +2088,9 @@ static bool TransformNumber(v8::Isolate *cx, v8::Local<v8::Value> vp, float *out
         return false;
     }
 
-    if (std::isfinite(value)) {
+    if (std::isfinite(value) && *out != static_cast<float>(value)) {
         *out = static_cast<float>(value);
+        handler->inkChanged();
     }
 
     return true;
@@ -2104,11 +2107,14 @@ bool JSCanvas::JSSetter_scale(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     CanvasHandler::Transform &t = m_CanvasHandler->m_Transform;
 
-    if (!TransformNumber(cx, vp, &t.scaleX)) {
+    if (!TransformNumber(cx, vp, m_CanvasHandler, &t.scaleX)) {
         return false;
     }
 
-    t.scaleY = t.scaleX;
+    if (t.scaleY != t.scaleX) {
+        t.scaleY = t.scaleX;
+        m_CanvasHandler->inkChanged();
+    }
 
     return true;
 }
@@ -2122,7 +2128,7 @@ bool JSCanvas::JSGetter_scaleX(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_scaleX(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.scaleX);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.scaleX);
 }
 
 bool JSCanvas::JSGetter_scaleY(v8::Isolate *cx, JSRval vp)
@@ -2134,7 +2140,7 @@ bool JSCanvas::JSGetter_scaleY(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_scaleY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.scaleY);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.scaleY);
 }
 
 bool JSCanvas::JSGetter_rotate(v8::Isolate *cx, JSRval vp)
@@ -2146,7 +2152,7 @@ bool JSCanvas::JSGetter_rotate(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_rotate(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.rotate);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.rotate);
 }
 
 bool JSCanvas::JSGetter_translateX(v8::Isolate *cx, JSRval vp)
@@ -2158,7 +2164,7 @@ bool JSCanvas::JSGetter_translateX(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_translateX(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.translateX);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.translateX);
 }
 
 bool JSCanvas::JSGetter_translateY(v8::Isolate *cx, JSRval vp)
@@ -2170,7 +2176,7 @@ bool JSCanvas::JSGetter_translateY(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_translateY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.translateY);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.translateY);
 }
 
 bool JSCanvas::JSGetter_originX(v8::Isolate *cx, JSRval vp)
@@ -2182,7 +2188,7 @@ bool JSCanvas::JSGetter_originX(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_originX(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.originX);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.originX);
 }
 
 bool JSCanvas::JSGetter_originY(v8::Isolate *cx, JSRval vp)
@@ -2194,7 +2200,7 @@ bool JSCanvas::JSGetter_originY(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSSetter_originY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, &m_CanvasHandler->m_Transform.originY);
+    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.originY);
 }
 
 bool JSCanvas::JSGetter_scrollable(v8::Isolate *cx, JSRval vp)

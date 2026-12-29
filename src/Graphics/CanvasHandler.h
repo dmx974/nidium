@@ -180,7 +180,9 @@ struct LayerizeContext
         p_##position.set(val); \
         if (p_##position.isPercentageValue()) { \
             YGNodeStyleSetPositionPercent(m_YogaRef, YGEdge##position, isnan(val) ? YGUndefined : val); \
-        } else if (!MoveNode(m_YogaRef, YGEdge##position, val)) { \
+        } else if (MoveNode(m_YogaRef, YGEdge##position, val)) { \
+            this->inkChanged(); \
+        } else { \
             YGNodeStyleSetPosition(m_YogaRef, YGEdge##position, isnan(val) ? YGUndefined : val); \
         } \
     }
@@ -397,7 +399,7 @@ public:
 
     inline float getPropLeftAbsolute()
     {
-        return p_Left.getCachedValue();
+        return this->getComputedAbsoluteLeft();
     }
 
     /*
@@ -411,12 +413,13 @@ public:
         SkRect rect = SkRect::MakeXYWH(p_Left.getCachedValue(), p_Top.getCachedValue(),
                                        getComputedWidth(), getComputedHeight());
 
-        return m_Transformed ? m_Matrix.mapRect(rect) : rect;
+        /* (the matrix is about the place it has) */
+        return (m_Transformed ? m_Matrix.mapRect(rect) : rect).makeOffset(this->movedSince());
     }
 
     inline float getPropTopAbsolute()
     {
-        return p_Top.getCachedValue();
+        return this->getComputedAbsoluteTop();
     }
 
     float getTopScrolled()
@@ -467,11 +470,11 @@ public:
         }
 
         if (aleft) {
-            *aleft = p_Left.getCachedValue();
+            *aleft = this->getComputedAbsoluteLeft();
         }
 
         if (atop) {
-            *atop = p_Top.getCachedValue();
+            *atop = this->getComputedAbsoluteTop();
         }
 
         *width = ceilf(*width);
@@ -508,12 +511,19 @@ public:
     }
 
     inline float getComputedAbsoluteLeft() const {
-        return p_Left.getCachedValue();
+        return p_Left.getCachedValue() + this->movedSince().x();
     }
 
     inline float getComputedAbsoluteTop() const {
-        return p_Top.getCachedValue();
+        return p_Top.getCachedValue() + this->movedSince().y();
     }
+
+    /*
+        Something changed how far out of its box this canvas, or what
+        it has, draws (or whether it shows) : the parents that only look at a part of their
+        children (RowList) look at all of them at the next frame
+    */
+    void inkChanged();
 
     Frontend::Context *getNidiumContext() const
     {
@@ -535,7 +545,7 @@ public:
     }
 
     void setOverflow(bool state) {
-        m_Overflow = state;
+        this->setClipsContent(!state);
         /*
             What scrolls clips what it has, but isn't a closed box : with YGOverflowHidden, Yoga
             measures a child with the height that is seen as the most it can have, and the height of
@@ -547,7 +557,10 @@ public:
 
     /* What is out of the canvas isn't drawn : unlike setOverflow(), the style given to Yoga is left as it is */
     void setClipsContent(bool clips) {
-        m_Overflow = !clips;
+        if (m_Overflow == clips) {
+            m_Overflow = !clips;
+            this->inkChanged();
+        }
     }
 
     bool canOverflow() const {
@@ -801,6 +814,10 @@ public:
     */
     void setFixedInParent(bool fixed)
     {
+        if (fixed != (m_CoordPosition == COORD_FIXED)) {
+            this->inkChanged();
+        }
+
         if (fixed) {
             m_CoordPosition = COORD_FIXED;
         } else if (m_CoordPosition == COORD_FIXED) {
@@ -950,6 +967,8 @@ public:
     bool boxAround(float ratio, SkRect *area) const;
     /* How far around the canvas (points) the box it's composed as draws, 0 without one */
     float boxReach() const;
+    /* The same for all it draws itself : its context, its effect, its box */
+    float drawReach() const;
     /* Draws the box on |canvas|, whose origin is the one of the area */
     void drawBox(SkCanvas *canvas, float ratio, float opacity) const;
     /*
@@ -1083,6 +1102,69 @@ private:
     bool m_Transformed = false;
     /* What the layout gave it, as the last frame read it (layerize()) */
     LaidOut m_LaidOut;
+
+    /*
+        Many children, each one under the one before (a list, a column that scrolls) : a
+        frame only goes to the ones that are near the clip, when nothing changed in any
+        of them since it went to all.
+    */
+    struct RowList
+    {
+        /* The first row the last frame went to, and the first child that isn't a row (null : they all are) */
+        CanvasHandler *from = nullptr, *end = nullptr;
+        /* How far above and under its box one of them draws, with what it has */
+        float reach = 0;
+        /* What they make of the size of the content */
+        int width = 0, height = 0;
+    };
+    enum RowsState : uint8_t
+    {
+        /* A child, or something in one, changed since the last walk */
+        kRows_Changed,
+        /*
+            Nothing did : the next walk looks for rows if it finds this again. One walk in
+            kLooksEvery does anyway : what changes at each frame can be next to them (a scroll bar)
+        */
+        kRows_Quiet,
+        /* It looked, there are none */
+        kRows_None,
+        /* |m_RowList| */
+        kRows_Found
+    };
+    RowsState m_Rows = kRows_Changed;
+    uint8_t m_RowsWalks = 0;
+    /* It's one of the rows of its parent */
+    bool m_IsRow = false;
+    /*
+        What the last walk didn't go to : some of the rows, or no child at all (they are clipped).
+        These are still placed as they were before (movedSince()).
+    */
+    enum Skips : uint8_t
+    {
+        kSkips_Nothing,
+        kSkips_Rows,
+        kSkips_All
+    };
+    Skips m_Skips = kSkips_Nothing;
+    /* Where the children are placed from, and where the last walk placed this canvas from */
+    float m_ChildrenLeft = 0, m_ChildrenTop = 0;
+    float m_WalkLeft = 0, m_WalkTop = 0;
+    std::unique_ptr<RowList> m_RowList;
+
+    /* A child came or went, or the layout placed them again */
+    void childrenChanged();
+    /* Fewer cost nothing to look at */
+    static constexpr int kManyRows = 32;
+    static constexpr int kLooksEvery = 8;
+    void findRows();
+    CanvasHandler *firstRowFrom(float top);
+    /*
+        Between which heights, from the top of its box, the canvas and what it has draw.
+        False when it isn't known : placed in the window, rotated, scaled...
+    */
+    bool inkOf(float *top, float *bottom) const;
+    /* How far it is from where it was placed, for what no walk went to since */
+    SkPoint movedSince() const;
 
     /* Where |x, y| (pixels of the window) is on the canvas, transformed or not */
     void layerPoint(double x, double y, double *lx, double *ly) const;

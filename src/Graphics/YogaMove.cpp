@@ -12,6 +12,7 @@
 
 #include <yoga/algorithm/FlexDirection.h>
 #include <yoga/algorithm/PixelGrid.h>
+#include <yoga/event/event.h>
 #include <yoga/node/Node.h>
 
 namespace Nidium {
@@ -99,6 +100,18 @@ LaidOut LaidOutNode(YGNodeRef ref)
 
     return { layout.position(yoga::PhysicalEdge::Left), layout.position(yoga::PhysicalEdge::Top),
              layout.dimension(yoga::Dimension::Width), layout.dimension(yoga::Dimension::Height) };
+}
+
+void TellLaidOut(void (*told)(void *context))
+{
+    yoga::Event::subscribe([told](YGNodeConstRef node, yoga::Event::Type type, yoga::Event::Data data) {
+        if (type == yoga::Event::NodeLayout
+            && data.get<yoga::Event::NodeLayout>().layoutType == yoga::LayoutType::kLayout) {
+            if (void *context = YGNodeGetContext(node)) {
+                told(context);
+            }
+        }
+    });
 }
 
 bool VerifiesLayout()

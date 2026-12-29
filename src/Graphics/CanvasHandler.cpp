@@ -72,6 +72,13 @@ CanvasHandler::CanvasHandler(float width,
 
     YGNodeSetContext(m_YogaRef, this);
 
+    static const bool told = [] {
+        TellLaidOut([](void *context) { static_cast<CanvasHandler *>(context)->childrenChanged(); });
+
+        return true;
+    }();
+    (void)told;
+
     if (p_Width >= 0) {
         YGNodeStyleSetWidth(m_YogaRef, p_Width);
     }
@@ -202,6 +209,10 @@ void CanvasHandler::computeLayoutPositions()
 
 void CanvasHandler::setPositioning(CanvasHandler::COORD_POSITION mode)
 {
+    if (mode != m_CoordPosition) {
+        this->inkChanged();
+    }
+
     m_CoordPosition = mode;
     switch (mode) {
         case CanvasHandler::COORD_DEFAULT:
@@ -444,6 +455,7 @@ void CanvasHandler::setPropCoating(float coating)
     int tmppadding = p_Coating;
 
     p_Coating = nidium_max(coating, 0);
+    this->inkChanged();
 
     if (m_Context && !this->hasSurfaceSize()) {
         /* The size the layout gave : a canvas whose style has no size has no other */
@@ -512,12 +524,21 @@ void CanvasHandler::setScrollLeft(double value)
 {
     if (value < 0 && !m_AllowNegativeScroll) value = 0;
 
+    if (m_Content.scrollLeft != value) {
+        this->inkChanged();
+    }
+
     m_Content.scrollLeft = value;
 }
 
 void CanvasHandler::setScrollTop(double value)
 {
     if (value < 0 && !m_AllowNegativeScroll) value = 0;
+
+    /* What it has moves, in a row no frame may go to (a scroll of the rows themselves isn't one of a row) */
+    if (m_Content.scrollTop != value) {
+        this->inkChanged();
+    }
 
     m_Content.scrollTop = value;
 }
@@ -588,6 +609,7 @@ void CanvasHandler::insertBefore(CanvasHandler *insert, CanvasHandler *ref)
 
     insert->m_Parent = this;
     m_nChildren++;
+    this->childrenChanged();
 
     Args arg;
     insert->fireEventSync<CanvasHandler>(MOUNT_EVENT, arg);
@@ -644,6 +666,7 @@ void CanvasHandler::addChild(CanvasHandler *insert,
 
     insert->m_Parent = this;
     m_nChildren++;
+    this->childrenChanged();
 
     Args arg;
     insert->fireEventSync<CanvasHandler>(MOUNT_EVENT, arg);
@@ -677,6 +700,8 @@ void CanvasHandler::removeFromParent(bool willBeAdopted)
     }
 
     m_Parent->m_nChildren--;
+    m_Parent->childrenChanged();
+    m_IsRow = false;
 
     YGNodeRemoveChild(m_Parent->m_YogaRef, m_YogaRef);
 
@@ -916,7 +941,24 @@ CanvasHandler *CanvasHandler::hitTest(float x, float y, const Rect *clip, const 
     }
 
     for (CanvasHandler *cur = m_Last; cur != nullptr; cur = cur->m_Prev) {
-        if (CanvasHandler *found = cur->hitTest(x, y, childClip, childClipMatrix, false)) {
+        CanvasHandler *found;
+
+        if (m_Skips == kSkips_Rows && cur->m_IsRow && childClip) {
+            /* A row the last frame didn't go to is still where it was : asked from there (nothing is transformed here) */
+            const float dx = m_ChildrenLeft - cur->m_WalkLeft, dy = m_ChildrenTop - cur->m_WalkTop;
+            Rect moved     = *childClip;
+
+            moved.m_fLeft -= dx;
+            moved.m_fRight -= dx;
+            moved.m_fTop -= dy;
+            moved.m_fBottom -= dy;
+
+            found = cur->hitTest(x - dx, y - dy, &moved, childClipMatrix, false);
+        } else {
+            found = cur->hitTest(x, y, childClip, childClipMatrix, false);
+        }
+
+        if (found) {
             return found;
         }
     }
@@ -1009,6 +1051,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         */
         p_Left.setCachedValue(cleft + tmpLeft);
         p_Top.setCachedValue(ctop + tmpTop);
+        m_WalkLeft = layerContext.m_pLeft;
+        m_WalkTop  = layerContext.m_pTop;
 
         /* The transformation of the parents, then the one of this canvas around its origin */
         if (m_Transformed || layerContext.m_Transformed) {
@@ -1044,15 +1088,7 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         /*
             draw current context on top of the root layer
         */
-        const BackgroundEffect *effect = this->getBackgroundEffect();
-        /* How far around it something of it is drawn : its effect, the border and the shadow of a box */
-        float reach = effect ? nidium_max(static_cast<float>(p_Coating),
-                                          static_cast<float>(effect->spread()))
-                             : p_Coating;
-
-        if (m_HasBox && !m_Context) {
-            reach = nidium_max(reach, p_Coating + this->boxReach());
-        }
+        const float reach = this->drawReach();
 
         willDraw = (!layerContext.m_Clip || m_CoordPosition == COORD_ABSOLUTE
                     || (layerContext.m_Clip->checkIntersect(
@@ -1162,6 +1198,12 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         m_Transformed = layerContext.m_Transformed;
     }
 
+    const int scrolledLeft = -m_Content.scrollLeft, scrolledTop = -m_Content.scrollTop;
+
+    m_ChildrenLeft = tmpLeft + layerContext.m_pLeft + scrolledLeft + shiftLeft;
+    m_ChildrenTop  = tmpTop + layerContext.m_pTop + scrolledTop + shiftTop;
+    m_Skips        = kSkips_Nothing;
+
     if (!m_Overflow) {
         /*
             The clip of the children is the box of this canvas, in its
@@ -1205,6 +1247,7 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                                                    box.bottom())) {
 
             /* don't need to draw children (out of bounds) */
+            m_Skips = m_Transformed ? kSkips_Nothing : kSkips_All;
             return;
         }
     }
@@ -1216,8 +1259,51 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         if (layerContext.m_Clip != NULL) {
             memcpy(&tmpClip, layerContext.m_Clip, sizeof(Rect));
         }
-/* Occlusion culling */
-        for (cur = m_Children; cur != NULL; cur = cur->m_Next) {
+
+        /* The rows (RowList) : all in the space of the window, and of the clip */
+        const bool inPlace = layerContext.m_Clip && layerContext.m_Layer != this && !m_Transformed
+                             && layerContext.m_ClipMatrix.isIdentity();
+        const bool looks   = inPlace && m_nChildren >= kManyRows
+                           && (m_Rows == kRows_Quiet || (m_Rows == kRows_Changed && ++m_RowsWalks >= kLooksEvery));
+        float rowsTo       = 0;
+
+        bool inRows        = m_Rows == kRows_Found && inPlace;
+
+        if (inRows) {
+            m_Skips = kSkips_Rows;
+
+            const float base = m_ChildrenTop, reach = m_RowList->reach + 2;
+
+            cur    = this->firstRowFrom(layerContext.m_Clip->m_fTop - base - reach);
+            rowsTo = layerContext.m_Clip->m_fBottom - base + reach;
+
+            maxChildrenWidth  = nidium_max(maxChildrenWidth, m_RowList->width + edgeRight);
+            maxChildrenHeight = nidium_max(maxChildrenHeight, m_RowList->height + edgeBottom);
+        } else {
+            cur = m_Children;
+
+            /* What changes from here (the JS of a "paint") is for the next frame */
+            if (m_Rows != kRows_None) {
+                m_Rows = kRows_Quiet;
+            }
+        }
+
+        /* Occlusion culling */
+        for (; cur != NULL; cur = cur->m_Next) {
+            if (inRows) {
+                if (m_Rows != kRows_Found) {
+                    /* Not what they were anymore : the JS of a "paint" changed something */
+                    inRows = false;
+                } else if (cur == m_RowList->end || cur->m_LaidOut.top > rowsTo) {
+                    inRows = false;
+                    cur    = m_RowList->end;
+
+                    if (!cur) {
+                        break;
+                    }
+                }
+            }
+
             int offsetLeft = 0, offsetTop = 0;
 
             if (CanvasHandler *next = cur->m_Next) {
@@ -1233,8 +1319,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
             }
 
             if (cur->m_CoordPosition != COORD_FIXED) {
-                offsetLeft = -m_Content.scrollLeft;
-                offsetTop  = -m_Content.scrollTop;
+                offsetLeft = scrolledLeft;
+                offsetTop  = scrolledTop;
             }
 
             struct LayerizeContext ctx
@@ -1283,6 +1369,10 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                 memcpy(layerContext.m_Clip, &tmpClip, sizeof(Rect));
             }
         }
+
+        if (looks && m_Rows == kRows_Quiet) {
+            this->findRows();
+        }
     }
     if (m_Content._height != maxChildrenHeight) {
         m_Content._height = maxChildrenHeight;
@@ -1300,6 +1390,190 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
         m_MousePosition.xrel     = 0;
         m_MousePosition.yrel     = 0;
     }
+}
+
+float CanvasHandler::drawReach() const
+{
+    const BackgroundEffect *effect = this->getBackgroundEffect();
+    /* How far around it something of it is drawn : its effect, the border and the shadow of a box */
+    float reach = effect ? nidium_max(static_cast<float>(p_Coating),
+                                      static_cast<float>(effect->spread()))
+                         : p_Coating;
+
+    if (m_HasBox && !m_Context) {
+        reach = nidium_max(reach, p_Coating + this->boxReach());
+    }
+
+    return reach;
+}
+
+/*
+    Up to the first parent that clips : nothing of it is seen out of that one. A parent
+    that is already told told its own ones, and one that isn't shown says so itself
+    once it is.
+*/
+void CanvasHandler::inkChanged()
+{
+    const CanvasHandler *child = this;
+
+    for (CanvasHandler *cur = m_Parent; cur != nullptr; child = cur, cur = cur->m_Parent) {
+        if (cur->m_Rows == kRows_Changed) {
+            return;
+        }
+        /* What isn't one of the rows (a scroll bar) can move, they are still what they were */
+        if (cur->m_Rows != kRows_Found || child->m_IsRow) {
+            cur->m_Rows = kRows_Changed;
+        }
+        if (!cur->m_Overflow) {
+            return;
+        }
+    }
+}
+
+void CanvasHandler::childrenChanged()
+{
+    if (m_Rows == kRows_Changed) {
+        return;
+    }
+
+    m_Rows = kRows_Changed;
+
+    if (m_Overflow) {
+        this->inkChanged();
+    }
+}
+
+bool CanvasHandler::inkOf(float *top, float *bottom) const
+{
+    const Transform &t = m_Transform;
+
+    if (m_CoordPosition == COORD_ABSOLUTE || m_Zoom != 1 || t.scaleX != 1 || t.scaleY != 1 || t.rotate != 0
+        || isnan(m_LaidOut.top) || isnan(m_LaidOut.height)) {
+        return false;
+    }
+
+    *top    = 0;
+    *bottom = m_LaidOut.height;
+
+    if (m_Visibility == CANVAS_VISIBILITY_HIDDEN || p_Opacity == 0.0) {
+        return true;
+    }
+
+    const float reach = this->drawReach();
+
+    *top -= reach;
+    *bottom += reach;
+
+    for (const CanvasHandler *cur = m_Overflow ? m_Children : nullptr; cur != nullptr; cur = cur->m_Next) {
+        float from, to;
+
+        if (!cur->inkOf(&from, &to)) {
+            return false;
+        }
+
+        const float at = cur->m_LaidOut.top - (cur->m_CoordPosition == COORD_FIXED ? 0 : m_Content.scrollTop);
+
+        *top    = nidium_min(*top, at + from);
+        *bottom = nidium_max(*bottom, at + to);
+    }
+
+    *top += t.translateY;
+    *bottom += t.translateY;
+
+    return true;
+}
+
+/* After a walk that went to all the children */
+void CanvasHandler::findRows()
+{
+    RowList rows;
+    float top = -INFINITY, bottom = -INFINITY;
+    int count          = 0;
+    CanvasHandler *cur = m_Children;
+
+    m_Rows      = kRows_None;
+    m_RowsWalks = 0;
+
+    for (; cur != nullptr; cur = cur->m_Next, count++) {
+        const LaidOut &at = cur->m_LaidOut;
+        float from, to;
+
+        if ((cur->m_CoordPosition != COORD_DEFAULT && cur->m_CoordPosition != COORD_RELATIVE) || !(at.top >= top)
+            || !(at.top + at.height >= bottom) || !cur->inkOf(&from, &to)) {
+            break;
+        }
+
+        top          = at.top;
+        bottom       = at.top + at.height;
+        rows.reach   = nidium_max(rows.reach, nidium_max(-from, to - at.height));
+        cur->m_IsRow = true;
+
+        /* As layerize() */
+        if (cur->m_Visibility == CANVAS_VISIBILITY_VISIBLE) {
+            const int right = at.left + (cur->m_Overflow ? cur->m_Content._width : at.width);
+            const int under = at.top + (cur->m_Overflow ? cur->m_Content._height : at.height);
+
+            rows.width  = nidium_max(rows.width, right);
+            rows.height = nidium_max(rows.height, under);
+        }
+    }
+
+    rows.from = m_Children;
+    rows.end  = cur;
+
+    const bool found = count >= kManyRows;
+
+    /* The others : the ones of the time before, or all of them */
+    for (cur = found ? rows.end : m_Children; cur != nullptr && (m_RowList || cur != rows.end); cur = cur->m_Next) {
+        cur->m_IsRow = false;
+    }
+
+    if (found) {
+        m_RowList = std::make_unique<RowList>(rows);
+        m_Rows    = kRows_Found;
+    } else {
+        m_RowList.reset();
+    }
+}
+
+/* The first row that ends under |top| (the last one when none does), looked for from the one of the last frame */
+CanvasHandler *CanvasHandler::firstRowFrom(float top)
+{
+    auto endsAt        = [](const CanvasHandler *row) { return row->m_LaidOut.top + row->m_LaidOut.height; };
+    CanvasHandler *row = m_RowList->from;
+
+    while (row->m_Prev && endsAt(row->m_Prev) >= top) {
+        row = row->m_Prev;
+    }
+
+    while (row->m_Next && row->m_Next != m_RowList->end && endsAt(row) < top) {
+        row = row->m_Next;
+    }
+
+    m_RowList->from = row;
+
+    return row;
+}
+
+SkPoint CanvasHandler::movedSince() const
+{
+    SkPoint moved = SkPoint::Make(0, 0);
+
+    /* (one placed in the window doesn't follow its parents) */
+    for (const CanvasHandler *cur = this; cur->m_Parent && m_CoordPosition != COORD_ABSOLUTE; cur = cur->m_Parent) {
+        const CanvasHandler *parent = cur->m_Parent;
+
+        if (parent->m_Skips == kSkips_All || (parent->m_Skips == kSkips_Rows && cur->m_IsRow)) {
+            moved.offset(parent->m_ChildrenLeft - cur->m_WalkLeft, parent->m_ChildrenTop - cur->m_WalkTop);
+
+            /* It isn't scrolled with the others */
+            if (cur->m_CoordPosition == COORD_FIXED) {
+                moved.offset(static_cast<int>(parent->m_Content.scrollLeft), static_cast<int>(parent->m_Content.scrollTop));
+            }
+        }
+    }
+
+    return moved;
 }
 
 // {{{ Getters
@@ -1404,7 +1678,7 @@ bool CanvasHandler::isOutOfBound()
 */
 Rect CanvasHandler::getPlacedRect()
 {
-    const float left  = p_Left.getCachedValue(), top = p_Top.getCachedValue(),
+    const float left  = this->getComputedAbsoluteLeft(), top = this->getComputedAbsoluteTop(),
                 width = p_Width.getCachedValue(), height = p_Height.getCachedValue();
 
     Rect rect;
@@ -1564,19 +1838,32 @@ void CanvasHandler::setCursor(int cursor)
 
 void CanvasHandler::setHidden(bool val)
 {
-    m_Visibility = (val ? CANVAS_VISIBILITY_HIDDEN : CANVAS_VISIBILITY_VISIBLE);
+    const Visibility visibility = val ? CANVAS_VISIBILITY_HIDDEN : CANVAS_VISIBILITY_VISIBLE;
+
+    if (visibility != m_Visibility) {
+        m_Visibility = visibility;
+        this->inkChanged();
+    }
 }
 
 void CanvasHandler::setPropOpacity(float val)
 {
     val = nidium_min(1, nidium_max(0, val));
 
+    /* It shows, or not anymore */
+    if ((val == 0) != (p_Opacity == 0.0)) {
+        this->inkChanged();
+    }
+
     p_Opacity = val;
 }
 
 void CanvasHandler::setZoom(double zoom)
 {
-    m_Zoom = zoom;
+    if (zoom != m_Zoom) {
+        m_Zoom = zoom;
+        this->inkChanged();
+    }
 }
 // }}}
 
@@ -1595,6 +1882,7 @@ void CanvasHandler::setContext(CanvasContext *context)
     if (previous && previous != this && previous->m_Context == context) {
         /* The context of another canvas : that one doesn't have it anymore */
         previous->m_Context = nullptr;
+        previous->inkChanged();
     }
 
     this->detachContext();
@@ -1608,6 +1896,11 @@ void CanvasHandler::detachContext()
 {
     if (m_Context && m_Context->getHandler() == this) {
         m_Context->setHandler(nullptr);
+    }
+
+    /* A box is composed when there is no context */
+    if (m_Context && m_HasBox) {
+        this->inkChanged();
     }
 
     m_Context = nullptr;
@@ -1644,12 +1937,18 @@ bool CanvasHandler::setBox(std::shared_ptr<const BoxStyle> style, std::shared_pt
     this->setPropCoating(reach);
     this->invalidate();
 
+    /* (the coating says the rest of its reach) */
+    if (this->getBackgroundEffect()) {
+        this->inkChanged();
+    }
+
     return true;
 }
 
 void CanvasHandler::setBackgroundEffect(std::shared_ptr<BackgroundEffect> effect)
 {
     m_BackgroundEffect = std::move(effect);
+    this->inkChanged();
 
     if (!this->getBackgroundEffect()) {
         m_Backdrop = BackgroundEffect::Backdrop();
@@ -1707,6 +2006,10 @@ int32_t CanvasHandler::countChildren() const
 void CanvasHandler::layerPoint(double x, double y, double *lx, double *ly) const
 {
     SkMatrix inverse;
+    const SkPoint moved = this->movedSince();
+
+    x -= moved.x();
+    y -= moved.y();
 
     if (m_Transformed && m_Matrix.invert(&inverse)) {
         SkPoint p = inverse.mapPoint(SkPoint::Make(x, y));
@@ -1749,8 +2052,15 @@ bool CanvasHandler::checkLoaded(bool async)
 
 void CanvasHandler::setBox(const Box &box)
 {
+    const float reach = m_HasBox ? this->boxReach() : 0;
+
     m_HasBox = true;
     m_FrameBox    = box;
+
+    /* Another color is only painted : its border or its shadow goes further */
+    if (this->boxReach() != reach) {
+        this->inkChanged();
+    }
 
     /* Pre-compute FNV-1a hash of the box once instead of every frame in boxArea() */
     uint64_t hash        = 0xcbf29ce484222325ULL;
@@ -1764,6 +2074,7 @@ void CanvasHandler::setBox(const Box &box)
 void CanvasHandler::clearBox()
 {
     m_HasBox = false;
+    this->inkChanged();
 }
 
 /* As SkiaContext : the blur of a shadow as the standard deviation of Skia */

@@ -34,6 +34,13 @@ struct LaidOut
 
 LaidOut LaidOutNode(YGNodeRef node);
 
+/*
+    |told| is called with the context of each node a layout works out again (its size, the places of its children),
+    not for the ones whose last layout is still good : YGNodeGetHasNewLayout() doesn't say it, the rounding to pixels
+    takes it back (patch/yoga_round_laid_out.patch). To call once.
+*/
+void TellLaidOut(void (*told)(void *context));
+
 bool VerifiesLayout();
 void VerifyLayout(YGNodeRef root, float width, float height);
 

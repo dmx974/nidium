@@ -3962,6 +3962,145 @@ Tests.register("The shadow of a shape is the one of the same path", function() {
     }
 });
 
+/*
+    A list whose children are one under the other only looks at the ones near what is seen (CanvasHandler::RowList).
+    Two lists get the same changes, one after the other, and must show the same : the second one has a first child
+    that is placed in the window, which has all of them looked at.
+*/
+Tests.registerAsync("Rows out of what is seen, the same pixels and places as when all are looked at", function(next) {
+    var N = 60, seed = 7, steps = 264, W = 200, H = 300;
+    var random = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    var root = document.canvas, lists = [];
+
+    function row(i) {
+        var c = new Canvas(W - 40, 24), child = new Canvas(30, 10);
+
+        c.flexShrink = 0;
+        c.marginLeft = 20;
+        c.position = "inline";
+        c.setBox(i % 2 ? "#ffe0a0" : "#a0c0ff", "", 0, 0, "", 0, 0, 0);
+        child.position = "relative";
+        child.left = 10 + (i * 13) % 90;
+        child.top = 4;
+        child.setBox("rgb(" + (i * 37) % 256 + ", " + (i * 91) % 256 + ", 40)", "", 0, 0, "", 0, 0, 0);
+        c.add(child);
+        c.kid = child;
+        return c;
+    }
+
+    for (var l = 0; l < 2; l++) {
+        var list = new Canvas(W, H);
+
+        list.position = "relative";
+        list.left = 20 + l * (W + 20);
+        list.top = 60;
+        list.overflow = false;
+        list.scrollableY = true;
+        list.flexDirection = "column";
+        list.setBox("#ffffff", "", 0, 0, "", 0, 0, 0);
+        root.add(list);
+
+        var pin = new Canvas(1, 1);
+
+        pin.position = l == 1 ? "absolute" : "relative";
+        pin.left = pin.top = 0;
+        list.add(pin);
+        list.rows = [];
+        for (var i = 0; i < N; i++) {
+            list.rows.push(row(i));
+            list.add(list.rows[i]);
+        }
+        lists.push(list);
+    }
+
+    // Each one is given a list, a row, two numbers
+    var changes = {
+        shadow: (list, r, a, b) => r.setBox("#c0ffc0", "black", 2, 6, "black", 4 + a % 30, 0, b % 80 - 40),
+        plain: (list, r) => r.setBox("#ffc0ff", "", 0, 0, "", 0, 0, 0),
+        noBox: (list, r) => r.clearBox(),
+        childOut: (list, r, a) => { r.kid.top = a % 200 - 100; },
+        childLeft: (list, r, a) => { r.kid.left = a % 100; },
+        childShadow: (list, r, a, b) => r.kid.setBox("white", "red", 1, 0, "blue", a % 40, 0, b % 60 - 30),
+        clips: (list, r) => { r.overflow = !r.overflow; },
+        scrolled: (list, r, a) => { r.scrollTop = a % 60; },
+        moved: (list, r, a) => { r.translateY = a % 160 - 80; },
+        turned: (list, r, a) => { r.rotate = a % 3 * 20; },
+        childScaled: (list, r, a) => { r.kid.scaleY = 1 + a % 8; },
+        opacity: (list, r, a) => { r.opacity = a % 3 / 2; },
+        childOpacity: (list, r, a) => { r.kid.opacity = a % 2; },
+        hidden: (list, r, a) => { a % 2 ? r.hide() : r.show(); },
+        height: (list, r, a) => { r.height = 10 + a % 60; },
+        removed: (list, r) => { r.removeFromParent(); },
+        back: (list, r, a) => { if (!r.getParent()) list.insertBefore(r, list.rows[(list.rows.indexOf(r) + 1) % N].getParent() ? list.rows[(list.rows.indexOf(r) + 1) % N] : null); },
+        coating: (list, r, a) => { r.kid.coating = a % 20; },
+        listMoved: (list, r, a) => { list.top = 40 + a % 60; },
+        listHeight: (list, r, a) => { list.height = H - a % 100; },
+        childInWindow: (list, r, a) => { r.kid.position = a % 4 ? "relative" : "fixed"; },
+        effect: (list, r, a) => { r.backgroundEffect = a % 2 ? new BackgroundEffect({ filter: "invert(1)", spread: a % 40 }) : null; },
+    };
+    var names = Object.keys(changes), log = [];
+
+    function step(n) {
+        if (n == steps) {
+            lists.forEach((list) => list.removeFromParent());
+            next();
+            return;
+        }
+
+        /* A few frames where it's only scrolled, for the rows to be found, between the changes */
+        if (n % 4 == 0) {
+            var name = names[(n / 4) % names.length], r = random(N), a = random(1000), b = random(1000);
+
+            log.push(name + "(" + r + ", " + a + ", " + b + ")");
+            // A row that is turned, or has something scaled, ends the rows : back to what it was
+            lists.forEach((list) => list.rows.forEach((r) => { r.rotate = 0; r.kid.scaleY = 1; }));
+            lists.forEach((list) => changes[name](list, list.rows[r], a, b));
+        }
+        var to = n % 4 == 3 ? random(N * 24) : null;
+        if (to !== null) lists.forEach((list) => { list.scrollTop = to; });
+        else lists.forEach((list) => { list.scrollTop += n % 8 < 4 ? 9 : -9; });
+
+        document.getScreenData();
+        requestAnimationFrame(() => setTimeout(() => {
+            var where = "step " + n + " after " + log.slice(-6).join(" ") + ", at " + lists[0].scrollTop;
+            var screen = document.getScreenData(), stride = screen.width * 4, wide = (W + 20) * RATIO * 4;
+
+            for (var y = 30 * RATIO; y < (60 + H + 40) * RATIO; y++) {
+                var at = y * stride + 20 * RATIO * 4;
+                var one = screen.data.subarray(at, at + W * RATIO * 4), two = screen.data.subarray(at + wide, at + wide + W * RATIO * 4);
+
+                for (var i = 0; i < one.length; i++) {
+                    if (Math.abs(one[i] - two[i]) > 2) {
+                        Assert(false, where + " : " + one[i] + " and " + two[i] + " at " + (i >> 2) + ", " + y);
+                    }
+                }
+            }
+
+            Assert.equal(lists[0].scrollTop, lists[1].scrollTop, where);
+            Assert.equal(lists[0].innerHeight, lists[1].innerHeight, where);
+            lists[0].rows.forEach((r, i) => {
+                var other = lists[1].rows[i];
+
+                // (what doesn't show isn't placed)
+                if (!r.getParent() || !r.visible || r.opacity == 0) return;
+                Assert.equal(r.__top, other.__top, where + " : __top of " + i);
+                if (r.kid.opacity == 0) return;
+                Assert.equal(r.kid.__top, other.kid.__top, where + " : __top of the child of " + i);
+                Assert.equal(JSON.stringify(r.kid.getVisibleRect().top), JSON.stringify(other.kid.getVisibleRect().top), where + " : " + i);
+            });
+            for (var y = 62; y < 340; y += 23) {
+                var one = document.getCanvasAt(100, y), two = document.getCanvasAt(100 + W + 20, y);
+                var index = (c, list) => list.rows.findIndex((r) => r === c || r.kid === c);
+
+                Assert.equal(index(one, lists[0]), index(two, lists[1]), where + " : the canvas at " + y);
+            }
+            step(n + 1);
+        }, 0));
+    }
+
+    setTimeout(() => step(0), 50);
+}, 20000);
+
 Tests.register("Context2D : a fillStyle that isn't one changes nothing", function() {
     var ctx = new Canvas(10, 10).getContext("2d");
     var gradient = ctx.createLinearGradient(0, 0, 10, 0);
