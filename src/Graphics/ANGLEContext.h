@@ -79,6 +79,17 @@ public:
         bool preserve = true;
     };
 
+    // {{{ A device that is lost (Direct3D 12)
+    /*
+        The device ANGLE draws with is lost with the one of the window : what refers to it goes. There must be no
+        context left (Canvas3DContext::DropDevice(), ShaderLayer::DropDevice()), and none is made until
+        DeviceRestored().
+    */
+    static void DropDevice();
+    static void DeviceRestored();
+    static bool IsDropped();
+    // }}}
+
     /* The longest side a context can have : what the GPU draws in, and what Skia has as a texture */
     static int MaxSize();
 

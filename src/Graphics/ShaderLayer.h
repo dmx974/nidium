@@ -9,6 +9,8 @@
 #include <stdint.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "include/core/SkImage.h"
 #include "include/core/SkPoint.h"
@@ -55,11 +57,20 @@ public:
     static std::shared_ptr<ShaderLayer> Create();
     ~ShaderLayer();
 
+    /*
+        The device is lost : what the layers have of it goes. Each one is made again when it's next used, once
+        there is another device, with its shader, its uniforms and its vertices.
+    */
+    static void DropDevice();
+
     /* The fragment shader, in the GLSL of WebGL. The program is kept on error */
     bool setShader(const char *source);
 
     /* Moves a vertex of the grid the canvas is drawn with, see GLState */
     void setVertexDeformation(uint32_t vertex, float x, float y);
+
+    /* What the application gave a uniform : |count| vectors of floats, or of integers. For drop() */
+    void keepUniform(int location, int components, bool integer, const void *values, int count);
 
     /*
         Before any GL_Xxx() call about the program (the one in use) : what it
@@ -117,9 +128,18 @@ public:
                           float windowHeight, SkIPoint *origin,
                           const Backdrop *backdrop = nullptr);
 
-    ShaderLayer() = default;
+    ShaderLayer();
 
 private:
+    /* The context, the grid and the program. Also after drop() */
+    bool start();
+    void drop();
+    /* There is a context */
+    bool ready()
+    {
+        return m_ANGLE || this->start();
+    }
+
     bool link(const char *fragment[], int count);
     /* Updates m_Outsets for a canvas of this size */
     void updateOutsets(int width, int height, float windowWidth, float windowHeight);
@@ -144,6 +164,19 @@ private:
     uint32_t m_Program        = 0;
     uint32_t m_Buffers[2]     = { 0, 0 };
     int m_IndexCount          = 0;
+    /* The one of the application, empty : the canvas is drawn as it is */
+    std::string m_Fragment;
+
+    struct Uniform
+    {
+        int location;
+        int components;
+        bool integer;
+        /* The bits of the floats, or the integers */
+        std::vector<int32_t> values;
+    };
+
+    std::vector<Uniform> m_Values;
     uint64_t m_DrawCount      = 0;
 
     /*

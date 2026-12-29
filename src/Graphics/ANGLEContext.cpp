@@ -12,6 +12,8 @@
 #elif defined(__linux__)
 #include <unistd.h>
 
+#include <algorithm>
+#include <iterator>
 #include <vector>
 #endif
 
@@ -45,6 +47,7 @@
 
 /* Without its header (eglext_angle.h only names its type) */
 extern "C" EGLDeviceEXT EGL_CreateDeviceANGLE(EGLint type, void *device, const EGLAttrib *attributes);
+extern "C" EGLBoolean EGL_ReleaseDeviceANGLE(EGLDeviceEXT device);
 #endif
 
 namespace Nidium {
@@ -53,16 +56,24 @@ namespace Graphics {
 /* The context of ANGLE that is current (they are only used by the main thread) */
 static ANGLEContext *g_Current = nullptr;
 
+/* Made the first time, and again after a device that was lost */
+static EGLDisplay g_Display = EGL_NO_DISPLAY;
+static bool g_Tried         = false;
+static bool g_Dropped       = false;
+/* The ones of the display : ConfigFor() */
+static EGLConfig g_Configs[16];
+static bool g_ConfigTried[16];
+#ifdef _WIN32
+static EGLDeviceEXT g_Device = nullptr;
+#endif
+
 static EGLDisplay Display()
 {
-    static EGLDisplay display = EGL_NO_DISPLAY;
-    static bool tried         = false;
-
-    if (tried) {
-        return display;
+    if (g_Tried || g_Dropped) {
+        return g_Display;
     }
 
-    tried = true;
+    g_Tried = true;
 
 #ifdef NIDIUM_METAL
     /* The device Skia draws with : textures are shared with it */
@@ -88,6 +99,8 @@ static EGLDisplay Display()
         ndm_logf(NDM_LOG_ERROR, "ANGLE", "Can't use the device of Direct3D (EGL error 0x%x)", EGL_GetError());
         return EGL_NO_DISPLAY;
     }
+
+    g_Device = nativeDevice;
 #else
     /* The OpenGL ES of the system, through its EGL, without a window nor a display server */
     const EGLAttrib displayAttributes[] = {
@@ -111,9 +124,42 @@ static EGLDisplay Display()
         return EGL_NO_DISPLAY;
     }
 
-    display = dpy;
+    g_Display = dpy;
 
-    return display;
+    return g_Display;
+}
+
+void ANGLEContext::DropDevice()
+{
+    if (g_Display != EGL_NO_DISPLAY) {
+        EGL_MakeCurrent(g_Display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        EGL_Terminate(g_Display);
+    }
+
+#ifdef _WIN32
+    if (g_Device) {
+        EGL_ReleaseDeviceANGLE(g_Device);
+        g_Device = nullptr;
+    }
+#endif
+
+    std::fill(std::begin(g_Configs), std::end(g_Configs), nullptr);
+    std::fill(std::begin(g_ConfigTried), std::end(g_ConfigTried), false);
+
+    g_Display = EGL_NO_DISPLAY;
+    g_Current = nullptr;
+    g_Tried   = false;
+    g_Dropped = true;
+}
+
+void ANGLEContext::DeviceRestored()
+{
+    g_Dropped = false;
+}
+
+bool ANGLEContext::IsDropped()
+{
+    return g_Dropped;
 }
 
 /*
@@ -126,9 +172,6 @@ static EGLDisplay Display()
 */
 static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &attributes)
 {
-    static EGLConfig configs[16];
-    static bool tried[16];
-
 #ifndef __linux__
     const bool alpha = true;
 #else
@@ -137,11 +180,11 @@ static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &a
     int index = (attributes.depth ? 1 : 0) | (attributes.stencil ? 2 : 0) | (attributes.antialias ? 4 : 0)
                 | (alpha ? 8 : 0);
 
-    if (tried[index]) {
-        return configs[index];
+    if (g_ConfigTried[index]) {
+        return g_Configs[index];
     }
 
-    tried[index] = true;
+    g_ConfigTried[index] = true;
 
     const EGLint depth = attributes.depth ? 24 : 0, stencil = attributes.stencil ? 8 : 0,
                  samples = attributes.antialias ? 4 : 0;
@@ -163,7 +206,7 @@ static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &a
         return nullptr;
     }
 
-    configs[index] = found[0];
+    g_Configs[index] = found[0];
 
     /*
         The one that has what is asked and nothing more. On Linux there can
@@ -190,7 +233,7 @@ static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &a
 
         if (least == -1 || more < least) {
             least          = more;
-            configs[index] = found[i];
+            g_Configs[index] = found[i];
         }
     }
 
@@ -206,12 +249,12 @@ static EGLConfig ConfigFor(EGLDisplay display, const ANGLEContext::Attributes &a
         /* 8 bits per color : the EGL of the system has deeper ones too, and gives them first */
         if (red == 8 && (hasAlpha > 0) == alpha && (hasDepth > 0) == (depth > 0)
             && (hasStencil > 0) == (stencil > 0) && (hasSamples > 1) == (samples > 1)) {
-            configs[index] = found[i];
+            g_Configs[index] = found[i];
             break;
         }
     }
 
-    return configs[index];
+    return g_Configs[index];
 }
 
 bool ANGLEContext::Antialiases()

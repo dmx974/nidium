@@ -25,7 +25,10 @@
 #include <ctype.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
+#include <unordered_set>
+#include <utility>
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -146,32 +149,115 @@ static uint32_t Compile(uint32_t type, const char *sources[], int count)
     return shader;
 }
 
+/* The ones there are */
+static std::unordered_set<ShaderLayer *> g_Layers;
+
+ShaderLayer::ShaderLayer()
+{
+    g_Layers.insert(this);
+}
+
 std::shared_ptr<ShaderLayer> ShaderLayer::Create()
 {
     std::shared_ptr<ShaderLayer> layer = std::make_shared<ShaderLayer>();
 
-    /* Resized by render() */
-    layer->m_ANGLE = ANGLEContext::Create(1, 1, true);
+    return layer->start() ? layer : nullptr;
+}
 
-    if (!layer->m_ANGLE || !layer->m_ANGLE->makeCurrent()) {
-        return nullptr;
+void ShaderLayer::DropDevice()
+{
+    for (ShaderLayer *layer : g_Layers) {
+        layer->drop();
+    }
+}
+
+void ShaderLayer::drop()
+{
+    delete m_ANGLE;
+
+    /* Its image is another one, whatever its content is */
+    m_ANGLE = nullptr;
+    m_Dirty = true;
+    m_DrawCount++;
+
+    m_Program             = 0;
+    m_Buffers[0]          = 0;
+    m_Buffers[1]          = 0;
+    m_ContentTexture      = nullptr;
+    m_BackdropTexture     = 0;
+    m_BackdropFramebuffer = 0;
+    m_BackdropSize[0]     = 0;
+    m_BackdropSize[1]     = 0;
+    m_BackdropUnder       = 0;
+    m_BackdropGiven       = false;
+    m_BackdropSurface     = nullptr;
+#ifdef NIDIUM_GRAPHITE
+    m_Source         = nullptr;
+    m_SourceTexture  = nullptr;
+    m_BackdropShared = nullptr;
+#endif
+}
+
+void ShaderLayer::keepUniform(int location, int components, bool integer, const void *values, int count)
+{
+    const int32_t *from = static_cast<const int32_t *>(values);
+    Uniform *uniform    = nullptr;
+
+    for (Uniform &known : m_Values) {
+        if (known.location == location) {
+            uniform = &known;
+            break;
+        }
     }
 
-    Vertices *grid = CanvasContext::BuildVerticesStripe(SHADER_LAYER_GRID_RESOLUTION);
+    if (!uniform) {
+        m_Values.push_back({ location, components, integer, {} });
+        uniform = &m_Values.back();
+    }
 
-    layer->m_Grid       = grid;
-    layer->m_IndexCount = grid->nindices;
+    uniform->components = components;
+    uniform->integer    = integer;
+
+    /* An array that is given in part keeps the rest */
+    const size_t size = static_cast<size_t>(count) * components;
+
+    if (uniform->values.size() < size) {
+        uniform->values.resize(size);
+    }
+
+    std::copy(from, from + size, uniform->values.begin());
+}
+
+bool ShaderLayer::start()
+{
+    /* Resized by render() */
+    m_ANGLE = ANGLEContext::Create(1, 1, true);
+
+    if (!m_ANGLE || !m_ANGLE->makeCurrent()) {
+        delete m_ANGLE;
+        m_ANGLE = nullptr;
+
+        return false;
+    }
+
+    if (!m_Grid) {
+        m_Grid = CanvasContext::BuildVerticesStripe(SHADER_LAYER_GRID_RESOLUTION);
+    }
+
+    Vertices *grid = m_Grid;
+
+    m_IndexCount = grid->nindices;
 
     /* GLES 2 : 16 bits indices */
     std::vector<uint16_t> indices(grid->indices, grid->indices + grid->nindices);
 
-    GL_GenBuffers(2, layer->m_Buffers);
+    GL_GenBuffers(2, m_Buffers);
 
-    GL_BindBuffer(GL_ARRAY_BUFFER, layer->m_Buffers[0]);
+    GL_BindBuffer(GL_ARRAY_BUFFER, m_Buffers[0]);
     GL_BufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * grid->nvertices, grid->vertices,
                   GL_DYNAMIC_DRAW);
 
-    GL_BindBuffer(GL_ELEMENT_ARRAY_BUFFER, layer->m_Buffers[1]);
+    GL_BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_Buffers[1]);
     GL_BufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(uint16_t) * indices.size(),
                   indices.data(), GL_STATIC_DRAW);
 
@@ -194,15 +280,41 @@ std::shared_ptr<ShaderLayer> ShaderLayer::Create()
     GL_Disable(GL_CULL_FACE);
     GL_ClearColor(0, 0, 0, 0);
 
-    if (!layer->link(&g_PassThroughFragment, 1)) {
-        return nullptr;
+    if (m_Fragment.empty()) {
+        return this->link(&g_PassThroughFragment, 1);
     }
 
-    return layer;
+    /* A device that was lost : the same shader has its uniforms at the same locations */
+    const char *sources[] = { g_FragmentPrologue, m_Fragment.c_str() };
+
+    if (!this->link(sources, 2)) {
+        return false;
+    }
+
+    for (const Uniform &uniform : m_Values) {
+        const GLsizei count   = static_cast<GLsizei>(uniform.values.size() / uniform.components);
+        const GLint *integers = uniform.values.data();
+        const GLfloat *floats = reinterpret_cast<const GLfloat *>(integers);
+
+        switch (uniform.integer ? -uniform.components : uniform.components) {
+            case 1: GL_Uniform1fv(uniform.location, count, floats); break;
+            case 2: GL_Uniform2fv(uniform.location, count, floats); break;
+            case 3: GL_Uniform3fv(uniform.location, count, floats); break;
+            case 4: GL_Uniform4fv(uniform.location, count, floats); break;
+            case -1: GL_Uniform1iv(uniform.location, count, integers); break;
+            case -2: GL_Uniform2iv(uniform.location, count, integers); break;
+            case -3: GL_Uniform3iv(uniform.location, count, integers); break;
+            case -4: GL_Uniform4iv(uniform.location, count, integers); break;
+        }
+    }
+
+    return true;
 }
 
 ShaderLayer::~ShaderLayer()
 {
+    g_Layers.erase(this);
+
     /* Its objects go with the context */
     delete m_ANGLE;
 
@@ -218,7 +330,7 @@ bool ShaderLayer::makeCurrent()
     /* A uniform, the program or a vertex is about to change */
     m_Dirty = true;
 
-    return m_ANGLE && m_ANGLE->makeCurrent();
+    return this->ready() && m_ANGLE->makeCurrent();
 }
 
 bool ShaderLayer::link(const char *fragment[], int count)
@@ -337,7 +449,15 @@ bool ShaderLayer::setShader(const char *source)
 
     const char *sources[] = { g_FragmentPrologue, text.c_str() };
 
-    return this->link(sources, 2);
+    if (!this->link(sources, 2)) {
+        return false;
+    }
+
+    m_Fragment = std::move(text);
+    /* The uniforms of the one before */
+    m_Values.clear();
+
+    return true;
 }
 
 void ShaderLayer::setVertexDeformation(uint32_t vertex, float x, float y)
@@ -452,6 +572,11 @@ bool ShaderLayer::pending(SkSurface *content, float padding, float windowWidth,
                           float windowHeight, const Backdrop *backdrop)
 {
     SkIPoint origin;
+
+    if (!this->ready()) {
+        return false;
+    }
+
 #ifdef NIDIUM_GRAPHITE
     if (content && !this->hasSource(content)) {
         /* render() makes it */
@@ -487,6 +612,10 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
                                    float windowWidth, float windowHeight,
                                    SkIPoint *origin, const Backdrop *backdrop)
 {
+    if (!this->ready()) {
+        return nullptr;
+    }
+
     SkiaGPU *gr = SkiaContext::GetGrContext();
 #ifdef NIDIUM_GRAPHITE
     /* Graphite doesn't give the texture of its surfaces : the canvas is copied in one ANGLE has */

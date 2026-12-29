@@ -402,6 +402,8 @@ public:
     /* WEBGL_lose_context : see Canvas3DContext */
     void contextLostEventFired(bool prevented) override;
     bool restoreLostContext() override;
+    void deviceLost() override;
+    void deviceRestored() override;
 
     /* An error of the binding : getError() gives it before the ones of OpenGL */
     void generateError(GLenum error, const char *message);
@@ -610,6 +612,8 @@ private:
     bool m_Restorable         = false;
     /* restoreContext() was called, the canvas will restore it */
     bool m_Restoring          = false;
+    /* Lost with the device : nobody has to call restoreContext() */
+    bool m_LostWithDevice     = false;
     bool m_FromLostExtension  = false;
     std::vector<GLenum> m_Errors;
     /* NIDIUM_WEBGL_DEBUG : the method that runs, and the last thing ANGLE said */

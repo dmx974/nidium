@@ -660,6 +660,26 @@ void WebGLContext::loseContext(v8::Isolate *cx)
 void WebGLContext::contextLostEventFired(bool prevented)
 {
     m_Restorable = m_Lost && prevented;
+
+    /* The device can be there again already */
+    this->deviceRestored();
+}
+
+void WebGLContext::deviceLost()
+{
+    if (!m_Lost) {
+        this->loseContext(nullptr);
+        m_LostWithDevice = true;
+    }
+
+    Graphics::Canvas3DContext::deviceLost();
+}
+
+void WebGLContext::deviceRestored()
+{
+    if (m_LostWithDevice && m_Restorable && !Graphics::ANGLEContext::IsDropped()) {
+        this->restoreContext(nullptr);
+    }
 }
 
 void WebGLContext::restoreContext(v8::Isolate *cx)
@@ -691,11 +711,20 @@ void WebGLContext::restoreContext(v8::Isolate *cx)
 
 bool WebGLContext::restoreLostContext()
 {
+    if (m_Lost && Graphics::ANGLEContext::IsDropped()) {
+        /* The device was lost since it was asked : once there is another one */
+        m_LostWithDevice = true;
+        m_Restoring      = false;
+
+        return false;
+    }
+
     if (!m_Lost || !this->recreateContext()) {
         return false;
     }
 
     m_Lost                   = false;
+    m_LostWithDevice         = false;
     m_LostErrorGiven         = false;
     m_Restorable             = false;
     m_Restoring              = false;

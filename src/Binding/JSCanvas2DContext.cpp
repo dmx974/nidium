@@ -52,10 +52,23 @@
             (RET) = GL_##X;                       \
         }                                         \
     } while (false)
+/* The only one of the context : its name changes when a device that was lost is replaced */
+#define PROGRAM_ID (m_Layer ? m_Layer->program() : 0)
+/* For a device that is lost */
+#define PROGRAM_KEEP(LOCATION, COMPONENTS, INTEGER, VALUES, COUNT)                          \
+    do {                                                                                    \
+        if (m_Layer) {                                                                      \
+            m_Layer->keepUniform(LOCATION, COMPONENTS, INTEGER, VALUES, COUNT);             \
+        }                                                                                   \
+    } while (false)
 #define PROGRAM_MAPPED_NAME(NAME) std::string(NAME)
 #define PROGRAM_ORIGINAL_NAME(NAME) std::string(NAME)
 #else
 /* A program of the main OpenGL context, with the names the translator gave */
+#define PROGRAM_ID m_Program
+#define PROGRAM_KEEP(LOCATION, COMPONENTS, INTEGER, VALUES, COUNT) \
+    do {                                                           \
+    } while (false)
 #define PROGRAM_GL(X)                           \
     do {                                        \
         AutoGLProgram autoProg(m_Program);      \
@@ -152,7 +165,7 @@ bool JSCanvasGLProgram::JS_getUniformLocation(v8::Isolate *cx, JSCallArgs &args)
     JSAutoByteString clocation(cx, location);
     ret = -1;
     PROGRAM_GL_RET(
-        GetUniformLocation(m_Program, PROGRAM_MAPPED_NAME(clocation.ptr()).c_str()), ret);
+        GetUniformLocation(PROGRAM_ID, PROGRAM_MAPPED_NAME(clocation.ptr()).c_str()), ret);
 
     args.rval().setInt32(ret);
 
@@ -164,7 +177,7 @@ bool JSCanvasGLProgram::JS_getActiveUniforms(v8::Isolate *cx, JSCallArgs &args)
     NIDIUM_LOG_2D_CALL();
     int nactives = 0;
 
-    PROGRAM_GL(GetProgramiv(m_Program, GL_ACTIVE_UNIFORMS, &nactives));
+    PROGRAM_GL(GetProgramiv(PROGRAM_ID, GL_ACTIVE_UNIFORMS, &nactives));
 
     v8::Local<v8::Object> arr = JSUtils::NewArray(cx, nactives);
     args.rval().setObjectOrNull(arr);
@@ -177,10 +190,10 @@ bool JSCanvasGLProgram::JS_getActiveUniforms(v8::Isolate *cx, JSCallArgs &args)
 
         int location = -1;
 
-        PROGRAM_GL(GetActiveUniform(m_Program, i, sizeof(name) - 1, &length, &size, &type,
+        PROGRAM_GL(GetActiveUniform(PROGRAM_ID, i, sizeof(name) - 1, &length, &size, &type,
                                     name));
         name[length] = '\0';
-        PROGRAM_GL_RET(GetUniformLocation(m_Program, name), location);
+        PROGRAM_GL_RET(GetUniformLocation(PROGRAM_ID, name), location);
 
         // |name| is the one of the translated shader
         std::string original = PROGRAM_ORIGINAL_NAME(name);
@@ -211,6 +224,7 @@ bool JSCanvasGLProgram::JS_uniform1i(v8::Isolate *cx, JSCallArgs &args)
     }
 
     PROGRAM_GL(Uniform1i(location, val));
+    PROGRAM_KEEP(location, 1, true, &val, 1);
 
     return true;
 }
@@ -229,7 +243,10 @@ bool JSCanvasGLProgram::JS_uniform1f(v8::Isolate *cx, JSCallArgs &args)
         return true;
     }
 
-    PROGRAM_GL(Uniform1f(location, (float)val));
+    float single = static_cast<float>(val);
+
+    PROGRAM_GL(Uniform1f(location, single));
+    PROGRAM_KEEP(location, 1, false, &single, 1);
 
     return true;
 }
@@ -258,6 +275,12 @@ bool JSCanvasGLProgram::uniformXf(v8::Isolate *cx, JSCallArgs &args, int nb, boo
         case -2: PROGRAM_GL(Uniform2i(location, i[0], i[1])); break;
         case -3: PROGRAM_GL(Uniform3i(location, i[0], i[1], i[2])); break;
         case -4: PROGRAM_GL(Uniform4i(location, i[0], i[1], i[2], i[3])); break;
+    }
+
+    if (integer) {
+        PROGRAM_KEEP(location, nb, true, i, 1);
+    } else {
+        PROGRAM_KEEP(location, nb, false, f, 1);
     }
 
     return true;
@@ -340,6 +363,8 @@ bool JSCanvasGLProgram::uniformXiv(v8::Isolate *cx, JSCallArgs &args, int nb)
             break;
     }
 
+    PROGRAM_KEEP(location, nb, true, carray, length / nb);
+
     return true;
 }
 
@@ -389,6 +414,8 @@ bool JSCanvasGLProgram::uniformXfv(v8::Isolate *cx, JSCallArgs &args, int nb)
             PROGRAM_GL(Uniform4fv(location, length / 4, carray));
             break;
     }
+
+    PROGRAM_KEEP(location, nb, false, carray, length / nb);
 
     return true;
 }

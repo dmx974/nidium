@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <unordered_set>
+
 #include "SystemInterface.h"
 #include "Core/Utils.h"
 
@@ -83,9 +85,17 @@ static void ClampDrawingBuffer(int *width, int *height)
     *height = h;
 }
 
+#ifdef NIDIUM_WEBGL_ANGLE
+/* The ones there are */
+static std::unordered_set<Canvas3DContext *> g_Contexts;
+#endif
+
 Canvas3DContext::~Canvas3DContext()
 {
     this->cleanUp();
+#ifdef NIDIUM_WEBGL_ANGLE
+    g_Contexts.erase(this);
+#endif
 
 #ifdef NIDIUM_WEBGL_ANGLE
     delete m_ANGLE;
@@ -120,6 +130,8 @@ Canvas3DContext::Canvas3DContext(CanvasHandler *handler,
         m_Attributes.antialias = false;
         m_Samples              = 0;
     }
+
+    g_Contexts.insert(this);
 #endif
 
     memset(&m_CachedPixels, 0, sizeof(m_CachedPixels));
@@ -225,6 +237,8 @@ void Canvas3DContext::flush()
 sk_sp<SkImage> Canvas3DContext::composeImage(Composed *info)
 {
     if (!m_ANGLE) {
+        /* Its device was lost, or it could not be made */
+        info->empty = true;
         return nullptr;
     }
 
@@ -345,6 +359,28 @@ uint8_t *Canvas3DContext::getPixels()
     return m_CachedPixels.pixels;
 }
 
+void Canvas3DContext::DropDevice()
+{
+    for (Canvas3DContext *context : g_Contexts) {
+        context->deviceLost();
+    }
+}
+
+void Canvas3DContext::DeviceRestored()
+{
+    for (Canvas3DContext *context : g_Contexts) {
+        context->deviceRestored();
+    }
+}
+
+void Canvas3DContext::deviceLost()
+{
+    delete m_ANGLE;
+    m_ANGLE = nullptr;
+    m_Drawn = false;
+    m_ContentVersion++;
+}
+
 /*
     The framebuffer of the context (0) is its surface : 4 samples per pixel
     resolved in an IOSurface, with a depth and a stencil buffer. A surface
@@ -439,6 +475,11 @@ void Canvas3DContext::resetDrawingBuffer()
 bool Canvas3DContext::createFBO(int width, int height)
 {
     bool created = !m_ANGLE;
+
+    if (!m_ANGLE && ANGLEContext::IsDropped()) {
+        /* A canvas that is resized meanwhile : restoreLostContext() makes one of its size */
+        return false;
+    }
 
     if (!m_ANGLE) {
         ANGLEContext::Attributes attributes;

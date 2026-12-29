@@ -222,8 +222,25 @@ public:
         return false;
     }
 
+#ifdef NIDIUM_WEBGL_ANGLE
+    // {{{ A device that is lost (Direct3D 12)
+    /*
+        The contexts of every canvas are lost, as WEBGL_lose_context loses one : what they have of the device goes,
+        at once. The ones whose webglcontextlost event was prevented are restored by themselves after
+        DeviceRestored(). The events are messages : no JS runs in these two.
+    */
+    static void DropDevice();
+    static void DeviceRestored();
+    // }}}
+#endif
+
 protected:
 #ifdef NIDIUM_WEBGL_ANGLE
+    virtual void deviceLost();
+    virtual void deviceRestored()
+    {
+    }
+
     /* Another context of OpenGL, as a new one : nothing is left of the state nor of the objects */
     bool recreateContext();
 #endif
