@@ -542,19 +542,30 @@ void NL_timer_clearbyid(nl_global *nl_ctx, uint64_t identifier, int force)
 static void timers_destroy(nl_timers *timers, int unprotected_only)
 {
     nl_timer_t *cur, *next;
-    size_t i = 0;
+    size_t i;
+    int destroyed;
 
-    while (i < timers->heap_len) {
-        cur = timers->heap[i];
+    /*
+        The last timer of the heap takes the place of the one that is
+        destroyed, or the one of a timer before it, which was seen already :
+        until a pass finds nothing to destroy (two or three are enough)
+    */
+    do {
+        destroyed = 0;
+        i         = 0;
 
-        if (unprotected_only && (cur->flags & NL_TIMER_IS_PROTECTED)) {
-            i++;
-            continue;
+        while (i < timers->heap_len) {
+            cur = timers->heap[i];
+
+            if (unprotected_only && (cur->flags & NL_TIMER_IS_PROTECTED)) {
+                i++;
+                continue;
+            }
+
+            nl_timer_destroy(timers, cur);
+            destroyed = 1;
         }
-
-        /* Another timer takes its place in the heap */
-        nl_timer_destroy(timers, cur);
-    }
+    } while (destroyed);
 
     for (cur = timers->pending; cur != NULL; cur = next) {
         next = cur->next;
@@ -563,7 +574,15 @@ static void timers_destroy(nl_timers *timers, int unprotected_only)
             continue;
         }
 
+        if (cur->executing) {
+            /* Destroyed once its callback returned */
+            cur->flags |= NL_TIMER_IS_CLEARED;
+            continue;
+        }
+
         nl_timer_destroy(timers, cur);
+        /* Its clear function could destroy the next one */
+        next = timers->pending;
     }
 
     del_async_all(timers);

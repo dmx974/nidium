@@ -622,3 +622,49 @@ TEST(TimersNg, ClearByIdIndex)
     NL_destroy(g_net);
 }
 // }}}
+
+// {{{ NL_timers_destroy_unprotected()
+static int count_deleted(void *param)
+{
+    (*static_cast<int *>(param))++;
+
+    return 0;
+}
+
+/*
+    The ones that aren't protected all go, whatever their order in the heap :
+    each removal changes it, and one could take a place that was seen already
+*/
+TEST(TimersNg, DestroyUnprotected)
+{
+    std::mt19937 gen(1);
+
+    for (int round = 0; round < 300; round++) {
+        nl_global *g_net = NL_init();
+        int deleted = 0, unprotected = 0;
+        const int count = 2 + round % 40;
+
+        for (int i = 0; i < count; i++) {
+            nl_timer_t *timer = NL_timer_create(g_net, 1000 + gen() % 5000,
+                                                never_called, &deleted);
+
+            NL_timer_setclearfunc(timer, count_deleted);
+
+            if (gen() % 3) {
+                NL_timer_unprotect(timer);
+                unprotected++;
+            }
+        }
+
+        NL_timers_destroy_unprotected(g_net);
+
+        ASSERT_EQ(deleted, unprotected) << "round " << round;
+        ASSERT_EQ(g_net->timersng.heap_len, (size_t)(count - unprotected));
+
+        NL_timers_destroy_all(g_net);
+        ASSERT_EQ(deleted, count);
+
+        NL_destroy(g_net);
+    }
+}
+// }}}
