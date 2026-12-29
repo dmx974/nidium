@@ -750,6 +750,11 @@ Other tools:
   are about how `display.js` works) and `run.sh targets`: `NIDIUM_DISPLAY=stylo tests/dom/run.sh display`.
   A canvas and its context are two JS objects: the context traces its canvas, and each one tells the other when
   it's destroyed (`CanvasHandler::detachContext()`), `CanvasContext::getHandler()` can be null.
+  A canvas that clips and has 32 children or more in a column only looks at the rows near what is seen (since
+  2026-12-29, `CanvasHandler::findRows()`: 10 000 rows that scroll take 0.04 ms a frame, 3 to 4 before). So whatever
+  changes how far a canvas draws out of its box, or whether it shows, outside of the layout calls `inkChanged()`, and
+  a place is read with `getComputedAbsoluteLeft()` and `Top()`, never `p_Left` nor `p_Top`: a row no frame went to
+  has its old ones.
   The surface of a canvas has the size of its layout, in pixels of the display, unless it was given its own
   (`canvas.setSurfaceSize()`, `CanvasHandler::hasSurfaceSize()`, before its context is made): the layout then
   leaves it alone, the frame stretches it to the canvas (`Context::frame()`, and `getComposedSize()` for the ones
