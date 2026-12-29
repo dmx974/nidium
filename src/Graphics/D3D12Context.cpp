@@ -13,6 +13,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <utility>
 #include <vector>
 
@@ -45,8 +46,25 @@ static const UINT kBuffers = 3;
 static const int kMaxPieces = 32;
 static const UINT kChainFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
+/* The device doesn't answer anymore */
+static std::atomic<bool> g_Lost{ false };
+
+static bool IsRemoval(HRESULT error)
+{
+    return error == DXGI_ERROR_DEVICE_REMOVED || error == DXGI_ERROR_DEVICE_RESET || error == DXGI_ERROR_DEVICE_HUNG;
+}
+
 static void LogError(const char *what, HRESULT error)
 {
+    if (IsRemoval(error)) {
+        D3D12Context::Lost();
+    }
+
+    if (g_Lost.load(std::memory_order_relaxed)) {
+        /* Everything fails then, for the same reason : told once */
+        return;
+    }
+
     ndm_logf(NDM_LOG_ERROR, "D3D12Context", "%s (0x%08lx)", what, static_cast<unsigned long>(error));
 }
 
@@ -65,6 +83,14 @@ struct Devices
     HANDLE shared       = nullptr;
     uint64_t submission = 0;
     HANDLE reached      = nullptr;
+    /*
+        Signaled by the device only when it's lost, what waits for it, and what is called then. (Not |fence| : what
+        waits for one that is shared is also woken up when another device closes it)
+    */
+    ComPtr<ID3D12Fence> life;
+    HANDLE removed = nullptr;
+    HANDLE watch   = nullptr;
+    static void Removed();
     /* What commands that were sent use, until they are done */
     std::vector<std::pair<uint64_t, ComPtr<IUnknown>>> used;
 
@@ -104,6 +130,7 @@ struct Devices
 
         ResetEvent(reached);
 
+        /* (a device that is lost meanwhile signals it) */
         if (SUCCEEDED(fence->SetEventOnCompletion(value, reached))) {
             WaitForSingleObject(reached, 1000);
         }
@@ -120,6 +147,13 @@ static Devices &Get()
     static Devices *devices = new Devices();
 
     return *devices;
+}
+
+void Devices::Removed()
+{
+    if (Get().life->GetCompletedValue() == UINT64_MAX) {
+        D3D12Context::Lost();
+    }
 }
 
 bool Devices::start(WGPUDevice dawn)
@@ -144,6 +178,16 @@ bool Devices::start(WGPUDevice dawn)
         LogError("No fence", result);
         fence.Reset();
         return false;
+    }
+
+    /* A device that is lost signals all its fences with this value */
+    removed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+    if (!removed || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&life)))
+        || FAILED(life->SetEventOnCompletion(UINT64_MAX, removed))
+        || !RegisterWaitForSingleObject(&watch, removed, [](void *, BOOLEAN) { Devices::Removed(); }, nullptr,
+                                        INFINITE, WT_EXECUTEONLYONCE)) {
+        ndm_log(NDM_LOG_ERROR, "D3D12Context", "A device that is lost will only be seen when something is drawn");
     }
 
     return true;
@@ -210,6 +254,23 @@ bool Devices::start11()
     context11->Wait(fence11.Get(), submission);
 
     return true;
+}
+
+bool D3D12Context::IsLost()
+{
+    return g_Lost.load(std::memory_order_relaxed);
+}
+
+void D3D12Context::Lost()
+{
+    if (g_Lost.exchange(true)) {
+        return;
+    }
+
+    /* (the device is only replaced by the main thread once nothing says it's lost anymore) */
+    const HRESULT reason = Get().device ? Get().device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED;
+
+    ndm_logf(NDM_LOG_ERROR, "D3D12Context", "The device is lost (0x%08lx)", static_cast<unsigned long>(reason));
 }
 
 ID3D11Device *D3D12Context::Device()
@@ -294,6 +355,17 @@ uint64_t D3D12Context::LastSubmission()
 bool D3D12Context::IsDone(uint64_t submission)
 {
     return !Get().fence || Get().fence->GetCompletedValue() >= submission;
+}
+
+bool D3D12Context::WaitUntilDone()
+{
+    const uint64_t submission = Get().submission;
+
+    while (!IsLost() && !IsDone(submission)) {
+        Get().waitUntilDone(submission);
+    }
+
+    return !IsLost();
 }
 
 bool D3D12Context::WaitFor(void *handle, uint64_t value)
@@ -445,7 +517,8 @@ sk_sp<SkiaGPU> D3D12Context::createGrContext(const GrContextOptions &)
     options.adapterLUID = description.AdapterLuid;
 
     std::unique_ptr<DawnDevice> dawn
-        = DawnDevice::Create(WGPUBackendType_D3D12, found ? reinterpret_cast<WGPUChainedStruct *>(&options) : nullptr);
+        = DawnDevice::Create(WGPUBackendType_D3D12, found ? reinterpret_cast<WGPUChainedStruct *>(&options) : nullptr,
+                             D3D12Context::Lost);
 
     if (!dawn || !Get().start(dawn->device())) {
         return nullptr;
@@ -575,7 +648,7 @@ sk_sp<SkSurface> D3D12Context::nextSurface(SkiaGPU *gr, SkRegion *dirty)
 {
     Devices &devices = Get();
 
-    if (!gr || !devices.device) {
+    if (!gr || !devices.device || IsLost()) {
         return nullptr;
     }
 
@@ -773,7 +846,7 @@ void D3D12Context::present(SkiaGPU *gr)
 {
     Window *window = m_Window.get();
 
-    if (!m_Surface || m_Presented || !gr) {
+    if (!m_Surface || m_Presented || !gr || IsLost()) {
         return;
     }
 
@@ -832,7 +905,7 @@ void D3D12Context::present(SkiaGPU *gr)
 
 bool D3D12Context::readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height)
 {
-    if (!m_Surface || !gr || width <= 0 || height <= 0) {
+    if (!m_Surface || !gr || width <= 0 || height <= 0 || IsLost()) {
         return false;
     }
 

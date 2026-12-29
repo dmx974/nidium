@@ -76,6 +76,15 @@ public:
     virtual bool readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height) = 0;
 
     /*
+        The device was lost (its driver was updated or crashed, its GPU was
+        removed) : nothing is drawn nor read with it anymore. Any thread.
+    */
+    virtual bool isLost() const
+    {
+        return false;
+    }
+
+    /*
         For the tests : the device is lost, as when its driver is updated or
         crashes. Only the one of this process. False when it can't be.
     */

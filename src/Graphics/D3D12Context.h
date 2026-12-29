@@ -60,9 +60,23 @@ public:
         takes them too.
     */
     bool loseDevice() override;
+    bool isLost() const override
+    {
+        return IsLost();
+    }
 
     /* The alpha of what is drawn is the one of the window. From the next image on */
     void setTransparent(bool transparent);
+
+    // {{{ A device that is lost
+    /*
+        Direct3D tells it by a fence, that a device that goes signals : at once, also while nothing is drawn, and
+        nothing has to be asked. Whoever finds it otherwise (an error of Direct3D, Dawn) says so too, the first one
+        only writes it on the log. These two are for any thread.
+    */
+    static bool IsLost();
+    static void Lost();
+    // }}}
 
     // {{{ The device of what isn't Skia
     /* A device of Direct3D 11 on the GPU of Skia, made the first time. Null when there is none */
@@ -86,6 +100,8 @@ public:
     /* What the fence reaches once the GPU did everything Skia sent until now */
     static uint64_t LastSubmission();
     static bool IsDone(uint64_t submission);
+    /* The processor waits for it : false when the device was lost, before or meanwhile */
+    static bool WaitUntilDone();
 
     /*
         What Skia sends from now on is executed once |fence|, a HANDLE of the one of another device, has reached

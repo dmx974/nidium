@@ -358,6 +358,14 @@ bool GraphiteContext::submit(bool wait)
     }
 
     std::unique_ptr<graphite::Recording> recording = m_Recorder->snap();
+
+#ifdef NIDIUM_D3D12
+    if (D3D12Context::IsLost()) {
+        /* What was drawn goes nowhere */
+        return false;
+    }
+#endif
+
     bool ok = recording != nullptr;
 
     if (recording) {
@@ -476,7 +484,10 @@ static bool Read(SkiaGPU *gpu, const Source *source, const SkImageInfo &info, vo
     struct Answer
     {
         std::unique_ptr<const SkImage::AsyncReadResult> pixels;
-    } answer;
+        bool given = false;
+    };
+    /* Also kept by the callback, which can come after nobody waits for it anymore (a device that is lost) */
+    auto answer = std::make_shared<Answer>();
     SkIRect area = SkIRect::MakeXYWH(x, y, info.width(), info.height());
 
     if (!gpu || !area.intersect(SkIRect::MakeWH(source->width(), source->height()))) {
@@ -491,22 +502,37 @@ static bool Read(SkiaGPU *gpu, const Source *source, const SkImageInfo &info, vo
     gpu->context()->asyncRescaleAndReadPixels(
         source, info.makeDimensions(area.size()), area, SkImage::RescaleGamma::kSrc, SkImage::RescaleMode::kNearest,
         [](SkImage::ReadPixelsContext arg, std::unique_ptr<const SkImage::AsyncReadResult> result) {
-            static_cast<Answer *>(arg)->pixels = std::move(result);
-        },
-        &answer);
-    gpu->context()->submit(graphite::SyncToCpu::kYes);
+            std::unique_ptr<std::shared_ptr<Answer>> answer(static_cast<std::shared_ptr<Answer> *>(arg));
 
-    if (!answer.pixels) {
+            (*answer)->pixels = std::move(result);
+            (*answer)->given  = true;
+        },
+        new std::shared_ptr<Answer>(answer));
+#ifdef NIDIUM_D3D12
+    /* Not by Skia, which waits without end for the pixels of a device that was lost */
+    gpu->context()->submit(graphite::SyncToCpu::kNo);
+    D3D12Context::Submitted();
+
+    while (!answer->given && D3D12Context::WaitUntilDone()) {
+        /* The GPU is done : Dawn has the pixels at once */
+        wgpuInstanceProcessEvents(gpu->dawn()->instance());
+        gpu->context()->checkAsyncWorkCompletion();
+    }
+#else
+    gpu->context()->submit(graphite::SyncToCpu::kYes);
+#endif
+
+    if (!answer->pixels) {
         return false;
     }
 
     const size_t row    = static_cast<size_t>(area.width()) * info.bytesPerPixel();
-    const uint8_t *from = static_cast<const uint8_t *>(answer.pixels->data(0));
+    const uint8_t *from = static_cast<const uint8_t *>(answer->pixels->data(0));
     uint8_t *to         = static_cast<uint8_t *>(pixels) + static_cast<size_t>(area.top() - y) * rowBytes
                   + static_cast<size_t>(area.left() - x) * info.bytesPerPixel();
 
     for (int i = 0; i < area.height(); i++) {
-        memcpy(to + i * rowBytes, from + i * answer.pixels->rowBytes(0), row);
+        memcpy(to + i * rowBytes, from + i * answer->pixels->rowBytes(0), row);
     }
 
     return true;

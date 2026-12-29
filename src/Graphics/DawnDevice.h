@@ -25,9 +25,11 @@ class DawnDevice
 public:
     /*
         Null when there is no GPU for |backend|, or when it lacks something Graphite can't do without. |options| :
-        what goes with the request of the adapter (on Windows, the Direct3D device to draw with)
+        what goes with the request of the adapter (on Windows, the Direct3D device to draw with). |lost| is called,
+        by any thread, when Dawn finds that the device is lost, which is then its to tell.
     */
-    static std::unique_ptr<DawnDevice> Create(WGPUBackendType backend, WGPUChainedStruct *options = nullptr);
+    static std::unique_ptr<DawnDevice> Create(WGPUBackendType backend, WGPUChainedStruct *options = nullptr,
+                                              void (*lost)() = nullptr);
     ~DawnDevice();
 
     DawnDevice(const DawnDevice &) = delete;

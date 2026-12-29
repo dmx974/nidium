@@ -65,7 +65,8 @@ static bool Wait(WGPUInstance instance, WGPUFuture future)
     return wgpuInstanceWaitAny(instance, 1, &info, UINT64_MAX) == WGPUWaitStatus_Success;
 }
 
-std::unique_ptr<DawnDevice> DawnDevice::Create(WGPUBackendType backend, WGPUChainedStruct *chain)
+std::unique_ptr<DawnDevice> DawnDevice::Create(WGPUBackendType backend, WGPUChainedStruct *chain,
+                                               void (*lost)())
 {
     std::unique_ptr<DawnDevice> self(new DawnDevice());
 
@@ -134,9 +135,16 @@ std::unique_ptr<DawnDevice> DawnDevice::Create(WGPUBackendType backend, WGPUChai
               Log("Error", message);
           };
     descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+    descriptor.deviceLostCallbackInfo.userdata1 = reinterpret_cast<void *>(lost);
     descriptor.deviceLostCallbackInfo.callback
-        = [](WGPUDevice const *, WGPUDeviceLostReason reason, WGPUStringView message, void *, void *) {
-              if (reason != WGPUDeviceLostReason_Destroyed && reason != WGPUDeviceLostReason_CallbackCancelled) {
+        = [](WGPUDevice const *, WGPUDeviceLostReason reason, WGPUStringView message, void *tell, void *) {
+              if (reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled) {
+                  return;
+              }
+
+              if (tell) {
+                  reinterpret_cast<void (*)()>(tell)();
+              } else {
                   Log("The device is lost", message);
               }
           };
