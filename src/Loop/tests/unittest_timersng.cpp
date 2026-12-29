@@ -668,3 +668,129 @@ TEST(TimersNg, DestroyUnprotected)
     }
 }
 // }}}
+
+// {{{ NL_async()
+struct async_state {
+    nl_global *net;
+    std::vector<int> calls;
+    int cleared;
+    int left;
+};
+
+struct async_arg {
+    struct async_state *st;
+    int id;
+};
+
+static int async_cb(void *param)
+{
+    struct async_arg *a = (struct async_arg *)param;
+
+    a->st->calls.push_back(a->id);
+
+    return 0;
+}
+
+static int async_cleared(void *param)
+{
+    ((struct async_arg *)param)->st->cleared++;
+
+    return 0;
+}
+
+/* 4 is made by 1 : after the ones that wait already */
+static int async_makes_another(void *param)
+{
+    struct async_arg *a = (struct async_arg *)param;
+
+    async_cb(param);
+    NL_async(a->st->net, async_cb, a + 3);
+
+    return 0;
+}
+
+TEST(TimersNg, AsyncOrder)
+{
+    struct async_state st = { NL_init(), {}, 0, 0 };
+    struct async_arg args[4];
+
+    for (int i = 0; i < 4; i++) {
+        args[i] = { &st, i + 1 };
+    }
+
+    NL_async(st.net, async_makes_another, &args[0]);
+    NL_async(st.net, async_cb, &args[1]);
+    NL_async(st.net, async_cb, &args[2]);
+
+    nl_timers_process(st.net);
+    nl_timers_process(st.net);
+
+    EXPECT_EQ(st.calls, (std::vector<int>{ 1, 2, 3, 4 }));
+
+    NL_destroy(st.net);
+}
+
+static int async_again(void *param)
+{
+    struct async_state *st = (struct async_state *)param;
+
+    if (--st->left > 0) {
+        NL_async(st->net, async_again, st);
+    } else {
+        NL_loop_stop();
+    }
+
+    return 0;
+}
+
+/* The loop doesn't wait for an event nor for a timer while one is to run */
+TEST(TimersNg, AsyncDoesNotWait)
+{
+    struct async_state st = { NL_init(), {}, 0, 100 };
+
+    NL_timer_create(st.net, 5000, never_called, NULL);
+    NL_async(st.net, async_again, &st);
+
+    EXPECT_EQ(NL_loop_step(st.net, 0), 0);
+
+    uint64_t start = test_now_ns();
+
+    nl_running = 1;
+    NL_loop_run(st.net);
+    nl_running = 1;
+
+    EXPECT_EQ(st.left, 0);
+    EXPECT_LT((test_now_ns() - start) / 1000000, 2000u);
+
+    NL_destroy(st.net);
+}
+
+static int async_destroys(void *param)
+{
+    async_cb(param);
+    NL_timers_destroy_unprotected(((struct async_arg *)param)->st->net);
+
+    return 0;
+}
+
+/* What JS asked is dropped when its engine goes, also from one of them */
+TEST(TimersNg, AsyncDestroyed)
+{
+    struct async_state st = { NL_init(), {}, 0, 0 };
+    struct async_arg args[3];
+
+    for (int i = 0; i < 3; i++) {
+        args[i] = { &st, i + 1 };
+        NL_async_setclearfunc(
+            NL_async(st.net, i ? async_cb : async_destroys, &args[i]),
+            async_cleared);
+    }
+
+    nl_timers_process(st.net);
+
+    EXPECT_EQ(st.calls, (std::vector<int>{ 1 }));
+    EXPECT_EQ(st.cleared, 3);
+
+    NL_destroy(st.net);
+}
+// }}}

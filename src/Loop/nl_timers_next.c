@@ -47,6 +47,7 @@ struct _nl_timer_async_t {
     NL_timer_callback_t clearfunc;
 
     void *arg;
+    uint64_t identifier;
     struct _nl_timer_async_t *next;
 };
 
@@ -435,6 +436,11 @@ int64_t nl_timers_process_ns(nl_global *nl_ctx)
         pending_flush(timers);
     }
 
+    /* Made by the ones that just ran */
+    if (timers->head_async != NULL) {
+        return 0;
+    }
+
     if (timers->heap_len == 0) {
         return (int64_t)NL_TIMER_RESOLUTION * 1000000;
     }
@@ -480,26 +486,41 @@ void NL_async_setclearfunc(nl_timer_async_t *async, NL_timer_callback_t cb)
     async->clearfunc = cb;
 }
 
+/* The next one, taken out of the list, unless it was made after |last| */
+static nl_timer_async_t *async_shift(nl_timers *timers, uint64_t last)
+{
+    nl_timer_async_t *async = timers->head_async;
+
+    if (async == NULL || async->identifier > last) {
+        return NULL;
+    }
+
+    timers->head_async = async->next;
+
+    if (timers->head_async == NULL) {
+        timers->tail_async = NULL;
+    }
+
+    return async;
+}
+
+/*
+    The ones that wait now : the ones they make are for the next call. They
+    stay in the list until they run, one of them can end the engine all of
+    them call (NL_timers_destroy_unprotected()).
+*/
 static void process_async(nl_timers *timers)
 {
-    nl_timer_async_t *cur = timers->head_async;
+    const uint64_t last = timers->last_async;
+    nl_timer_async_t *cur;
 
-    /*
-        Don't put this after the loop in the
-        case new async are created within the loop
-    */
-    timers->head_async = NULL;
-
-    while (cur != NULL) {
-        nl_timer_async_t *ctmp = cur->next;
-
+    while ((cur = async_shift(timers, last)) != NULL) {
         cur->callback(cur->arg);
         if (cur->clearfunc) {
             cur->clearfunc(cur->arg);
         }
 
         free(cur);
-        cur = ctmp;
     }
 }
 
@@ -617,18 +638,14 @@ void NL_timers_destroy_all(nl_global *nl_ctx)
 
 static void del_async_all(nl_timers *timers)
 {
-    nl_timer_async_t *async = timers->head_async;
+    const uint64_t last = timers->last_async;
+    nl_timer_async_t *async;
 
-    timers->head_async = NULL;
-
-    while (async != NULL) {
-        nl_timer_async_t *tmp = async->next;
+    while ((async = async_shift(timers, last)) != NULL) {
         if (async->clearfunc) {
             async->clearfunc(async->arg);
         }
         free(async);
-
-        async = tmp;
     }
 }
 
@@ -672,12 +689,19 @@ nl_timer_async_t *NL_async(nl_global *nl_ctx, NL_timer_callback_t cb,
         = (nl_timer_async_t *)malloc(sizeof(nl_timer_async_t));
     nl_timers *timers = &nl_ctx->timersng;
 
-    async->callback  = cb;
-    async->clearfunc = NULL;
-    async->next      = timers->head_async;
-    async->arg       = arg;
+    async->callback   = cb;
+    async->clearfunc  = NULL;
+    async->next       = NULL;
+    async->arg        = arg;
+    async->identifier = ++timers->last_async;
 
-    timers->head_async = async;
+    if (timers->tail_async != NULL) {
+        timers->tail_async->next = async;
+    } else {
+        timers->head_async = async;
+    }
+
+    timers->tail_async = async;
 
     return async;
 }

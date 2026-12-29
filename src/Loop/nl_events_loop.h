@@ -24,7 +24,7 @@ void NL_loop_stop();
     for |timeout_ns| at most (0 : doesn't wait), handles them, calls the wake
     up callbacks if a wake up was asked, and runs the timers that are due.
     Returns in how many nanoseconds the next timer is due (0 if it's already
-    late) : the time to wait at most before the next turn.
+    late, or when a NL_async() is to run) : the time to wait at most before the next turn.
     NL_loop_run() is this in a loop. A turn doesn't look at what stops the
     loop (NL_loop_stop()) : who calls it does.
 */

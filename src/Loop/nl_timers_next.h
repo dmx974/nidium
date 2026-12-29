@@ -28,7 +28,10 @@ typedef struct _nl_timers {
     /* nl_timers_process() is executing the timers */
     int processing;
 
+    /* In the order of the calls : head_async is the next one to run */
     nl_timer_async_t *head_async;
+    nl_timer_async_t *tail_async;
+    uint64_t last_async;
 
     /*
         Every timer that isn't freed, by its identifier (open addressing,
@@ -64,6 +67,11 @@ void NL_timer_setclearfunc(nl_timer_t *timer, NL_timer_callback_t cb);
 
 void *NL_timer_getarg(nl_timer_t *timer);
 
+/*
+    Runs |cb| once, before the timers of the next turn of the loop, which
+    doesn't wait. In the order of the calls ; one asked by another runs after
+    the ones that wait already.
+*/
 nl_timer_async_t *NL_async(nl_global *nl_ctx, NL_timer_callback_t cb,
                              void *arg);
 void NL_async_setclearfunc(nl_timer_async_t *async, NL_timer_callback_t cb);
@@ -71,7 +79,7 @@ void NL_async_setclearfunc(nl_timer_async_t *async, NL_timer_callback_t cb);
 /*
     Execute the timers that are due, and return the time to wait before the
     next one : in milliseconds (at least 1), or in nanoseconds (0 if it's
-    already late).
+    already late, or when a NL_async() is to run).
 */
 int nl_timers_process(nl_global *nl_ctx);
 int64_t nl_timers_process_ns(nl_global *nl_ctx);

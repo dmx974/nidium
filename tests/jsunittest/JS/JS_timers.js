@@ -92,3 +92,31 @@ Tests.register("performance.now() and performance.timeOrigin", function() {
     var drift = Math.abs(performance.timeOrigin + performance.now() - Date.now());
     Assert.strictEqual(drift < 50, true, "timeOrigin + now() is Date.now() (" + drift + " ms)");
 });
+
+Tests.registerAsync("setImmediate - in the order of the calls", function(next) {
+    var calls = [];
+
+    setImmediate(() => {
+        calls.push(1);
+        // After the ones that wait already
+        setImmediate(() => {
+            Assert.equal(calls.join(" "), "1 2 3");
+            next();
+        });
+    });
+    setImmediate(() => calls.push(2));
+    setImmediate(() => calls.push(3));
+}, 1000);
+
+// The loop slept with one that waited : some 4 a second on a server
+Tests.registerAsync("setImmediate - one made by another doesn't wait", function(next) {
+    var count = 0;
+
+    (function again() {
+        if (++count == 200) {
+            next();
+        } else {
+            setImmediate(again);
+        }
+    })();
+}, 2000);

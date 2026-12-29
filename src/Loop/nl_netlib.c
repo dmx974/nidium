@@ -61,6 +61,8 @@ nl_global *NL_init()
     net->timersng.pending               = NULL;
     net->timersng.processing            = 0;
     net->timersng.head_async            = NULL;
+    net->timersng.tail_async            = NULL;
+    net->timersng.last_async            = 0;
     net->timersng.last_identifier       = 0;
     net->timersng.index                 = NULL;
     net->timersng.index_len             = 0;
