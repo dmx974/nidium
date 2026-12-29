@@ -324,7 +324,7 @@ private:
     std::shared_ptr<Graphics::ShaderLayer> m_ShaderLayer;
     bool useShaderLayer();
 #endif
-    Canvas2DContextState *m_CurrentState;
+    Canvas2DContextState *m_CurrentState = nullptr;
     bool m_CanBeRecycled = true;
 
     void initCopyTex();
