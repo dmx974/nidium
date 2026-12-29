@@ -83,7 +83,7 @@ cmake --build --preset release    # desktop and server in bin/
   `bin-debug/`; not built on Windows yet), `server` (no frontend, so no graphical dependency), `sanitize` and
   `sanitize-frontend` (see Tests), `ios-sim` and `ios` (see iOS, below). The builds are independent, all can be built at any time.
 - Options: `NIDIUM_FRONTEND`, `NIDIUM_SERVER`, `NIDIUM_AUDIO`, `NIDIUM_AUDIO_BACKEND` (`cubeb`, the default, or `portaudio`; `wasapi` on Windows, `audiounit` on iOS), `NIDIUM_CUBEB_RUST`, `NIDIUM_STYLO`, `NIDIUM_WEBGL`, `NIDIUM_WEBGL_ANGLE`, `NIDIUM_WEBGPU`, `NIDIUM_METAL`, `NIDIUM_VULKAN`, `NIDIUM_UI_CONSOLE`, `NIDIUM_EMBED`,
-  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_MODULES`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_BIN_DIR`, `NIDIUM_SIGN_IDENTITY`.
+  `NIDIUM_GL_DEBUG`, `NIDIUM_SERVER_NO_FORK`, `NIDIUM_SANITIZE`, `NIDIUM_UNIT_TESTS`, `NIDIUM_MODULES`, `NIDIUM_DEPS_DIR`, `NIDIUM_DEPS_FROZEN`, `NIDIUM_DEPS_OWN`, `NIDIUM_BIN_DIR`, `NIDIUM_SIGN_IDENTITY`.
 - The targets are in `src/CMakeLists.txt` (and `src/Loop/CMakeLists.txt`, the loop: `nidiumloop`). `libnidiumcore` is built once per product (`nidiumcore-server`, `nidiumcore-frontend`):
   some of its files depend on `NIDIUM_PRODUCT_FRONTEND`.
 - The dependencies are described in `cmake/Dependencies.cmake` with `nidium_dependency()` (`cmake/NidiumDependency.cmake`):
@@ -99,6 +99,8 @@ cmake --build --preset release    # desktop and server in bin/
   the first one. Give a second checkout its own directory (the default), build other commits in place, or
   configure it with `-DNIDIUM_DEPS_FROZEN=ON`: what is built in the directory is then used as it is, whatever its
   stamp says, and only what isn't there yet is fetched and built.
+- `-DNIDIUM_DEPS_OWN=yoga` gives a build its own copy of a dependency (`<build>/own-deps`), whatever the shared
+  directory has: how another version is tried without touching what the other checkouts use. Yoga only, so far.
 - The build directories of this checkout on Windows are configured with `NIDIUM_DEPS_FROZEN=ON`, and must stay so
   until someone means otherwise: their dependencies were built before the merge with upstream's `v8` branch, which
   changed the description of several of them (`cmake/skia`...). Only V8, Yoga (for its patch) and Dawn were built
@@ -735,7 +737,8 @@ Other tools:
   holds it when it goes, and a run keeps the text styles it was made with (`shared_ptr`, compared by value:
   the `DisplayStyle` they come from can be gone). The DOM uses it with `NIDIUM_DISPLAY=native`
   (`dom/display-native.js`: a node per node of the DOM, a `DisplayStyle` per computed style), a work in progress
-  that only displays blocks, flex containers and text; without the variable `dom/display.js` displays as before.
+  that only displays blocks, flex containers and text (`tests/dom/run.sh display` passes 41 of its first 54 checks
+  with it, then stops at the fields); without the variable `dom/display.js` displays as before.
   With `NIDIUM_DISPLAY=stylo` the tree also computes the styles, with Stylo (`DisplayTree::addSheet()`, `adopt()`,
   `styleFlush()`; `Graphics/ComputedDisplayStyle.cpp` makes a `DisplayStyle` from computed values, the port of
   what `display.js` works out of a style: change both): `dom/display-stylo.js` gives each node of the DOM one
@@ -1356,7 +1359,7 @@ as URL of a GitHub archive, only a commit.
 | V8 | 15.9.128 | the JS engine, see its section |
 | zlib | 1.4 | |
 | LZ4 | 1.10.0 | only for the `"tcp-lz4"` sockets (the loop had a copy of 1.7.1) |
-| Yoga | v3.2.2 | built by `cmake/yoga` (upstream uses `-Werror`), with one patch (see below) |
+| Yoga | d2023f77 | the commit of 2026-12-25, no release has it. Built by `cmake/yoga` (upstream uses `-Werror`), with two patches (see below) |
 | HarfBuzz | 15.2.0 | text shaping. Built by `cmake/harfbuzz` from its amalgamation (`src/harfbuzz.cc`), the shaper alone: no FreeType, ICU nor text API of the system. Shared by both `Graphics::TextShaper` (`TextLayout`) and Skia's `skshaper`/`skparagraph` |
 | SDL | 3.4.22 | |
 | FFmpeg | 9.1 | installed in `build/deps/ffmpeg/out`: its root has a `VERSION` file that `#include <version>` would pick |
@@ -1396,14 +1399,13 @@ anymore (unused or dead recipes), libnotify is the one of the system (Linux), lo
 - llhttp is only called by `Net::HTTPParser` (see HTTP, in Architecture). It stays in error after a parse error
   (the connection is closed), and what it reports by pausing (the end of a message, an upgrade) leaves the rest
   of the data at `llhttp_get_error_pos()`.
-- Yoga is patched (`patch/yoga_flex_freeze.patch`): when an item of a line was frozen at its minimum (or its
-  maximum), the items after it were given what it left to work out their own share of the free space, with the
-  free space of the whole line: the next one was frozen at its minimum too, the space that was missing came out
-  as space to spare, and nothing shrank at all (a name with `flex-shrink: 20` before a search field with a
-  `min-width`: the name came back whole and the field went out of its box). The share of each item is now worked
-  out from the factors of the whole line. `Layout.js` has the case. Yoga still isn't the algorithm of CSS, which
-  freezes items until none is left to freeze. A second patch (`patch/yoga_round_laid_out.patch`, since 2026-12-23)
-  only rounds to pixels what a pass laid out: the whole tree was gone through each time.
+- Yoga is the commit of 2026-12-25 (since 2026-12-29), and does what CSS says where v3.2.2 didn't: a new
+  configuration keeps its old mistakes unless it's told not to, which `CanvasHandler::ConfigureLayout()` does for the
+  canvases and for `setLayout()`. Only the automatic minimum size of an item stays 0. A basis in percents is the size
+  of the content while the one of the container isn't known: **`flex: 1` is a basis of `0%`**, as in CSS, never 0
+  points, which gives nothing in a column as high as its content. Two patches: `patch/yoga_flex_items.patch` (the
+  sizes of the items of a line; `Layout.js` has the cases) and `patch/yoga_round_laid_out.patch`, which only rounds to
+  pixels what a pass laid out: the whole tree was gone through each time.
 - Yoga 3 follows the W3C behaviors but for one errata (`Frontend::Context`): an out of flow child (`position: "relative"`
   or `"absolute"` in nidium) without `left` (or `top`) starts at the edge of its parent, not after its padding, as
   with the Yoga of 2017 (the framework of 2016 relies on it). Its size in percents is relative
