@@ -640,12 +640,10 @@ static int HexDigit(char c)
     A color of CSS : #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and hsl() (with
     commas or spaces, an alpha that is a number or a percentage ; the
     saturation and the lightness are percentages, with the sign or
-    without), the names, "transparent". Black when it can't be read, and
-    transparent black for a function that can't.
+    without), the names, "transparent". Nothing when it can't be read.
 */
-uint32_t SkiaContext::ParseColor(const char *str)
+std::optional<uint32_t> SkiaContext::ReadColor(const char *str)
 {
-    SkColor color = SK_ColorBLACK;
     double values[4];
     bool percent[4];
 
@@ -659,7 +657,7 @@ uint32_t SkiaContext::ParseColor(const char *str)
 
         for (const char *p = str + 1; *p && *p != ' '; p++, count++) {
             if (count == 8 || (digits[count] = HexDigit(*p)) < 0) {
-                return color;
+                return std::nullopt;
             }
         }
 
@@ -674,7 +672,7 @@ uint32_t SkiaContext::ParseColor(const char *str)
                                       digits[0] * 16 + digits[1], digits[2] * 16 + digits[3],
                                       digits[4] * 16 + digits[5]);
             default:
-                return color;
+                return std::nullopt;
         }
     }
 
@@ -682,7 +680,7 @@ uint32_t SkiaContext::ParseColor(const char *str)
         int count = ParseColorArgs(str, values, percent);
 
         if (count < 3) {
-            return 0;
+            return std::nullopt;
         }
 
         auto channel = [&](int i) {
@@ -700,7 +698,7 @@ uint32_t SkiaContext::ParseColor(const char *str)
 
         if (count < 3) {
             ndm_log(NDM_LOG_WARN, "Canvas", "Couldn't parse color");
-            return 0;
+            return std::nullopt;
         }
 
         double hue        = fmod(values[0], 360.);
@@ -716,9 +714,40 @@ uint32_t SkiaContext::ParseColor(const char *str)
         return 0;
     }
 
-    SkParse::FindColor(str, &color);
+    /* The names are the same in capitals, Skia has them in lowercase */
+    std::string name(str);
+    SkColor color = SK_ColorBLACK;
+
+    name.erase(name.find_last_not_of(" \t") + 1);
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(tolower(c)); });
+
+    /* What Skia hasn't : the names with "grey" (but one), and the last one CSS got */
+    if (size_t grey = name.find("grey"); grey != std::string::npos && name != "lightgrey") {
+        name[grey + 2] = 'a';
+    } else if (name == "rebeccapurple") {
+        return SkColorSetRGB(0x66, 0x33, 0x99);
+    }
+
+    if (!SkParse::FindNamedColor(name.c_str(), name.size(), &color)) {
+        return std::nullopt;
+    }
 
     return color;
+}
+
+/* Black when it can't be read, and transparent black for a function that can't */
+uint32_t SkiaContext::ParseColor(const char *str)
+{
+    if (std::optional<uint32_t> color = ReadColor(str)) {
+        return *color;
+    }
+
+    while (*str == ' ' || *str == '\t') {
+        str++;
+    }
+
+    return strncasecmp(str, "rgb", 3) == 0 || strncasecmp(str, "hsl", 3) == 0 ? 0 : SK_ColorBLACK;
 }
 
 SkFontMgr *SkiaContext::GetFontMgr()
@@ -2660,12 +2689,16 @@ void SkiaContext::setFillColor(Gradient *gradient)
     // ndm_printf("Add gradient : %p (%d)", shader, shader->getRefCnt());
 }
 
-void SkiaContext::setFillColor(const char *str)
+/* A text that isn't a color changes nothing, as in HTML : false then */
+bool SkiaContext::setFillColor(const char *str)
 {
-    SkColor color = ParseColor(str);
+    std::optional<uint32_t> color = ReadColor(str);
 
-    PAINT->setShader(nullptr);
-    PAINT->setColor(color);
+    if (color) {
+        this->setFillColor(*color);
+    }
+
+    return color.has_value();
 }
 
 void SkiaContext::setFillColor(uint32_t color)
@@ -2674,12 +2707,15 @@ void SkiaContext::setFillColor(uint32_t color)
     PAINT->setColor(color);
 }
 
-void SkiaContext::setStrokeColor(const char *str)
+bool SkiaContext::setStrokeColor(const char *str)
 {
-    SkColor color = ParseColor(str);
+    std::optional<uint32_t> color = ReadColor(str);
 
-    PAINT_STROKE->setShader(nullptr);
-    PAINT_STROKE->setColor(color);
+    if (color) {
+        this->setStrokeColor(*color);
+    }
+
+    return color.has_value();
 }
 
 void SkiaContext::setStrokeColor(Gradient *gradient)
@@ -2718,7 +2754,9 @@ void SkiaContext::setShadowBlur(double blur)
 
 void SkiaContext::setShadowColor(const char *str)
 {
-    m_State->m_Shadow.m_Color = ParseColor(str);
+    if (std::optional<uint32_t> color = ReadColor(str)) {
+        m_State->m_Shadow.m_Color = *color;
+    }
 }
 
 /*

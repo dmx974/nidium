@@ -3875,16 +3875,26 @@ Tests.register("Context2D : a fillStyle that isn't one changes nothing", functio
         ctx[name] = "red";
         Assert.equal(ctx[name], "#ff0000");
         ctx[name] = gradient;
-        [12, null, undefined, {}].forEach(function(value) {
+        [12, null, undefined, {}, "", "notacolor", "#12", "#ggg", "rgb(1, 2)", "hsl()"].forEach(function(value) {
             ctx[name] = value;
             Assert.equal(ctx[name], gradient, name + " = " + value);
         });
         ctx.save();
         ctx[name] = "#00ff00";
         Assert.equal(ctx[name], "#00ff00");
+        ctx[name] = "notacolor";
+        Assert.equal(ctx[name], "#00ff00");
+        ctx[name] = " Red ";
+        Assert.equal(ctx[name], "#ff0000");
+        ctx[name] = "slategrey";
+        Assert.equal(ctx[name], "#708090");
         ctx.restore();
         Assert.equal(ctx[name], gradient, "restored");
     });
+
+    ctx.shadowColor = "#0000ff";
+    ctx.shadowColor = "notacolor";
+    Assert.equal(ctx.shadowColor, "#0000ff");
 });
 
 })();

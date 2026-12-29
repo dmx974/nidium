@@ -1510,9 +1510,10 @@ bool Canvas2DContext::JSSetter_fillStyle(v8::Isolate *cx,
     if (vp->IsString()) {
         v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
         JSAutoByteString colorName(cx, vpStr);
-        m_Skia->setFillColor(colorName.ptr());
 
-        state->m_CurrentShader.reset();
+        if (m_Skia->setFillColor(colorName.ptr())) {
+            state->m_CurrentShader.reset();
+        }
     } else if (vp->IsObject() && JSGradient::InstanceOf(vp)) {
 
         m_Skia->setFillColor(JSGradient::GetInstanceUnsafe(
@@ -1541,10 +1542,10 @@ bool Canvas2DContext::JSSetter_strokeStyle(v8::Isolate *cx,
     if (vp->IsString()) {
         v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
         JSAutoByteString colorName(cx, vpStr);
-        m_Skia->setStrokeColor(colorName.ptr());
 
-        state->m_CurrentStrokeShader.reset();
-
+        if (m_Skia->setStrokeColor(colorName.ptr())) {
+            state->m_CurrentStrokeShader.reset();
+        }
     } else if (vp->IsObject() && JSGradient::InstanceOf(vp)) {
 
         m_Skia->setStrokeColor(JSGradient::GetInstanceUnsafe(

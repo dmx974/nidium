@@ -312,6 +312,7 @@ public:
     */
     static SkiaGPU *GetGrContext(Frontend::Context *fctx = nullptr);
 
+    static std::optional<uint32_t> ReadColor(const char *str);
     static uint32_t ParseColor(const char *str);
     static void GetStringColor(uint32_t color, char *out);
 
@@ -474,11 +475,11 @@ public:
     void setFontSkew(double val) {
         m_FontSkew = val;
     }
-    void setFillColor(const char *str);
+    bool setFillColor(const char *str);
     void setFillColor(Gradient *gradient);
     void setFillColor(Binding::JSCanvasPattern *pattern);
     void setFillColor(uint32_t color);
-    void setStrokeColor(const char *str);
+    bool setStrokeColor(const char *str);
     void setStrokeColor(Gradient *gradient);
     void setStrokeColor(uint32_t color);
     void setLineWidth(double size);
