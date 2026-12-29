@@ -3,7 +3,7 @@
         <!-- Counter primary card -->
         <section class="flex flex-col w-full p-6 bg-zinc-900 border border-zinc-800 rounded-lg gap-5">
             <section class="flex flex-row items-center justify-between w-full">
-                <section class="flex flex-col gap-1">
+                <section class="flex flex-col flex-1 gap-1">
                     <span class="text-xs font-mono text-zinc-500 h-4 leading-none">REACTIVE STORE</span>
                     <span class="text-lg font-semibold text-zinc-100 h-6 leading-tight">Shared Application Counter</span>
                 </section>
@@ -11,7 +11,7 @@
             </section>
 
             <section class="flex flex-row items-center justify-between w-full p-5 bg-zinc-950 border border-zinc-800 rounded-lg">
-                <section class="flex flex-col gap-1">
+                <section class="flex flex-col flex-1 gap-1">
                     <span class="text-xs text-zinc-500 h-4 leading-none">Current Value</span>
                     <span class="text-4xl font-bold text-zinc-100 h-11 leading-none">{{ count }}</span>
                 </section>
@@ -24,7 +24,7 @@
 
             <!-- Step selector -->
             <section class="flex flex-row items-center justify-between w-full pt-1">
-                <span class="text-sm text-zinc-400 h-5 leading-tight">Increment step size</span>
+                <span class="flex-1 text-sm text-zinc-400 h-5 leading-tight">Increment step size</span>
                 <section class="flex flex-row items-center gap-2">
                     <ui-button
                         n-for="opt in stepOptions"
