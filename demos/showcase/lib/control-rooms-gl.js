@@ -286,7 +286,7 @@ class Scene {
             this.dynLines = this.lineVao(this.dynBuf);
         }
         this.targets();
-        if (this.smap) this.shadowTarget();
+        this.shadowTarget();
         this.lvp = mat.ortho(-1, 1, -1, 1, 0, 1); this.light = [0.4, 0.8, 0.45]; this.vp = mat.perspective(1, 1, 1, 2); this.eye = [0, 0, 3];
     }
     program(vs, fs, uniforms, name) {
@@ -362,8 +362,9 @@ class Scene {
         this.bloomB = this.tex(this.hw, this.hh); this.fboB = this.fboTex(this.bloomB);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    /* without shadows it's one texel: a shadow sampler must have a depth texture, even one that isn't read */
     shadowTarget() {
-        const gl = this.gl, n = this.smap;
+        const gl = this.gl, n = this.smap || 1;
         this.shadowTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, n, n, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
         for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
@@ -440,7 +441,7 @@ class Scene {
         gl.uniform3f(u.u_eye, this.eye[0], this.eye[1], this.eye[2]); gl.uniform3f(u.u_light, this.light[0], this.light[1], this.light[2]);
         gl.uniform1f(u.u_texel, this.smap ? 1 / this.smap : 0); gl.uniform1f(u.u_useShadow, this.smap ? 1 : 0);
         const r = rim || [0, 0, 0]; gl.uniform3f(u.u_rim, r[0], r[1], r[2]);
-        if (this.smap) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); }
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
         gl.uniform1i(u.u_shadow, 0);
     }
     /* lit, shadowed, instanced boxes or spheres. |opts.opaque| writes the depth (default), |opts.rim| a rim light color */
