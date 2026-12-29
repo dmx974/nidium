@@ -2545,8 +2545,11 @@ void Canvas2DContext::loseGraphics()
 
 void Canvas2DContext::remakeGraphics()
 {
-    if (m_Skia) {
-        m_Skia->remakeSurface();
+    /* What it had is asked to who draws it : the "paint" of the next frame */
+    if (m_Skia && m_Skia->remakeSurface()) {
+        if (Graphics::CanvasHandler *handler = this->getHandler()) {
+            handler->invalidate();
+        }
     }
 }
 

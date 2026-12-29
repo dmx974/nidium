@@ -175,6 +175,7 @@ void JSVideo::frameCallback(AVFrame *avFrame)
         /* HDR, for a display that isn't */
         paint.setColorFilter(m_FrameColorFilter);
 
+        surface->willDrawTexture();
         surface->getCanvas()->drawImageRect(
             frame, SkRect::MakeXYWH(m_Left, m_Top, m_Video->m_Width, m_Video->m_Height),
             SkSamplingOptions(SkFilterMode::kLinear), &paint);
@@ -263,6 +264,7 @@ void JSVideo::setSize(int width, int height)
 
         SkPaint paint;
         paint.setColorFilter(m_FrameColorFilter);
+        surface->willDrawTexture();
         surface->getCanvas()->drawImageRect(
             m_FrameImage, SkRect::MakeXYWH(m_Left, m_Top, width, height),
             SkSamplingOptions(SkFilterMode::kLinear), &paint);

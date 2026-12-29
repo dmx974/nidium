@@ -521,6 +521,18 @@ bool SkiaContext::useSurface(const char *reason)
     return true;
 }
 
+void SkiaContext::forgetRecord()
+{
+    SkM44 matrix = m_RecordCanvas->getLocalToDevice();
+
+    this->beginRecording(nullptr);
+    this->restoreCanvasState(m_RecordCanvas, matrix);
+
+    m_Record        = CanvasRecord();
+    m_RecordAppends = 0;
+    m_RecordDirty   = true;
+}
+
 void SkiaContext::clear(uint32_t color)
 {
     if (m_Recorder) {
@@ -528,15 +540,7 @@ void SkiaContext::clear(uint32_t color)
             /* Only a part is cleared */
             this->useSurface("clear() of a clipped part");
         } else {
-            /* What was drawn is forgotten */
-            SkM44 matrix = m_RecordCanvas->getLocalToDevice();
-
-            this->beginRecording(nullptr);
-            this->restoreCanvasState(m_RecordCanvas, matrix);
-
-            m_Record        = CanvasRecord();
-            m_RecordAppends = 0;
-            m_RecordDirty   = true;
+            this->forgetRecord();
 
             if (color == 0x00000000) {
                 return;
@@ -1127,6 +1131,11 @@ void SkiaContext::loseSurface()
     /* The image of its record */
     m_Record.changed();
 
+    if (m_Recorder && m_Record.textured) {
+        this->forgetRecord();
+        m_PixelsLost = true;
+    }
+
     if (!m_CSurface || m_CSurface->isLost()) {
         return;
     }
@@ -1134,27 +1143,33 @@ void SkiaContext::loseSurface()
     const SkM44 matrix = this->getCanvas()->getLocalToDevice();
 
     m_CSurface->lose();
+    m_PixelsLost = true;
     this->restoreCanvasState(this->getCanvas(), matrix);
 }
 
-void SkiaContext::remakeSurface()
+bool SkiaContext::remakeSurface()
 {
-    SkiaGPU *gr = GetGrContext();
+    SkiaGPU *gr     = GetGrContext();
+    const bool lost = m_PixelsLost;
+
+    m_PixelsLost = false;
 
     /* The one of the window comes with the next frame (useNextWindowSurface()) */
     if (!gr || !m_CSurface || !m_CSurface->isLost() || m_CanvasBindMode == BIND_GL) {
-        return;
+        return lost;
     }
 
     const SkM44 matrix = this->getCanvas()->getLocalToDevice();
 
     if (!m_CSurface->remake(gr)) {
-        return;
+        return lost;
     }
 
     this->restoreCanvasState(this->getCanvas(), matrix);
     Frontend::Context::GetObject<Frontend::Context>()->m_ContextCache.addToCache(m_CSurface->width(),
                                                                                 m_CSurface->height(), m_CSurface);
+
+    return lost;
 }
 
 SkiaGPU *SkiaContext::GetGrContext(Frontend::Context *fctx)
@@ -2281,6 +2296,10 @@ void SkiaContext::drawImageWithShadow(Image *image, F draw)
 
     /* A vector image : its paths are drawn again, as fill() does */
     this->willDraw(image->isVector() ? NIDIUM_RECORD_COST_PATH : 1);
+
+    if (image->m_Image->isTextureBacked()) {
+        this->willDrawTexture();
+    }
 
     /* DrawImage must not takes the paint alpha, nor its gradient or pattern */
     paint.setColor(SK_ColorBLACK);

@@ -125,6 +125,8 @@ struct CanvasRecord
     int cost     = 0;
     int draws    = 0;
     bool layered = false;
+    /* It draws a picture of the GPU (a canvas, a video) : nothing is left of it with another device */
+    bool textured = false;
     /* |picture| drawn in a texture, and the frames it was composed without */
     sk_sp<SkImage> image;
     int frames = 0;
@@ -325,10 +327,12 @@ public:
     /*
         For each context : what it has on the GPU goes, its state stays (the
         matrix, the clips, what was saved), and what is drawn is only kept by
-        the ones that record. remakeSurface() : a surface again, empty.
+        the ones that record and drew no picture of the GPU. remakeSurface() :
+        a surface again, empty. True when what was drawn is gone : the canvas
+        has to be painted again.
     */
     void loseSurface();
-    void remakeSurface();
+    bool remakeSurface();
 
     static std::optional<uint32_t> ReadColor(const char *str);
     static uint32_t ParseColor(const char *str);
@@ -376,6 +380,11 @@ public:
         if (!flat) {
             m_Record.layered = true;
         }
+    }
+    /* What is drawn has a picture of the GPU, see CanvasRecord::textured */
+    void willDrawTexture()
+    {
+        m_Record.textured = true;
     }
     /* Called at each frame */
     void mark(uint64_t frame);
@@ -631,6 +640,8 @@ private:
 
     /* Start a record, with |content| already drawn */
     void beginRecording(sk_sp<SkPicture> content);
+    /* Nothing was drawn : the record starts again, with the state of the context */
+    void forgetRecord();
     /* Where the text given at |x|, |y| starts, with the baseline and the alignment of the state */
     void textOrigin(const char *text, size_t len, SkScalar *x, SkScalar *y,
                     const float *width = nullptr);
@@ -709,6 +720,8 @@ private:
     bool m_RecordDirty = false;
     /* Times the picture was completed since the canvas was cleared */
     int m_RecordAppends = 0;
+    /* What was drawn went with the device, see loseSurface() */
+    bool m_PixelsLost = false;
     /* See surfaceReason() */
     const char *m_SurfaceReason = nullptr;
 
