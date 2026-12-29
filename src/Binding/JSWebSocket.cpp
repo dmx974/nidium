@@ -413,7 +413,7 @@ bool JSWebSocketClientConnection::JS_send(v8::Isolate *cx, JSCallArgs &args)
 
         m_WebSocketClientConnection->write(
                     reinterpret_cast<unsigned char *>(cdata.ptr()),
-                    strlen(cdata.ptr()), false, NL_DATA_COPY);
+                    cdata.length(), false, NL_DATA_COPY);
 
         args.rval().setInt32(0);
 
