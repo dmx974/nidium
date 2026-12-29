@@ -45,8 +45,16 @@
 #include "Graphics/VulkanContext.h"
 #endif
 #include "Binding/JSWindow.h"
+#ifdef NIDIUM_D3D12
+#include "Graphics/ANGLEContext.h"
+#include "Graphics/Canvas3DContext.h"
+#include "Graphics/ShaderLayer.h"
 #ifdef NIDIUM_WEBGPU
 #include "Binding/JSWebGPU.h"
+#endif
+#ifdef NIDIUM_AUDIO_ENABLED
+#include "AV/Video.h"
+#endif
 #endif
 
 #define NIDIUM_TITLEBAR_HEIGHT 0
@@ -784,7 +792,7 @@ void UIInterface::runTurns()
     }
 }
 
-#ifdef NIDIUM_WINDOW_RENDERER
+#ifdef NIDIUM_D3D12
 void UIInterface::recoverDevice()
 {
     if (!m_Renderer || !m_Renderer->isLost() || !this->isContextReady()) {
@@ -802,11 +810,17 @@ void UIInterface::recoverDevice()
         m_NidiumCtx->getNJS()->gc();
     }
 
-    /* What draws with it before the window that shows it, and none of it runs JS */
+    /* What draws with it before the window that shows it (ANGLE after what uses it), and none of it runs JS */
+    Graphics::Canvas3DContext::DropDevice();
+    Graphics::ShaderLayer::DropDevice();
+    Graphics::ANGLEContext::DropDevice();
 #ifdef NIDIUM_WEBGPU
     const bool dropped = Binding::JSWebGPU::DropDevice();
 #else
     const bool dropped = true;
+#endif
+#ifdef NIDIUM_AUDIO_ENABLED
+    AV::Video::DropDevice();
 #endif
 
     m_NidiumCtx->loseGraphics();
@@ -833,6 +847,12 @@ void UIInterface::recoverDevice()
              static_cast<int>(Core::Utils::GetTick(true) - now));
     m_DeviceTries = 0;
     m_NidiumCtx->remakeGraphics();
+    /* (the layers of the shaders make themselves again) */
+    Graphics::ANGLEContext::DeviceRestored();
+    Graphics::Canvas3DContext::DeviceRestored();
+#ifdef NIDIUM_AUDIO_ENABLED
+    AV::Video::DeviceRestored();
+#endif
 #ifdef NIDIUM_WEBGPU
     /* JS runs */
     Binding::JSWebGPU::DeviceRestored();
@@ -844,7 +864,7 @@ void UIInterface::tick(uint64_t frameTime)
 {
     UIInterface *uii = this;
 
-#ifdef NIDIUM_WINDOW_RENDERER
+#ifdef NIDIUM_D3D12
     this->recoverDevice();
 #endif
 

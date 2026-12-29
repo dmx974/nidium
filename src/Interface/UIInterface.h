@@ -881,7 +881,7 @@ public:
 
     /* Show the frame that was drawn */
     void present();
-#ifdef NIDIUM_WINDOW_RENDERER
+#ifdef NIDIUM_D3D12
     /*
         The device of the GPU was lost (its driver was updated or crashed) :
         it's made again with all that was made with it, now or, as long as it
