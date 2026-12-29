@@ -1045,6 +1045,7 @@ private:
         char *str;
     } m_Identifier;
 
+    void forgetId();
     void recursiveScale(double x, double y, double oldX, double oldY);
 
 

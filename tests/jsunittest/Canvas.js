@@ -32,3 +32,18 @@ Tests.registerVisual("Canvas.left", function(shot) {
     shot();
 });
 
+Tests.register("Canvas id given to another canvas", function() {
+    var first = new Canvas(10, 10), second = new Canvas(10, 10);
+
+    first.id = "canvas-id-twice";
+    second.id = "canvas-id-twice";
+    Assert.strictEqual(document.getCanvasById("canvas-id-twice"), second);
+
+    // What the first one had isn't its own anymore
+    first.id = "canvas-id-other";
+    Assert.strictEqual(document.getCanvasById("canvas-id-twice"), second, "the second canvas keeps its id");
+    Assert.strictEqual(document.getCanvasById("canvas-id-other"), first);
+
+    second.id = "canvas-id-last";
+    Assert(!document.getCanvasById("canvas-id-twice"), "nobody has it anymore");
+});

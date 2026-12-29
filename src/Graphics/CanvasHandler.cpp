@@ -224,17 +224,25 @@ void CanvasHandler::setId(const char *str)
         return;
     }
 
-    if (m_Identifier.str) {
+    this->forgetId();
+
+    m_NidiumContext->m_CanvasList.set(str, this);
+    m_Identifier.str = strdup(str);
+}
+
+/* Another canvas may have been given the same id since : it keeps it */
+void CanvasHandler::forgetId()
+{
+    if (!m_Identifier.str) {
+        return;
+    }
+
+    if (m_NidiumContext->m_CanvasList.get(m_Identifier.str) == this) {
         m_NidiumContext->m_CanvasList.erase(m_Identifier.str);
     }
 
-    m_NidiumContext->m_CanvasList.set(str, this);
-
-    if (m_Identifier.str) {
-        free(m_Identifier.str);
-    }
-
-    m_Identifier.str = strdup(str);
+    free(m_Identifier.str);
+    m_Identifier.str = nullptr;
 }
 
 void CanvasHandler::setPropMinWidth(float width)
@@ -2578,11 +2586,7 @@ CanvasHandler::~CanvasHandler()
     }
 
     m_NidiumContext->unregisterCanvasSlot(m_Identifier.idx);
-
-    if (m_Identifier.str) {
-        m_NidiumContext->m_CanvasList.erase(m_Identifier.str);
-        free(m_Identifier.str);
-    }
+    this->forgetId();
 
     YGNodeFree(m_YogaRef);
 }
