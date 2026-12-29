@@ -70,7 +70,7 @@ sock.connect();                              // returns the socket
 | `localPort` | the local port to bind, 0 for any |
 | `options` | the last argument when it's an object: `{ rejectUnauthorized: false }` disables the verification of the certificate |
 
-It throws when the socket can't be created or the resolution fails at once; a connection that fails later (refused,
+Any other protocol throws. It also throws when the socket can't be created or the resolution fails at once; a connection that fails later (refused,
 unreachable, name not found, certificate refused) calls `ondisconnect` without `onconnect`.
 
 ### Server
@@ -89,7 +89,7 @@ server.ondisconnect = (client) => console.log("gone", client.ip);
 ```
 
 `listen([protocol])`: `"tcp"` (default), `"udp"` or `"tcp-lz4"`. It throws "Can't listen on socket" when the port
-is taken. There is no TLS server: `"ssl"` isn't accepted by `listen()`.
+is taken. Any other protocol throws, `"ssl"` too: there is no TLS server.
 
 The `client` objects are `SocketClientConnection`s: `ip`, `port`, `write(data)`, `disconnect()`,
 `sendFile(path)` (sends a file of the disk, by its system path, without reading it in JS). You can store your own

@@ -409,3 +409,31 @@ Tests.registerAsync("Socket sendTo (a string is UTF-8)", function(next) {
 
     server.sendTo("127.0.0.1", 9053, "h\u00e9 \u20ac \ud83d\ude00\0!");
 }, 2000);
+
+// There is no TLS server : listen("ssl") listened in clear
+Tests.register("Socket listen (a kind that isn't supported)", function() {
+    ["ssl", "unix", "foo", "udpx", ""].forEach(function(kind) {
+        var error = null;
+
+        try {
+            new Socket("127.0.0.1", 9054).listen(kind);
+        } catch (e) {
+            error = e;
+        }
+
+        Assert(error !== null, "listen(\"" + kind + "\") must throw");
+        Assert(kind != "ssl" || /TLS/.test(error.message), error.message);
+    });
+
+    // Nothing listens there
+    new Socket("127.0.0.1", 9054).listen("tcp").disconnect();
+});
+
+// It connected in clear, over TCP
+Tests.register("Socket connect (a kind that isn't supported)", function() {
+    ["bogus", "tls", "127.0.0.1", ""].forEach(function(kind) {
+        Assert.throws(function() {
+            new Socket("127.0.0.1", 9054).connect(kind);
+        });
+    });
+});

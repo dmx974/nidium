@@ -1928,7 +1928,7 @@ declare class SocketClient {
 }
 
 declare class Socket {
-    constructor(typeOrPort?: string | number, port?: number);
+    constructor(host: string, port: number);
     binary: boolean;
     timeout: number;
     readline: boolean;
@@ -1941,8 +1941,10 @@ declare class Socket {
     onmessage?: (data: string | ArrayBuffer, details: { ip: string; port: number }) => void;
     ondisconnect?: () => void;
 
-    listen(ip?: string, port?: number): this;
-    connect(ip: string, port: number, localport?: number, options?: Record<string, any>): this;
+    listen(protocol?: "tcp" | "udp" | "tcp-lz4"): this;
+    connect(options: { rejectUnauthorized?: boolean }): this;
+    connect(protocol?: "tcp" | "udp" | "ssl" | "unix" | "tcp-lz4", options?: { rejectUnauthorized?: boolean }): this;
+    connect(protocol: "tcp" | "udp" | "ssl" | "unix" | "tcp-lz4", localport: number, options?: { rejectUnauthorized?: boolean }): this;
     write(data: string | ArrayBuffer | ArrayBufferView): number;
     sendTo(ip: string, port: number, data: string | ArrayBuffer | ArrayBufferView): number;
     close(): void;

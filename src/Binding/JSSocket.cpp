@@ -25,6 +25,66 @@ namespace Nidium {
 namespace Binding {
 
 /*
+    The kind of socket |val| names, for listen() (|server|) or connect() :
+    TCP when it isn't a string. false : there is no such kind, and |cx| has the
+    exception (it was TCP, in clear, whatever was asked).
+*/
+static bool ReadKind(v8::Isolate *cx,
+                     v8::Local<v8::Value> val,
+                     bool server,
+                     nl_socket_proto *protocol,
+                     bool *isLZ4)
+{
+    if (!val->IsString()) {
+        return true;
+    }
+
+    JSAutoByteString kind(cx, val.As<v8::String>());
+
+    if (strcasecmp("tcp", kind.ptr()) == 0) {
+        return true;
+    }
+
+    if (strcasecmp("tcp-lz4", kind.ptr()) == 0) {
+        *isLZ4 = true;
+        return true;
+    }
+
+    if (strcasecmp("udp", kind.ptr()) == 0) {
+        *protocol = NL_SOCKET_PT_UDP;
+        return true;
+    }
+
+    if (!server) {
+        if (strcasecmp("ssl", kind.ptr()) == 0) {
+            *protocol = NL_SOCKET_PT_SSL;
+            return true;
+        }
+
+        if (strcasecmp("unix", kind.ptr()) == 0) {
+            *protocol = NL_SOCKET_PT_UNIX;
+            return true;
+        }
+
+        JSUtils::ReportError(cx,
+                       "connect() : \"%s\" isn't supported (\"tcp\", \"udp\", "
+                       "\"ssl\", \"unix\" or \"tcp-lz4\")",
+                       kind.ptr());
+    } else if (strcasecmp("ssl", kind.ptr()) == 0) {
+        JSUtils::ReportError(cx,
+                       "listen() : \"ssl\" isn't supported, the server has no "
+                       "TLS (it would listen in clear)");
+    } else {
+        JSUtils::ReportError(cx,
+                       "listen() : \"%s\" isn't supported (\"tcp\", \"udp\" or "
+                       "\"tcp-lz4\")",
+                       kind.ptr());
+    }
+
+    return false;
+}
+
+/*
     The bytes of what JS sends : a string, as UTF-8 and whole (it can have a
     NUL), an ArrayBuffer or a view of one. They are the ones of the value, or
     of this object : to send before any JS runs again.
@@ -575,16 +635,8 @@ bool JSSocket::JS_listen(v8::Isolate *cx, JSCallArgs &args)
         return true;
     }
 
-    if (args.length() > 0 && args[0]->IsString()) {
-        v8::Local<v8::String> farg = args[0].As<v8::String>();
-
-        JSAutoByteString cproto(cx, farg);
-
-        if (strncasecmp("udp", cproto.ptr(), 3) == 0) {
-            protocol = NL_SOCKET_PT_UDP;
-        } else if (strncasecmp("tcp-lz4", cproto.ptr(), 7) == 0) {
-            isLZ4 = true;
-        }
+    if (!ReadKind(cx, args[0], true, &protocol, &isLZ4)) {
+        return false;
     }
 
     if ((socket = NL_socket_new(protocol, 0, net)) == NULL) {
@@ -824,21 +876,11 @@ bool JSSocket::JS_connect(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
-    if (args.length() > 0 && args[0]->IsString()) {
-        v8::Local<v8::String> farg = args[0].As<v8::String>();
+    if (!ReadKind(cx, args[0], false, &protocol, &isLZ4)) {
+        return false;
+    }
 
-        JSAutoByteString cproto(cx, farg);
-
-        if (strncasecmp("udp", cproto.ptr(), 3) == 0) {
-            protocol = NL_SOCKET_PT_UDP;
-        } else if (strncasecmp("ssl", cproto.ptr(), 3) == 0) {
-            protocol = NL_SOCKET_PT_SSL;
-        } else if (strncasecmp("unix", cproto.ptr(), 4) == 0) {
-            protocol = NL_SOCKET_PT_UNIX;
-        } else if (strncasecmp("tcp-lz4", cproto.ptr(), 7) == 0) {
-            isLZ4 = true;
-        }
-
+    if (args[0]->IsString()) {
         localport = (args.length() > 1 && args[1]->IsNumber()
                          ? static_cast<uint16_t>(args[1].As<v8::Int32>()->Value())
                          : 0);
