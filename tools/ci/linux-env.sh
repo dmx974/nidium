@@ -18,6 +18,9 @@
 set -e
 
 LLVM=21
+# Not the last one : what is kept of the dependencies is the one of a compiler, and a new Rust built it
+# all again, V8 included
+RUST=1.100.1
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
@@ -39,7 +42,7 @@ done
 
 pip3 install -q cmake
 
-curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal > /tmp/rustup.log 2>&1 || { tail -20 /tmp/rustup.log; exit 1; }
+curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain $RUST > /tmp/rustup.log 2>&1 || { tail -20 /tmp/rustup.log; exit 1; }
 
 # The tests don't run as root : nidium can change its user (process.setOwner()), and root really does
 id ci > /dev/null 2>&1 || useradd -m ci
