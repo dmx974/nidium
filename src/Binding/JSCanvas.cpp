@@ -2378,9 +2378,10 @@ bool JSCanvas::JSGetter_flexWrap(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSGetter_justifyContent(v8::Isolate *cx, JSRval vp)
 {
-    vp.setString(JSUtils::NewString(cx,
-        YGJustifyToString(
-            YGNodeStyleGetJustifyContent(m_CanvasHandler->m_YogaRef))));
+    const YGJustify justify = YGNodeStyleGetJustifyContent(m_CanvasHandler->m_YogaRef);
+
+    /* "auto" is how Yoga says it wasn't set */
+    vp.setString(JSUtils::NewString(cx, YGJustifyToString(justify == YGJustifyAuto ? YGJustifyFlexStart : justify)));
 
     return true;
 }
@@ -2396,9 +2397,9 @@ bool JSCanvas::JSGetter_alignItems(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSGetter_alignContent(v8::Isolate *cx, JSRval vp)
 {
-    vp.setString(JSUtils::NewString(cx,
-        YGAlignToString(
-            YGNodeStyleGetAlignContent(m_CanvasHandler->m_YogaRef))));
+    const YGAlign align = YGNodeStyleGetAlignContent(m_CanvasHandler->m_YogaRef);
+
+    vp.setString(JSUtils::NewString(cx, YGAlignToString(align == YGAlignAuto ? YGAlignFlexStart : align)));
 
     return true;
 }
@@ -2548,14 +2549,9 @@ bool JSCanvas::JSSetter_alignContent(v8::Isolate *cx, v8::Local<v8::Value> vp)
     Space between the children of a flexbox container : a number, or a
     percentage ("5%") of the size of the container
 */
-/*
-    YGNodeStyleGetGap() gives the number without its unit : a percentage is
-    read from the style.
-*/
 static bool GetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter, JSRval vp)
 {
-    const YGValue val = static_cast<YGValue>(
-        facebook::yoga::resolveRef(node)->style().gap(facebook::yoga::scopedEnum(gutter)));
+    const YGValue val = YGNodeStyleGetGap(node, gutter);
 
     if (val.unit == YGUnitPercent) {
         char str[32];

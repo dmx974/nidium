@@ -133,5 +133,5 @@ The framework of 2016 (elements that were canvases, NSS styles, `.nc` components
 ## Versions
 
 This documentation describes nidium as of December 2026: SpiderMonkey 153 ESR, Skia m159, ANGLE and Dawn of
-Chrome 159, Yoga 3.2, HarfBuzz 13, SDL 3.4, FFmpeg 9.1, OpenSSL 4.1. macOS on arm64 is the main platform; Linux
+Chrome 159, Yoga (December 2026), HarfBuzz 13, SDL 3.4, FFmpeg 9.1, OpenSSL 4.1. macOS on arm64 is the main platform; Linux
 builds and runs with OpenGL (no WebGPU, WebGL 1 only). What is planned and what is missing is in `ROADMAP.md`.

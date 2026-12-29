@@ -43,9 +43,15 @@ static inline YGFlexDirection YogaFlexDirectionFromString(const char *value)
                                                YGFlexDirectionColumn);
 }
 
+/* "start" and "end" are the names CSS has now : the same as "flex-start" and "flex-end" here */
+static inline const char *YogaFlexName(const char *value)
+{
+    return strcmp(value, "start") == 0 ? "flex-start" : strcmp(value, "end") == 0 ? "flex-end" : value;
+}
+
 static inline YGJustify YogaJustifyFromString(const char *value)
 {
-    return YogaEnumFromString<YGJustify>(value, YGJustifyToString,
+    return YogaEnumFromString<YGJustify>(YogaFlexName(value), YGJustifyToString,
                                          YGJustifyFlexStart);
 }
 
@@ -61,7 +67,7 @@ static inline YGWrap YogaWrapFromString(const char *value)
 
 static inline YGAlign YogaAlignFromString(const char *value)
 {
-    return YogaEnumFromString<YGAlign>(value, YGAlignToString,
+    return YogaEnumFromString<YGAlign>(YogaFlexName(value), YGAlignToString,
                                        YGAlignFlexStart);
 }
 

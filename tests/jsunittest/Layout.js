@@ -71,11 +71,67 @@ check("rowGap & columnGap", {flexDirection: "row", flexWrap: "wrap", rowGap: 6, 
     The second one can only shrink to nothing, and the third one takes the rest of what is
     missing. Yoga worked out what the third one would lose from what the second one had left
     (nothing): it froze it at its minimum too, found space to spare, and shrank nothing
-    (patch/yoga_flex_freeze.patch).
+    (patch/yoga_flex_items.patch, as the four after it).
 */
 check("flexShrink, when an item is at its minimum", {flexDirection: "row"},
       [{width: 120, flexShrink: 0}, {width: 40, flexShrink: 20, minWidth: 0}, {width: 100, flexShrink: 1, minWidth: 50}],
       ["0,0,120,20", "120,0,0,20", "120,0,80,20"]);
+
+// The minimums only count for the items that would be narrower: the space isn't what is left once each has its own
+check("flexGrow, with minimums that are smaller", {flexDirection: "row"},
+      [{flexGrow: 1, flexBasis: 0, minWidth: 60}, {flexGrow: 1, flexBasis: 0, minWidth: 10}],
+      ["0,0,100,20", "100,0,100,20"]);
+
+check("flexGrow, with a minimum that is larger", {flexDirection: "row"},
+      [{flexGrow: 1, flexBasis: 0, minWidth: 120}, {flexGrow: 1, flexBasis: 0, minWidth: 10}],
+      ["0,0,120,20", "120,0,80,20"]);
+
+// The second one is only stopped once the first one is
+check("flexShrink, when an item stops another one", {flexDirection: "row"},
+      [{width: 200, flexShrink: 1, minWidth: 150}, {width: 60, flexShrink: 1, minWidth: 40}, {width: 100, flexShrink: 1, minWidth: 0}],
+      ["0,0,150,20", "150,0,40,20", "190,0,10,20"]);
+
+check("minWidth over maxWidth", {flexDirection: "row"}, [{width: 100, maxWidth: 50, minWidth: 80}],
+      ["0,0,80,20"]);
+
+// A ratio only gives a size the style doesn't: a width of 100% stays the one of the column, not its flexed
+// height times the ratio
+check("aspectRatio of an item whose width is given", {flexDirection: "column"},
+      [{width: 40, height: 20, flexShrink: 0}, {width: "100%", height: "auto", flexGrow: 1, flexShrink: 1, minHeight: 0, aspectRatio: 2}],
+      ["0,0,40,20", "0,20,200,80"]);
+
+/*
+    flex: 1 (a basis of 0%) in a column as high as what it has: the percentage is of a size the column
+    doesn't have, so the basis is what the item has (CSS). Yoga took it of the space available, and the
+    item got 0.
+*/
+Tests.registerAsync("Layout flexBasis in percents, in a container of no size", function(next) {
+    var make = function(style) {
+        var canvas = new Canvas(0, 0);
+        canvas.setLayout(style);
+        return canvas;
+    };
+    var row = make({position: "absolute", left: 0, top: 0, width: 200, height: 100, flexDirection: "row", alignItems: "center"});
+    var column = make({flexDirection: "column", flexGrow: 1});
+    var item = make({flexGrow: 1, flexBasis: "0%", minHeight: 0});
+
+    item.add(make({width: 40, height: 20, flexShrink: 0}));
+    column.add(item);
+    column.add(make({width: 40, height: 14}));
+    row.add(column);
+    document.canvas.add(row);
+
+    setTimeout(function() {
+        var d = item.getDimensions(), c = column.getDimensions();
+        row.removeFromParent();
+        Assert.equal(Math.round(d.height) + " " + Math.round(c.height), "20 34", "Unexpected layout");
+        next();
+    }, 80);
+}, 2000);
+
+// The names CSS has now, the same as flex-start and flex-end
+check("alignItems and justifyContent end", {flexDirection: "row", alignItems: "end", justifyContent: "end"}, [{}, {alignSelf: "start"}],
+      ["120,80,40,20", "160,0,40,20"]);
 
 check("flexWrap", {flexDirection: "row", flexWrap: "wrap"}, [{width: 120}, {width: 120}],
       ["0,0,120,20", "0,20,120,20"]);
@@ -218,6 +274,8 @@ Tests.register("Layout properties", function() {
     var canvas = new Canvas(10, 10);
 
     Assert.equal(canvas.gap, undefined, "gap isn't set by default");
+    Assert.equal(canvas.justifyContent, "flex-start", "justifyContent by default");
+    Assert.equal(canvas.alignContent, "flex-start", "alignContent by default");
 
     canvas.gap = 4;
     canvas.rowGap = 6;
@@ -232,6 +290,9 @@ Tests.register("Layout properties", function() {
 
     canvas.gap = undefined;
     Assert.equal(canvas.gap, undefined, "gap can be unset");
+
+    canvas.gap = "5%";
+    Assert.equal(canvas.gap, "5%", "a gap in percents");
 
     canvas.alignContent = "space-around";
     Assert.equal(canvas.alignContent, "space-around");
