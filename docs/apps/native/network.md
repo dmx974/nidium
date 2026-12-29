@@ -235,7 +235,8 @@ as `data` and as `type`.
 
 - `request([options] [, callback])`: starts a request. Throws "A request is already pending." if one is
   running, and changes nothing of it: create one `HTTP` per concurrent request. A request can be started from
-  the `response` or the `error` listener of the one before.
+  the `response` or the `error` listener of the one before. The callback is the one of this request: without one,
+  only the listeners are told.
 - `stop()`: aborts the request and closes the connection. No event follows.
 
 The connection is kept open after a response (keep-alive) and reused by the next `request()` of the same object
