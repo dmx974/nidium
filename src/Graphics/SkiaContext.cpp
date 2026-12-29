@@ -402,7 +402,7 @@ sk_sp<SkImage> CanvasRecord::cache(bool translucent, bool any)
         return nullptr;
     }
 
-    GrDirectContext *gr = SkiaContext::GetGrContext();
+    SkiaGPU *gr = SkiaContext::GetGrContext();
 
     if (!gr) {
         return nullptr;
@@ -412,8 +412,8 @@ sk_sp<SkImage> CanvasRecord::cache(bool translucent, bool any)
     SkRect bounds = picture->cullRect();
 
     /* The image keeps the texture, which goes back to Skia with it */
-    sk_sp<SkSurface> surface = SkSurfaces::RenderTarget(
-        gr, skgpu::Budgeted::kYes, SkImageInfo::MakeN32Premul(static_cast<int>(bounds.width()), static_cast<int>(bounds.height())));
+    sk_sp<SkSurface> surface = MakeGPUSurface(
+        gr, SkImageInfo::MakeN32Premul(static_cast<int>(bounds.width()), static_cast<int>(bounds.height())), true, false);
 
     if (!surface) {
         return nullptr;
@@ -422,7 +422,7 @@ sk_sp<SkImage> CanvasRecord::cache(bool translucent, bool any)
     surface->getCanvas()->clear(0x00000000);
     surface->getCanvas()->drawPicture(picture);
 
-    image = surface->makeImageSnapshot();
+    image = ImageOfSurface(surface.get());
 
     return image;
 }
@@ -461,7 +461,7 @@ bool SkiaContext::useSurface(const char *reason)
         return true;
     }
 
-    GrDirectContext *gr = GetGrContext();
+    SkiaGPU *gr = GetGrContext();
     std::shared_ptr<CanvasSurface> surface;
 
     if (gr) {
@@ -751,7 +751,7 @@ SkiaContext *SkiaContext::CreateWithTextureBackend(Frontend::Context *fctx,
 {
     ratio = RatioOr(ratio);
 
-    GrDirectContext *gr = GetGrContext(fctx);
+    SkiaGPU *gr = GetGrContext(fctx);
 
     if (!gr) {
         ndm_log(NDM_LOG_ERROR, "SkiaContext", "Can't resolve GrContext");
@@ -778,7 +778,7 @@ SkiaContext *SkiaContext::CreateWithTextureBackend(Frontend::Context *fctx,
 sk_sp<SkSurface> SkiaContext::CreateGLSurface(int width, int height,
     Frontend::Context *fctx, int fbo)
 {
-    GrDirectContext *gr = GetGrContext(fctx);
+    SkiaGPU *gr = GetGrContext(fctx);
 
     if (!gr) {
         ndm_log(NDM_LOG_ERROR, "SkiaContext", "Can't resolve GrContext");
@@ -795,10 +795,8 @@ sk_sp<SkSurface> SkiaContext::CreateGLSurface(int width, int height,
 
     if (fbo == 0 && !noImage) {
         /* The origin of the framebuffer of the window : the image is copied as it is */
-        sk_sp<SkSurface> image = SkSurfaces::RenderTarget(
-            gr, skgpu::Budgeted::kNo,
-            SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType), 0,
-            kBottomLeft_GrSurfaceOrigin, nullptr);
+        sk_sp<SkSurface> image = MakeGPUSurface(
+            gr, SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType), false, true);
 
         if (image) {
             return image;
@@ -852,7 +850,7 @@ bool SkiaContext::useNextWindowSurface(SkRegion *dirty)
         return false;
     }
 
-    GrDirectContext *gr                = GetGrContext();
+    SkiaGPU *gr                = GetGrContext();
     Graphics::WindowRenderer *renderer = Interface::__NidiumUI->getWindowRenderer();
     sk_sp<SkSurface> surface           = (gr && renderer) ? renderer->nextSurface(gr, dirty) : nullptr;
 
@@ -984,7 +982,7 @@ private:
     std::string m_Dir;
 };
 
-sk_sp<GrDirectContext> SkiaContext::CreateGrContext(Frontend::Context *fctx)
+sk_sp<SkiaGPU> SkiaContext::CreateGrContext(Frontend::Context *fctx)
 {
     GrContextOptions options;
 
@@ -996,9 +994,9 @@ sk_sp<GrDirectContext> SkiaContext::CreateGrContext(Frontend::Context *fctx)
 #ifdef NIDIUM_WINDOW_RENDERER
     Graphics::WindowRenderer *renderer = fctx->getUI() ? fctx->getUI()->getWindowRenderer() : nullptr;
 
-    sk_sp<GrDirectContext> context = renderer ? renderer->createGrContext(options) : nullptr;
+    sk_sp<SkiaGPU> context = renderer ? renderer->createGrContext(options) : nullptr;
 #else
-    sk_sp<GrDirectContext> context = GrDirectContexts::MakeGL(
+    sk_sp<SkiaGPU> context = GrDirectContexts::MakeGL(
         fctx->getGLState()->getNidiumGLContext()->iface(), options);
 #endif
 
@@ -1025,10 +1023,10 @@ uint32_t SkiaContext::getOpenGLTextureId()
     return info.fID;
 }
 
-GrDirectContext *SkiaContext::GetGrContext(Frontend::Context *fctx)
+SkiaGPU *SkiaContext::GetGrContext(Frontend::Context *fctx)
 {
     Frontend::LocalContext *lc = Frontend::LocalContext::Get();
-    GrDirectContext *gr        = lc->getGrContext();
+    SkiaGPU *gr        = lc->getGrContext();
 
     if (!gr && fctx != nullptr) {
 #ifdef NIDIUM_WINDOW_RENDERER
@@ -1038,7 +1036,7 @@ GrDirectContext *SkiaContext::GetGrContext(Frontend::Context *fctx)
             the next one takes the same. With another one Skia draws none of
             its pictures on them.
         */
-        static GrDirectContext *s_OfWindow = nullptr;
+        static SkiaGPU *s_OfWindow = nullptr;
 
         if (!s_OfWindow) {
             s_OfWindow = CreateGrContext(fctx).release();
@@ -1835,7 +1833,7 @@ int SkiaContext::readPixels(
         this->useSurface("pixels read");
     }
 
-    if (!getCanvas()->readPixels(info, pixels, width * 4, left, top)) {
+    if (!ReadGPUPixels(GetGrContext(), getSurface().get(), info, pixels, width * 4, left, top)) {
         ndm_log(NDM_LOG_DEBUG, "Canvas", "Failed to read pixels");
         return 0;
     }
@@ -2215,7 +2213,7 @@ void SkiaContext::flush()
         return;
     }
 
-    skgpu::ganesh::FlushAndSubmit(getSurface());
+    SubmitToGPU(GetGrContext(), getSurface().get());
 }
 // }}}
 

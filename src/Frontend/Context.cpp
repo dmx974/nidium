@@ -1907,7 +1907,7 @@ bool Context::frame(bool draw)
 #ifndef NIDIUM_WINDOW_RENDERER
                     if (canvas != rootCanvas && canvas->getSurface()) {
                         /* NIDIUM_VERIFY_REDRAW : the window drawn apart */
-                        skgpu::ganesh::FlushAndSubmit(canvas->getSurface());
+                        Graphics::SubmitToGPU(SkiaContext::GetGrContext(), canvas->getSurface());
                     }
 #endif
                     rootctx->resetGLContext();
@@ -2222,8 +2222,10 @@ bool Context::frame(bool draw)
                 compose(m_VerifySurface->getCanvas(), nullptr, verifyFBO, true);
                 m_Stats.composed = composedItems;
 
-                if (shown->readPixels(info, partial.data(), size.width() * 4, 0, 0)
-                    && m_VerifySurface->readPixels(info, full.data(), size.width() * 4, 0, 0)) {
+                SkiaGPU *gpu = SkiaContext::GetGrContext();
+
+                if (Graphics::ReadGPUPixels(gpu, shown.get(), info, partial.data(), size.width() * 4, 0, 0)
+                    && Graphics::ReadGPUPixels(gpu, m_VerifySurface.get(), info, full.data(), size.width() * 4, 0, 0)) {
                     SkIRect box  = SkIRect::MakeEmpty();
                     size_t wrong = 0;
                     int most     = 0;

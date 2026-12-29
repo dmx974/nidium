@@ -474,7 +474,7 @@ bool ANGLEContext::createSurface(int width, int height)
     EGLDisplay display     = Display();
     EGLConfig config       = static_cast<EGLConfig>(m_Config);
     VulkanContext *vulkan  = VulkanContext::Get();
-    GrDirectContext *skia  = SkiaContext::GetGrContext();
+    SkiaGPU *skia  = SkiaContext::GetGrContext();
 
     width  = nidium_max(width, 1);
     height = nidium_max(height, 1);
@@ -736,7 +736,7 @@ sk_sp<SkImage> ANGLEContext::image()
 {
     if (!m_Image && m_Shared.m_Image != VK_NULL_HANDLE) {
         VulkanContext *vulkan = VulkanContext::Get();
-        GrDirectContext *skia = SkiaContext::GetGrContext();
+        SkiaGPU *skia = SkiaContext::GetGrContext();
 
         if (vulkan && skia) {
             /* It's Skia's from now on, whether it took it or not */

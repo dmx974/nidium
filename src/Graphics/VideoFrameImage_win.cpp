@@ -300,9 +300,9 @@ void D3D11SweepFrames(uint64_t nowMs)
     }
 }
 
-sk_sp<SkImage> D3D11FrameImage(GrRecordingContext *context, const AVFrame *frame)
+sk_sp<SkImage> D3D11FrameImage(SkiaGPU *context, const AVFrame *frame)
 {
-    GrDirectContext *direct = context ? context->asDirectContext() : nullptr;
+    GrDirectContext *direct = context;
 
     if (!direct || !frame->hw_frames_ctx || !frame->data[0] || !g_Drawable) {
         return nullptr;

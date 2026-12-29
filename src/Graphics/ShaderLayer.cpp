@@ -478,7 +478,7 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
                                    float windowWidth, float windowHeight,
                                    SkIPoint *origin, const Backdrop *backdrop)
 {
-    GrDirectContext *gr = SkiaContext::GetGrContext();
+    SkiaGPU *gr = SkiaContext::GetGrContext();
     /* Also has Skia draw what the canvas still waits for */
     void *texture = MetalContext::TextureOf(content);
 
@@ -541,7 +541,7 @@ sk_sp<SkImage> ShaderLayer::render(SkSurface *content, float padding,
         SkRect from          = SkRect::Make(backdrop->rect);
 
         if (!image) {
-            image = backdrop->window->makeImageSnapshot(backdrop->rect);
+            image = CopyOfSurface(backdrop->window, &backdrop->rect);
             from  = SkRect::MakeIWH(w, h);
         }
 

@@ -2192,7 +2192,7 @@ sk_sp<SkImage> Canvas2DContext::composeImage(Composed *info)
             Not a copy : the image shares the texture of the surface as long as
             nothing else is drawn on it, and the surface keeps it until then.
         */
-        image = m_Skia->getSurface()->makeImageSnapshot();
+        image = Graphics::ImageOfSurface(m_Skia->getSurface().get());
     }
 
     /* The same image until something is drawn */

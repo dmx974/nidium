@@ -101,23 +101,23 @@ public:
         |shared| from now on : it's released once nothing draws with it.
         |bottomUp|, |opaque|, |straight| : see IOSurfaceImage::get().
     */
-    sk_sp<SkImage> wrapSharedImage(GrDirectContext *gr, const SharedImage &shared, bool bottomUp, bool opaque,
+    sk_sp<SkImage> wrapSharedImage(SkiaGPU *gr, const SharedImage &shared, bool bottomUp, bool opaque,
                                    bool straight);
     /* One that was never given to Skia */
     void destroySharedImage(SharedImage *shared);
     ~VulkanContext() override;
 
     /* See WindowRenderer */
-    sk_sp<GrDirectContext> createGrContext(const GrContextOptions &options) override;
-    sk_sp<SkSurface> nextSurface(GrDirectContext *gr, SkRegion *dirty = nullptr) override;
+    sk_sp<SkiaGPU> createGrContext(const GrContextOptions &options) override;
+    sk_sp<SkSurface> nextSurface(SkiaGPU *gr, SkRegion *dirty = nullptr) override;
     void addDamage(const SkRegion &damage) override;
     void damageAll() override;
-    void present(GrDirectContext *gr) override;
+    void present(SkiaGPU *gr) override;
     bool presentPending() const override
     {
         return m_Surface && m_Drawn && !m_Presented;
     }
-    bool readPixels(GrDirectContext *gr, uint8_t *pixels, int width, int height) override;
+    bool readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height) override;
 
 private:
     struct Functions;
@@ -174,7 +174,7 @@ private:
     /* Copies |region| with the commands of a copy, or false */
     bool copy(Commands &commands, Image &image, const SkRegion &region);
     /* The same for a picture that is turned : no copy can do it, Skia draws it */
-    bool copyTurned(GrDirectContext *gr, Commands &commands, Image &image, const SkRegion &region);
+    bool copyTurned(SkiaGPU *gr, Commands &commands, Image &image, const SkRegion &region);
 
     SDL_Window *m_Window = nullptr;
     int m_Turn           = 0;

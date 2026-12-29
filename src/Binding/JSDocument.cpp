@@ -318,7 +318,7 @@ bool JSDocument::JS_toDataArray(v8::Isolate *cx, JSCallArgs &args)
     CanvasHandler *rootHandler = Context::GetObject<Frontend::Context>(cx)->getRootHandler();
     Canvas2DContext *context = static_cast<Canvas2DContext *>(rootHandler->getContext());
 
-    Image *simg = Image::CreateFromSkImage(context->getSkiaContext()->getSurface()->makeImageSnapshot());
+    Image *simg = Image::CreateFromSkImage(Graphics::CopyOfSurface(context->getSkiaContext()->getSurface().get()));
     if (!simg) {
         JSUtils::ReportWarning(cx, "Couldnt readback snapshot surface");
         args.rval().setNull();

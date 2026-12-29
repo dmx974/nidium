@@ -13,8 +13,10 @@
 #include "include/core/SkBlender.h"
 #include "include/core/SkMesh.h"
 #include "include/core/SkString.h"
+#ifndef NIDIUM_GRAPHITE
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/GrRecordingContext.h"
+#endif
 #include "include/gpu/ganesh/SkMeshGanesh.h"
 
 #include "Core/Utils.h"
@@ -97,15 +99,19 @@ static constexpr size_t kMaxQuads = 65536 / 4;
     A lot of vertices are given to the GPU as they are. Skia copies the others twice before it does, but they
     share one buffer with everything it draws
 */
-static sk_sp<SkMesh::VertexBuffer> MakeVertices(GrDirectContext *context, const void *data, size_t size)
+static sk_sp<SkMesh::VertexBuffer> MakeVertices(SkCanvas *canvas, const void *data, size_t size)
 {
-    static const bool s_Direct = getenv("NIDIUM_NO_DIRECT_VERTICES") == nullptr;
+#ifndef NIDIUM_GRAPHITE
+    static const bool s_Direct   = getenv("NIDIUM_NO_DIRECT_VERTICES") == nullptr;
+    GrRecordingContext *recorder = canvas->recordingContext();
+    GrDirectContext *context     = recorder ? recorder->asDirectContext() : nullptr;
 
     if (context && s_Direct && size > 16 * 1024) {
         if (sk_sp<SkMesh::VertexBuffer> buffer = SkMeshes::MakeVertexBuffer(context, data, size)) {
             return buffer;
         }
     }
+#endif
 
     return SkMeshes::MakeVertexBuffer(data, size);
 }
@@ -440,16 +446,13 @@ void BoxBatch::drawQuads(SkCanvas *canvas, const Level &level)
         return made.specification;
     }();
 
-    GrRecordingContext *recorder = canvas->recordingContext();
-    GrDirectContext *context     = recorder ? recorder->asDirectContext() : nullptr;
-
     for (size_t i = 0; i < level.runs.size(); i++) {
         const size_t first = level.runs[i].first;
         const size_t count = (i + 1 < level.runs.size() ? level.runs[i + 1].first : level.indices.size()) - first;
         Unit &unit         = m_Units[level.runs[i].unit];
 
         if (!unit.buffer) {
-            unit.buffer = MakeVertices(context, unit.vertices, unit.count * sizeof(Vertex));
+            unit.buffer = MakeVertices(canvas, unit.vertices, unit.count * sizeof(Vertex));
         }
 
         auto mesh = SkMesh::MakeIndexed(s_Specification, SkMesh::Mode::kTriangles, unit.buffer, unit.count, 0,

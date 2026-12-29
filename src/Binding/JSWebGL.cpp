@@ -2993,7 +2993,7 @@ static bool ReadImage(SkImage *image, bool premultiplied, std::vector<uint8_t> *
     SkImageInfo info = SkImageInfo::Make(image->width(), image->height(), kRGBA_8888_SkColorType,
                                          premultiplied ? kPremul_SkAlphaType : kUnpremul_SkAlphaType);
 
-    return image->readPixels(Graphics::SkiaContext::GetGrContext(), info, out->data(), rowBytes, 0, 0);
+    return Graphics::ReadGPUPixels(Graphics::SkiaContext::GetGrContext(), image, info, out->data(), rowBytes, 0, 0);
 }
 
 /*
@@ -3059,7 +3059,7 @@ bool WebGLContext::readSource(v8::Isolate *cx, v8::Local<v8::Value> source, Pixe
 
         if (context && context->getContextType() == Graphics::CanvasContext::CONTEXT_2D) {
             sk_sp<SkSurface> surface = static_cast<Canvas2DContext *>(context)->getSkiaContext()->getSurface();
-            sk_sp<SkImage> image     = surface ? surface->makeImageSnapshot() : nullptr;
+            sk_sp<SkImage> image     = surface ? Graphics::CopyOfSurface(surface.get()) : nullptr;
 
             if (!image || !ReadImage(image.get(), m_UnpackPremultiplyAlpha, &pixels->rgba)) {
                 this->generateError(WGL::INVALID_OPERATION, "the pixels of the canvas can't be read");

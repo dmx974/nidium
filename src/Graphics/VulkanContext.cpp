@@ -601,7 +601,7 @@ bool VulkanContext::createCommands()
     return true;
 }
 
-sk_sp<GrDirectContext> VulkanContext::createGrContext(const GrContextOptions &options)
+sk_sp<SkiaGPU> VulkanContext::createGrContext(const GrContextOptions &options)
 {
     Device &device           = *m_Device;
     const Functions *vk      = m_Vk.get();
@@ -907,7 +907,7 @@ void VulkanContext::destroySharedImage(SharedImage *shared)
     *shared = SharedImage();
 }
 
-sk_sp<SkImage> VulkanContext::wrapSharedImage(GrDirectContext *gr, const SharedImage &shared, bool bottomUp,
+sk_sp<SkImage> VulkanContext::wrapSharedImage(SkiaGPU *gr, const SharedImage &shared, bool bottomUp,
                                               bool opaque, bool straight)
 {
     GrVkImageInfo info;
@@ -1060,7 +1060,7 @@ void VulkanContext::destroySwapchain()
 
     m_Vk->DeviceWaitIdle(device);
 
-    GrDirectContext *gr = nullptr;
+    SkiaGPU *gr = nullptr;
 
     for (Image &image : m_Images) {
         if (image.m_Surface) {
@@ -1149,7 +1149,7 @@ void VulkanContext::damageAll()
     }
 }
 
-sk_sp<SkSurface> VulkanContext::nextSurface(GrDirectContext *gr, SkRegion *dirty)
+sk_sp<SkSurface> VulkanContext::nextSurface(SkiaGPU *gr, SkRegion *dirty)
 {
     int width = 0, height = 0;
 
@@ -1309,7 +1309,7 @@ bool VulkanContext::copy(Commands &commands, Image &image, const SkRegion &regio
     return true;
 }
 
-bool VulkanContext::copyTurned(GrDirectContext *gr, Commands &commands, Image &image, const SkRegion &region)
+bool VulkanContext::copyTurned(SkiaGPU *gr, Commands &commands, Image &image, const SkRegion &region)
 {
     if (!image.m_Surface) {
         GrVkImageInfo info;
@@ -1455,7 +1455,7 @@ bool VulkanContext::canPresent()
     return true;
 }
 
-void VulkanContext::present(GrDirectContext *gr)
+void VulkanContext::present(SkiaGPU *gr)
 {
     if (!m_Surface || m_Presented || !gr) {
         return;
@@ -1540,7 +1540,7 @@ void VulkanContext::present(GrDirectContext *gr)
     m_Presented = true;
 }
 
-bool VulkanContext::readPixels(GrDirectContext *gr, uint8_t *pixels, int width, int height)
+bool VulkanContext::readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height)
 {
     if (!m_Surface || !gr || width <= 0 || height <= 0) {
         return false;

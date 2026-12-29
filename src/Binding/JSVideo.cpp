@@ -157,7 +157,7 @@ void JSVideo::frameCallback(AVFrame *avFrame)
 
     /* The GPU converts it to RGB, nothing refers to |avFrame| afterwards */
     sk_sp<SkImage> frame = Graphics::VideoFrameImage(
-        surface->getCanvas()->recordingContext(), avFrame);
+        Graphics::SkiaContext::GetGrContext(), avFrame);
 
     m_FrameImage       = frame;
     m_FrameColorFilter = Graphics::VideoFrameColorFilter(avFrame);

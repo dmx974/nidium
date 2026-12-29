@@ -64,12 +64,12 @@ public:
     ~MetalContext() override;
 
     /* See WindowRenderer */
-    sk_sp<GrDirectContext> createGrContext(const GrContextOptions &options) override;
-    sk_sp<SkSurface> nextSurface(GrDirectContext *gr, SkRegion *dirty = nullptr) override;
+    sk_sp<SkiaGPU> createGrContext(const GrContextOptions &options) override;
+    sk_sp<SkSurface> nextSurface(SkiaGPU *gr, SkRegion *dirty = nullptr) override;
     void addDamage(const SkRegion &damage) override;
     void damageAll() override;
-    void present(GrDirectContext *gr) override;
-    bool readPixels(GrDirectContext *gr, uint8_t *pixels, int width, int height) override;
+    void present(SkiaGPU *gr) override;
+    bool readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height) override;
 
     /*
         A texture that is a plane of |surface| : the same memory, nothing is
@@ -91,7 +91,7 @@ public:
         nothing to wait for).
     */
     static void *Event();
-    static uint64_t SignalWhenDrawn(GrDirectContext *gr, SkSurface *surface);
+    static uint64_t SignalWhenDrawn(SkiaGPU *gr, SkSurface *surface);
 
     /* The id<MTLTexture> |surface| draws in, null if it has none */
     static void *TextureOf(SkSurface *surface);
@@ -116,7 +116,7 @@ private:
         bool m_Stale = true;
     };
 
-    bool createBuffer(GrDirectContext *gr, int width, int height, Buffer *out);
+    bool createBuffer(SkiaGPU *gr, int width, int height, Buffer *out);
     void releaseBuffers();
 
     /* NSView *, CALayer * (the one of the view, then ours), id<MTLDevice>, id<MTLCommandQueue> */

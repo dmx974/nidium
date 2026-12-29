@@ -166,7 +166,7 @@ MetalContext::~MetalContext()
     [(id)m_Host release];
 }
 
-sk_sp<GrDirectContext> MetalContext::createGrContext(const GrContextOptions &options)
+sk_sp<SkiaGPU> MetalContext::createGrContext(const GrContextOptions &options)
 {
     GrMtlBackendContext backend;
 
@@ -190,7 +190,7 @@ void MetalContext::releaseBuffers()
     m_Current = -1;
 }
 
-bool MetalContext::createBuffer(GrDirectContext *gr, int width, int height, Buffer *out)
+bool MetalContext::createBuffer(SkiaGPU *gr, int width, int height, Buffer *out)
 {
     NSDictionary *properties = @{
         (id)kIOSurfaceWidth : @(width),
@@ -273,7 +273,7 @@ void MetalContext::damageAll()
     }
 }
 
-sk_sp<SkSurface> MetalContext::nextSurface(GrDirectContext *gr, SkRegion *dirty)
+sk_sp<SkSurface> MetalContext::nextSurface(SkiaGPU *gr, SkRegion *dirty)
 {
     if (!gr) {
         return nullptr;
@@ -373,7 +373,7 @@ sk_sp<SkSurface> MetalContext::nextSurface(GrDirectContext *gr, SkRegion *dirty)
     }
 }
 
-void MetalContext::present(GrDirectContext *gr)
+void MetalContext::present(SkiaGPU *gr)
 {
     if (m_Current == -1 || m_Presented || !gr) {
         return;
@@ -442,7 +442,7 @@ void MetalContext::present(GrDirectContext *gr)
     m_Presented = true;
 }
 
-bool MetalContext::readPixels(GrDirectContext *gr, uint8_t *pixels, int width, int height)
+bool MetalContext::readPixels(SkiaGPU *gr, uint8_t *pixels, int width, int height)
 {
     if (!m_Surface || !gr || width <= 0 || height <= 0) {
         return false;
@@ -473,7 +473,7 @@ void *MetalContext::Event()
     return event;
 }
 
-uint64_t MetalContext::SignalWhenDrawn(GrDirectContext *gr, SkSurface *surface)
+uint64_t MetalContext::SignalWhenDrawn(SkiaGPU *gr, SkSurface *surface)
 {
     static uint64_t value = 0;
 

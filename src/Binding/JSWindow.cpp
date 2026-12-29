@@ -1042,7 +1042,8 @@ bool JSWindow::JS_captureWindow(v8::Isolate *cx, JSCallArgs &args)
     SkImageInfo info = SkImageInfo::Make(surface->width(), surface->height(),
                                          kRGBA_8888_SkColorType, preview ? kUnpremul_SkAlphaType : kPremul_SkAlphaType);
 
-    if (!bitmap.tryAllocPixels(info) || !surface->readPixels(bitmap.pixmap(), 0, 0)) {
+    if (!bitmap.tryAllocPixels(info) || !Graphics::ReadGPUPixels(Graphics::SkiaContext::GetGrContext(), surface.get(), info, bitmap.getPixels(),
+                                    bitmap.rowBytes(), 0, 0)) {
         JSUtils::ReportError(cx, "captureWindow() : failed to read the window");
         return false;
     }

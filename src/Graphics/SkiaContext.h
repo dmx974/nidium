@@ -28,7 +28,6 @@
 class SkCanvas;
 class SkData;
 class SkFontMgr;
-class GrDirectContext;
 
 namespace Nidium {
 namespace Binding {
@@ -311,7 +310,7 @@ public:
         Get Skia GPU context.
         It's lazy created if it's not yet created and |fctx| is set
     */
-    static GrDirectContext *GetGrContext(Frontend::Context *fctx = nullptr);
+    static SkiaGPU *GetGrContext(Frontend::Context *fctx = nullptr);
 
     static uint32_t ParseColor(const char *str);
     static void GetStringColor(uint32_t color, char *out);
@@ -628,7 +627,7 @@ private:
     */
     void restoreCanvasState(SkCanvas *canvas, const SkM44 &matrix);
 
-    static sk_sp<GrDirectContext> CreateGrContext(Frontend::Context *fctx);
+    static sk_sp<SkiaGPU> CreateGrContext(Frontend::Context *fctx);
 
     void initPaints();
 

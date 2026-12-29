@@ -607,7 +607,7 @@ void UIKitUIInterface::memoryWarning()
     }
 
     /* What Skia keeps to draw faster : textures, glyphs */
-    if (GrDirectContext *gr = Graphics::SkiaContext::GetGrContext()) {
+    if (SkiaGPU *gr = Graphics::SkiaContext::GetGrContext()) {
         gr->freeGpuResources();
     }
 
