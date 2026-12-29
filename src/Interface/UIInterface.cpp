@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <signal.h>
 
+#include "Binding/JSUtils.h"
 #include "Core/Messages.h"
 #include "Core/TaskManager.h"
 #include "Core/Utils.h"
@@ -57,6 +58,9 @@ using Nidium::Frontend::NML;
 using Nidium::Frontend::InputEvent;
 using Nidium::Frontend::InputHandler;
 using Nidium::Frontend::InputTouch;
+
+/* What NL_loop_stop() clears (nl_netlib.c) */
+extern "C" int nl_running;
 
 namespace Nidium {
 namespace Interface {
@@ -635,6 +639,7 @@ void UIInterface::DisplayWakeup(nl_global *net, void *arg)
     FrameTrace::Count(FrameTrace::Woken);
 
     uii->tick(uii->m_DisplayTickTime.load());
+    uii->countIdleTick();
 }
 
 int UIInterface::HandleEvents(void *arg)
@@ -652,9 +657,11 @@ int UIInterface::HandleEvents(void *arg)
 
     if (uii->m_DisplayIdle) {
         /* Whatever needs a frame wakes the display : this is in case something didn't */
+        uii->m_InEventsTimer = true;
         uii->tick(0);
+        uii->m_InEventsTimer = false;
 
-        return 500;
+        return uii->m_DisplayIdle ? kIdleDelay : 1;
     }
 
     if (uii->m_DisplayPaced
@@ -667,9 +674,98 @@ int UIInterface::HandleEvents(void *arg)
     FrameTrace::Count(FrameTrace::TimerTicks);
     /* The display doesn't tick : the lines of the trace are asked from here */
     FrameTrace::Line(Core::Utils::GetTick());
+    uii->m_InEventsTimer = true;
     uii->tick(0);
+    uii->countIdleTick();
+    uii->m_InEventsTimer = false;
 
-    return 8;
+    return uii->m_DisplayIdle ? kIdleDelay : 8;
+}
+
+void UIInterface::startEventsTimer()
+{
+    /* From the timer itself, what it returns is when it runs next */
+    if (m_InEventsTimer) {
+        return;
+    }
+
+    if (m_EventsTimer) {
+        NL_timer_clearbyid(m_Gnet, m_EventsTimer, 1);
+    }
+
+    m_EventsTimer = NL_timer_getid(NL_timer_create(m_Gnet, 1, UIInterface::HandleEvents, this));
+}
+
+void UIInterface::countIdleTick()
+{
+    if (m_DisplayIdle) {
+        return;
+    }
+
+    bool pending = m_TickRanFrame || m_Held || !this->isContextReady() || m_TouchScroll.busy();
+
+#ifdef NIDIUM_WINDOW_RENDERER
+    pending = pending || (m_Renderer && m_Renderer->presentPending());
+#endif
+
+    /* NIDIUM_NO_REST=1 : the display always ticks, to compare with */
+    static const bool never = getenv("NIDIUM_NO_REST") != nullptr;
+
+    if (pending || never) {
+        m_IdleTicks = 0;
+    } else if (++m_IdleTicks >= kIdleTicks) {
+        m_IdleTicks   = 0;
+        m_DisplayIdle = this->restDisplay();
+    }
+}
+
+void UIInterface::wakeDisplay()
+{
+    m_IdleTicks = 0;
+
+    if (m_DisplayIdle) {
+        m_DisplayIdle = false;
+        this->startEventsTimer();
+    }
+}
+
+int64_t UIInterface::loopTurn(int64_t next)
+{
+    next = NL_loop_step(m_Gnet, next);
+
+    const uint64_t entries  = Binding::JSAutoEntry::Count();
+    const uint64_t messages = Core::Messages::HandledCount();
+    const bool ran          = entries != m_TurnEntries || messages != m_TurnMessages;
+
+    m_TurnEntries  = entries;
+    m_TurnMessages = messages;
+
+    /* What ran may have changed what is displayed */
+    if (m_DisplayIdle && (ran || (this->isContextReady() && m_NidiumCtx->frameRequested()))) {
+        this->wakeDisplay();
+
+        return 0;
+    }
+
+    return next;
+}
+
+void UIInterface::runTurns()
+{
+    int64_t next = 1000000;
+
+    while (true) {
+        while (m_Gnet->is_running && nl_running) {
+            next = this->loopTurn(next);
+        }
+
+        /* What stops the loop can be refused */
+        if (!m_Gnet->is_running || !m_Gnet->kill_handler || !m_Gnet->kill_handler(0, m_Gnet)) {
+            break;
+        }
+
+        nl_running = 1;
+    }
 }
 
 void UIInterface::tick(uint64_t frameTime)

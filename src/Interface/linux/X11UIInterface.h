@@ -8,6 +8,8 @@
 
 #include "Interface/sdl/SDLUIInterface.h"
 #include <gtk/gtk.h>
+#include <nl_netlib.h>
+#include <nl_events.h>
 
 namespace Nidium {
 namespace Interface {
@@ -86,9 +88,13 @@ protected:
         return 64;
     }
     void hitRefresh();
+    bool restDisplay() override;
     void onWindowCreated();
 
 private:
+    /* The connection of the display, in the loop */
+    struct _nl_fd_delegate m_DisplayIO = {};
+
     void processGtkPendingEvents();
 
     UIX11Console *m_Console;

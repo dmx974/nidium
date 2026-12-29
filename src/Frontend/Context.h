@@ -300,6 +300,11 @@ public:
         new frame of a video, an event of the window) calls requestFrame().
     */
     void requestFrame();
+    /* requestFrame() was called, and no frame ran since */
+    bool frameRequested() const
+    {
+        return m_FramesNeeded > 0;
+    }
 
     /*
         Where a press drags the window, for a window without title bar : the canvases that show,

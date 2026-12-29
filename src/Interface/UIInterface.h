@@ -250,9 +250,7 @@ public:
     {
     }
     /* Something may need a frame : the display ticks again (m_DisplayIdle) */
-    virtual void wakeDisplay()
-    {
-    }
+    virtual void wakeDisplay();
     /* |byFinger| : the mouse finger() makes of the first finger */
     void mouseMoved(int x, int y, float xrel, float yrel, bool byFinger = false);
     void mouseButton(int x, int y, bool down, int button, int clicks, bool byFinger = false);
@@ -1106,6 +1104,40 @@ protected:
 
     static void DisplayWakeup(nl_global *net, void *arg);
 
+    /* {{{ An application at rest (m_DisplayIdle) */
+    /*
+        The display stops once this many ticks in a row drew nothing : soon enough for a caret that blinks,
+        and not between the changes of what moves 20 times a second (to stop and start again costs more)
+    */
+    static const int kIdleTicks = 10;
+    /* What HandleEvents() waits then, in ms */
+    static const int kIdleDelay = 500;
+
+    /* After a tick() */
+    void countIdleTick();
+    /*
+        Stops what calls tick() at each refresh : from now on an event of the system calls wakeDisplay().
+        False when the platform can't tell that one waits (Windows for now), it's then asked as before.
+    */
+    virtual bool restDisplay()
+    {
+        return false;
+    }
+    /* (Re)starts the HandleEvents timer, which runs at the next turn of the loop */
+    void startEventsTimer();
+    /* One turn of the loop, which waits |next| ns at most. Returns what the next one can wait */
+    virtual int64_t loopTurn(int64_t next);
+    /* NL_loop_run(), with loopTurn() */
+    void runTurns();
+
+    int m_IdleTicks        = 0;
+    uint64_t m_EventsTimer = 0;
+    bool m_InEventsTimer   = false;
+    /* What had run at the end of the last turn : JSAutoEntry::Count() and Messages::HandledCount() */
+    uint64_t m_TurnEntries  = 0;
+    uint64_t m_TurnMessages = 0;
+    /* }}} */
+
     std::atomic<uint64_t> m_DisplayTickTime{ 0 };
     std::atomic<bool> m_DisplayTickPending{ false };
     /* Called during OS modal size/move loops to keep sockets, timers & messages alive */
@@ -1165,8 +1197,8 @@ protected:
     */
     bool m_Suspended = false;
     /*
-        The display doesn't tick : nothing was drawn for a while, the platform stopped asking (a
-        phone, for the battery). HandleEvents() ticks seldom then, in case native code needs a
+        The display doesn't tick : nothing was drawn for a while, the platform stopped asking (for
+        the battery). HandleEvents() ticks seldom then, in case native code needs a
         frame without waking it ; whatever wakes it up calls wakeDisplay().
     */
     bool m_DisplayIdle = false;
