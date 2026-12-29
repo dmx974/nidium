@@ -247,7 +247,7 @@ In order to avoid high memory usage, one should stop calling 'Socket.write' when
     SeesDocs( "Socket.listen|SocketClient.sendFile|SocketClient.write|SocketClient.disconnect|HTTPServer" ).append( "Socket.write " ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
-    [ParamDoc( 'data', "data to send", "string|ArrayBuffer", NO_Default, IS_Obligated ) ],
+    [ParamDoc( 'data', "data to send", "string|ArrayBuffer|TypedArray", NO_Default, IS_Obligated ) ],
     ReturnDoc( "bytes written", "integer" )
 )
 
@@ -255,7 +255,7 @@ FunctionDoc( "Socket.write", "Write data.",
     SeesDocs( "Socket.listen|Socket.connect|Socket.write|Socket.disconnect|Socket.SendTo|SocketClient.write|SocketClient.disconnect|HTTPServer" ),
     NO_Examples,
     IS_Dynamic, IS_Public, IS_Fast,
-    [ParamDoc( 'data', "data to send", "string|ArrayBuffer", NO_Default, IS_Obligated ) ],
+    [ParamDoc( 'data', "data to send", "string|ArrayBuffer|TypedArray", NO_Default, IS_Obligated ) ],
     ReturnDoc( "bytes written", "integer" )
 )
 
@@ -300,7 +300,7 @@ s.onaccept = function(clientSocket) {
     [
         ParamDoc( "ip", "The Ip to send to", 'string', NO_Default, IS_Obligated ),
         ParamDoc( "port", "Portnumber", 'integer', NO_Default, IS_Obligated ),
-        ParamDoc( "data", "The data to send", "string|ArrayBuffer", NO_Default, IS_Obligated )
+        ParamDoc( "data", "The data to send", "string|ArrayBuffer|TypedArray", NO_Default, IS_Obligated )
     ],
     NO_Returns
 )

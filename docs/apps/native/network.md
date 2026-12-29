@@ -111,9 +111,9 @@ Set them before data arrives (before `connect()`/`listen()` is simplest).
 
 | | |
 |---|---|
-| `write(data)` | `data` is a string (sent as UTF-8) or an `ArrayBuffer`. Returns `0` when it was sent or gathered for sending, a positive number when it had to be queued in memory (the system buffer is full: wait for `ondrain` before writing more), `-1` when the socket isn't connected (with a warning) |
+| `write(data)` | `data` is a string (sent as UTF-8), an `ArrayBuffer`, a typed array or a `DataView` (their bytes). Returns `0` when it was sent or gathered for sending, a positive number when it had to be queued in memory (the system buffer is full: wait for `ondrain` before writing more), `-1` when the socket isn't connected (with a warning) |
 | `disconnect()` | closes after what was written is sent |
-| `sendTo(ip, port, data)` | UDP only, on a socket that `listen("udp")`ed: sends a datagram. A string is sent as Latin-1 (one byte per character, unlike `write()`): send text as an `ArrayBuffer` from `TextEncoder` |
+| `sendTo(ip, port, data)` | UDP only, on a socket that `listen("udp")`ed: sends a datagram. `data` is the same as for `write()` |
 | `onconnect()` | client connected |
 | `onread(data)` / `onread(client, data)` | data received (client socket / server socket) |
 | `ondisconnect()` / `ondisconnect(client)` | connection closed, refused or failed |
@@ -435,7 +435,7 @@ IPv6 literals aren't accepted. An unreachable resolver ends with an error after 
 - The server-side objects come first in the server callbacks: `server.onread(client, data)`,
   `wss.onmessage(client, ev)`.
 - Socket `encoding` must be `"utf8"` to decode UTF-8; the default decodes one byte per character. `write()` of a
-  string always sends UTF-8, and stops at the first NUL character: send binary data as an `ArrayBuffer`.
+  string always sends UTF-8: send binary data as an `ArrayBuffer` or a typed array.
 - `WebSocket.send()` before `onopen` is lost. The client has no `readyState` nor `onerror`.
 - No HTTPS or WSS server, no IPv6, no HTTP/2, no cookie handling, no compressed bodies (gzip).
 - `connect("unix")` exists in the code (the host is the path of the socket) but didn't connect in a test: don't

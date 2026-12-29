@@ -24,6 +24,46 @@
 namespace Nidium {
 namespace Binding {
 
+/*
+    The bytes of what JS sends : a string, as UTF-8 and whole (it can have a
+    NUL), an ArrayBuffer or a view of one. They are the ones of the value, or
+    of this object : to send before any JS runs again.
+*/
+class DataToSend
+{
+public:
+    /* false : |val| is something else, and |method| throws */
+    bool read(v8::Isolate *cx, v8::Local<v8::Value> val, const char *method)
+    {
+        if (val->IsString()) {
+            m_Text.encodeUtf8(cx, val.As<v8::String>());
+
+            m_Bytes  = reinterpret_cast<uint8_t *>(m_Text.ptr());
+            m_Length = m_Text.length();
+
+            return true;
+        }
+
+        if (JSUtils::ReadBufferData(val, &m_Storage, &m_Bytes, &m_Length)) {
+            return true;
+        }
+
+        JSUtils::ReportError(cx,
+                       "%s() invalid data (must be a string, an ArrayBuffer "
+                       "or a typed array)",
+                       method);
+
+        return false;
+    }
+
+    uint8_t *m_Bytes = nullptr;
+    size_t m_Length  = 0;
+
+private:
+    JSAutoByteString m_Text;
+    JSUtils::ViewStorage m_Storage;
+};
+
 JSSocketBase::JSSocketBase(v8::Isolate *cx, const char *host,
                    unsigned short port)
     : m_Socket(NULL), m_Flags(0),
@@ -605,39 +645,14 @@ bool JSSocket::JS_write(v8::Isolate *cx, JSCallArgs &args)
         return true;
     }
 
-    if (args[0]->IsString()) {
-        JSAutoByteString cdata;
-        v8::Local<v8::String> str = args[0].As<v8::String>();
-        cdata.encodeUtf8(cx, str);
+    DataToSend data;
 
-        int ret = this->write(reinterpret_cast<unsigned char *>(cdata.ptr()),
-                                strlen(cdata.ptr()), NL_DATA_COPY);
-
-        args.rval().setInt32(ret);
-
-    } else if (args[0]->IsObject()) {
-        v8::Local<v8::Object> objdata = JSUtils::ToObjectOrNull(args[0]);
-
-        if (objdata.IsEmpty() || !objdata->IsArrayBuffer()) {
-            JSUtils::ReportError(cx,
-                           "write() invalid data (must be either a string or "
-                           "an ArrayBuffer)");
-            return false;
-        }
-        uint32_t len  = objdata.As<v8::ArrayBuffer>()->ByteLength();
-
-        uint8_t *data = JSUtils::BufferData(objdata);
-
-        int ret = this->write(data, len, NL_DATA_COPY);
-
-        args.rval().setInt32(ret);
-
-    } else {
-        JSUtils::ReportError(
-            cx,
-            "write() invalid data (must be either a string or an ArrayBuffer)");
+    if (!data.read(cx, args[0], "write")) {
         return false;
     }
+
+    args.rval().setInt32(
+        this->write(data.m_Bytes, data.m_Length, NL_DATA_COPY));
 
     return true;
 }
@@ -676,34 +691,14 @@ bool JSSocket::JS_sendTo(v8::Isolate *cx, JSCallArgs &args)
 
     JSAutoByteString cip(cx, ip);
 
-    if (args[2]->IsString()) {
-        JSAutoByteString cdata;
-        cdata.encodeLatin1(cx, args[2].As<v8::String>());
+    DataToSend data;
 
-        nl_socket_write_udp(this->m_Socket, cdata.ptr(), cdata.length(),
-                             cip.ptr(), static_cast<uint16_t>(port));
-    } else if (args[2]->IsObject()) {
-        v8::Local<v8::Object> objdata = JSUtils::ToObjectOrNull(args[2]);
-
-        if (objdata.IsEmpty() || !objdata->IsArrayBuffer()) {
-            JSUtils::ReportError(cx,
-                           "sendTo() invalid data (must be either a string or "
-                           "an ArrayBuffer)");
-            return false;
-        }
-        uint32_t len  = objdata.As<v8::ArrayBuffer>()->ByteLength();
-
-        uint8_t *data = JSUtils::BufferData(objdata);
-
-        nl_socket_write_udp(this->m_Socket, reinterpret_cast<char *>(data),
-                             len, cip.ptr(), static_cast<uint16_t>(port));
-
-    } else {
-        JSUtils::ReportError(cx,
-                       "sendTo() invalid data (must be either a string or an "
-                       "ArrayBuffer)");
+    if (!data.read(cx, args[2], "sendTo")) {
         return false;
     }
+
+    nl_socket_write_udp(m_Socket, reinterpret_cast<char *>(data.m_Bytes),
+                        data.m_Length, cip.ptr(), static_cast<uint16_t>(port));
 
     return true;
 }
@@ -931,40 +926,14 @@ bool JSSocketClientConnection::JS_write(v8::Isolate *cx, JSCallArgs &args)
         return true;
     }
 
-    if (args[0]->IsString()) {
+    DataToSend data;
 
-        JSAutoByteString cdata;
-        v8::Local<v8::String> str = args[0].As<v8::String>();
-        cdata.encodeUtf8(cx, str);
-
-        int ret = this->write(reinterpret_cast<unsigned char *>(cdata.ptr()),
-                                strlen(cdata.ptr()), NL_DATA_COPY);
-
-        args.rval().setInt32(ret);
-
-    } else if (args[0]->IsObject()) {
-        v8::Local<v8::Object> objdata = JSUtils::ToObjectOrNull(args[0]);
-
-        if (objdata.IsEmpty() || !objdata->IsArrayBuffer()) {
-            JSUtils::ReportError(cx,
-                           "write() invalid data (must be either a string or "
-                           "an ArrayBuffer)");
-            return false;
-        }
-        uint32_t len  = objdata.As<v8::ArrayBuffer>()->ByteLength();
-
-        uint8_t *data = JSUtils::BufferData(objdata);
-
-        int ret = this->write(data, len, NL_DATA_COPY);
-
-        args.rval().setInt32(ret);
-
-    } else {
-        JSUtils::ReportError(
-            cx,
-            "write() invalid data (must be either a string or an ArrayBuffer)");
+    if (!data.read(cx, args[0], "write")) {
         return false;
     }
+
+    args.rval().setInt32(
+        this->write(data.m_Bytes, data.m_Length, NL_DATA_COPY));
 
     return true;
 }

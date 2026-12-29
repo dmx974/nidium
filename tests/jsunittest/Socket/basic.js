@@ -318,3 +318,94 @@ Tests.registerAsync("Socket listen again once closed", function(next) {
         client.connect();
     }, 50);
 }, 2000);
+
+/*
+    The strings go whole, whatever they contain (they stopped at their first
+    NUL), and a view sends the bytes it shows, not its whole buffer
+*/
+Tests.registerAsync("Socket write (NUL in a string, typed arrays)", function(next) {
+    var send = function(socket) {
+        var bytes = new Uint8Array([9, 1, 0, 2, 9]);
+
+        socket.write("a\0\u00e9\0");
+        socket.write(bytes.subarray(1, 4));
+        socket.write(new DataView(bytes.buffer, 3, 1));
+        socket.write(new Uint16Array([0x0303]));
+        socket.write(new Uint8Array(100).fill(7).subarray(10, 80));
+        socket.write(bytes.buffer);
+    };
+    var expected = [97, 0, 195, 169, 0, 1, 0, 2, 2, 3, 3]
+        .concat(new Array(70).fill(7), [9, 1, 0, 2, 9]);
+    var server = new Socket("127.0.0.1", 9049).listen();
+    var client = new Socket("127.0.0.1", 9049).connect();
+    var fromServer = [], fromClient = [], done = false;
+
+    server.binary = true;
+    client.binary = true;
+
+    var check = function() {
+        if (done || fromServer.length < expected.length || fromClient.length < expected.length) {
+            return;
+        }
+
+        done = true;
+        Assert.equal(fromServer.join(), expected.join(), "what a client of the server gets");
+        Assert.equal(fromClient.join(), expected.join(), "what the server gets");
+
+        [{}, [1, 2], 12, null, undefined].forEach(function(data) {
+            Assert.throws(function() { client.write(data); });
+        });
+
+        client.disconnect();
+        server.disconnect();
+        next();
+    };
+
+    server.onaccept = function(peer) {
+        send(peer);
+    };
+    client.onconnect = function() {
+        send(client);
+    };
+    server.onread = function(peer, data) {
+        fromClient.push(...new Uint8Array(data));
+        check();
+    };
+    client.onread = function(data) {
+        fromServer.push(...new Uint8Array(data));
+        check();
+    };
+}, 2000);
+
+Tests.registerAsync("Socket sendTo (typed array)", function(next) {
+    var server = new Socket("127.0.0.1", 9050).listen("udp");
+    var receiver = new Socket("127.0.0.1", 9051).listen("udp");
+
+    receiver.binary = true;
+    receiver.onmessage = function(data) {
+        Assert.equal(new Uint8Array(data).join(), "1,0,2");
+        Assert.throws(function() { server.sendTo("127.0.0.1", 9051, {}); });
+
+        server.disconnect();
+        receiver.disconnect();
+        next();
+    };
+
+    server.sendTo("127.0.0.1", 9051, new Uint8Array([9, 1, 0, 2, 9]).subarray(1, 4));
+}, 2000);
+
+Tests.registerAsync("Socket sendTo (a string is UTF-8)", function(next) {
+    var server = new Socket("127.0.0.1", 9052).listen("udp");
+    var receiver = new Socket("127.0.0.1", 9053).listen("udp");
+
+    receiver.binary = true;
+    receiver.onmessage = function(data) {
+        Assert.equal(new TextDecoder().decode(data), "h\u00e9 \u20ac \ud83d\ude00\0!");
+
+        server.disconnect();
+        receiver.disconnect();
+        next();
+    };
+
+    server.sendTo("127.0.0.1", 9053, "h\u00e9 \u20ac \ud83d\ude00\0!");
+}, 2000);
