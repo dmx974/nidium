@@ -98,7 +98,6 @@ nl_global *NL_init()
         return NULL;
     }
 #endif
-    memset(&net->logger, 0, sizeof(net->logger));
 
     /* Store net in a Thread local storage */
     if (g_NLThreadContext != NULL) {
@@ -150,9 +149,6 @@ void NL_destroy(nl_global *net)
 #ifndef _WIN32
     close(net->urandom_fd);
 #endif
-    if (net->logger.cleanup) {
-        net->logger.cleanup(net->logger.ctx, net->logger.cb_args);
-    }
     //  destroying rest
     free(net);
 

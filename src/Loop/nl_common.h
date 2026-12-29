@@ -120,7 +120,6 @@ struct _nl_global {
         unsigned int left;
     } ws_keys;
 
-    nl_logger_t logger;
 };
 
 #endif

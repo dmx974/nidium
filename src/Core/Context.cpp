@@ -108,6 +108,9 @@ Context::~Context()
     NL_timer_destroy(m_Net, m_PingTimer);
     destroyJS();
 
+    /* What the other threads log from now on isn't for this object */
+    NL_setlogger(NL_LOG_ERROR, nullptr, nullptr, nullptr, nullptr);
+
     /*
         We need to cleanup the message queue beforehand
         because the Messages base classe would try to call "delMessageForDest"

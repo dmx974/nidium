@@ -349,6 +349,14 @@ Tests.register("File.writeSync (utf8)", function(next) {
 
 // }}}
 
+// The error is logged by the thread that opens the file, which has no loop : it crashed
+Tests.registerAsync("File.open (a directory, to write)", function(next) {
+    new File(__dirname + "doesexists").open("w", function(err) {
+        Assert.equal(!!err, true);
+        next();
+    });
+}, 2000);
+
 // {{{ fs
 Tests.registerAsync("fs.readDir", function(next) {
     var done = false;

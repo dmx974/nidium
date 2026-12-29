@@ -138,7 +138,11 @@ void Context::log(const char *str)
 {
     /* The console is a window, only the main thread can use it */
     if (!this->isGenesisThread()) {
-        this->postMessage(strdup(str), kContextMessage_threadLog, true);
+        char *copy = strdup(str);
+
+        if (!this->postMessage(copy, kContextMessage_threadLog, true)) {
+            free(copy);
+        }
         return;
     }
 

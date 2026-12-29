@@ -40,6 +40,11 @@ typedef struct _nl_logger_t {
     void *                   ctx;
 } nl_logger_t;
 
+/*
+    The logger of the process. NL_log() and NL_logf() can be called from any
+    thread, and so is the callback. Once NL_setlogger() returned nothing uses
+    the one there was before, whose cleanup was called.
+*/
 void NL_setlogger(const nl_log_lvl_t lvl,
     const nl_log_init_callback_t init, const nl_log_log_callback_t log,
     const nl_log_cleanup_callback_t cleanup, void *ctx);
