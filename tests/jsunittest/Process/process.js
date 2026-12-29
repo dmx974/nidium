@@ -34,6 +34,13 @@ Tests.register("process.setOwner (invalid calls)", function() {
         Assert(("" + error).indexOf("Operation not permitted") != -1, "" + error);
         Assert.equal(process.getOwner().uid, owner.uid);
     }
+
+    // A group that isn't a text (it was read as one, whatever it was)
+    if (owner.user !== null) {
+        Assert.throws(function() {
+            process.setOwner(owner.uid, { toString: function() { throw new TypeError("no text"); } });
+        }, TypeError);
+    }
 });
 
 Tests.register("process.setOwner(uid, gid)/getOwner", function() {

@@ -160,7 +160,12 @@ bool JSProcess::JS_setOwner(v8::Isolate *cx, JSCallArgs &args)
             return false;
         }
     } else if (argc > 1) {
-        v8::Local<v8::String> group = args[1].As<v8::String>();
+        v8::Local<v8::String> group = JSUtils::ToString(cx, args[1]);
+
+        if (group.IsEmpty()) {
+            return false;
+        }
+
         JSAutoByteString cgroup;
 
         cgroup.encodeUtf8(cx, group);

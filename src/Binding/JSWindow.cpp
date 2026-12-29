@@ -1953,6 +1953,10 @@ bool JSWindow::JSSetter_title(v8::Isolate *cx,
 
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
 
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString title(cx, vpStr);
     NUI->setWindowTitle(title.ptr());
 
@@ -2666,13 +2670,16 @@ bool JSWindow::JS_center(v8::Isolate *cx, JSCallArgs &args)
 
 bool JSWindow::JS_setPosition(v8::Isolate *cx, JSCallArgs &args)
 {
-    int x = (args[0]->IsUndefined() || args[0]->IsNull())
-                ? NIDIUM_WINDOWPOS_UNDEFINED_MASK
-                : args[0].As<v8::Int32>()->Value();
+    int32_t x = NIDIUM_WINDOWPOS_UNDEFINED_MASK;
+    int32_t y = NIDIUM_WINDOWPOS_UNDEFINED_MASK;
 
-    int y = (args[1]->IsUndefined() || args[1]->IsNull())
-                ? NIDIUM_WINDOWPOS_UNDEFINED_MASK
-                : args[1].As<v8::Int32>()->Value();
+    if (!args[0]->IsNullOrUndefined() && !JSUtils::ToInt32(cx, args[0], &x)) {
+        return false;
+    }
+
+    if (!args[1]->IsNullOrUndefined() && !JSUtils::ToInt32(cx, args[1], &y)) {
+        return false;
+    }
 
     Context::GetObject<Frontend::Context>(cx)->getUI()->setWindowPosition(x, y);
 

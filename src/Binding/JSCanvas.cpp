@@ -1365,7 +1365,12 @@ bool JSCanvas::JS_getContext(v8::Isolate *cx, JSCallArgs &args)
     Context *nctx   = Context::GetObject<Frontend::Context>(cx);
     UIInterface *ui = nctx->getUI();
 
-    v8::Local<v8::String> mode = args[0].As<v8::String>();
+    v8::Local<v8::String> mode = JSUtils::ToString(cx, args[0]);
+
+    if (mode.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString cmode(cx, mode);
     CanvasContext::mode ctxmode = CanvasContext::CONTEXT_2D;
     /* Of WebGL : 1, or 2 for "webgl2" */
@@ -2544,10 +2549,15 @@ static bool GetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter, JSRval 
     const YGValue val = static_cast<YGValue>(
         facebook::yoga::resolveRef(node)->style().gap(facebook::yoga::scopedEnum(gutter)));
 
-    if (isnan(val)) {
+    if (val.unit == YGUnitPercent) {
+        char str[32];
+
+        snprintf(str, sizeof(str), "%g%%", val.value);
+        vp.setString(JSUtils::NewString(cx, str));
+    } else if (val.unit != YGUnitPoint || isnan(val.value)) {
         vp.setUndefined();
     } else {
-        vp.setNumber(val);
+        vp.setNumber(val.value);
     }
 
     return true;
@@ -2650,6 +2660,11 @@ bool JSCanvas::JSSetter_flexShrink(v8::Isolate *cx, v8::Local<v8::Value> vp)
 bool JSCanvas::JSSetter_flexBasis(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString setstr(cx, vpStr);
 
     if (strcmp("auto", setstr.ptr()) == 0) {

@@ -47,3 +47,31 @@ Tests.register("Canvas id given to another canvas", function() {
     second.id = "canvas-id-last";
     Assert(!document.getCanvasById("canvas-id-twice"), "nobody has it anymore");
 });
+
+// The exception of the conversion goes to who sets the property (it ended the process)
+Tests.register("Canvas properties given what isn't a text", function() {
+    var canvas = new Canvas(10, 10), ctx = canvas.getContext("2d");
+    var bad = [Symbol("x"), { toString: function() { throw new TypeError("no text"); } }];
+    var title = window.title;
+
+    ctx.lineCap = "round";
+
+    bad.forEach(function(value) {
+        ["shadowColor", "fontStyle", "textBaseline", "textAlign", "fontFamily", "fontFile",
+         "globalCompositeOperation", "lineCap", "lineJoin"].forEach(function(name) {
+            Assert.throws(function() { ctx[name] = value; }, TypeError, name);
+        });
+
+        Assert.throws(function() { canvas.flexBasis = value; }, TypeError, "flexBasis");
+        Assert.throws(function() { new Canvas(10, 10).getContext(value); }, TypeError, "getContext()");
+        Assert.throws(function() { window.title = value; }, TypeError, "title");
+    });
+
+    Assert.throws(function() {
+        window.setPosition({ valueOf: function() { throw new TypeError("no number"); } }, 0);
+    }, TypeError, "setPosition()");
+
+    Assert.equal(ctx.lineCap, "round");
+    Assert.equal(window.title, title);
+});
+

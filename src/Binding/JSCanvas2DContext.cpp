@@ -1274,6 +1274,11 @@ bool Canvas2DContext::JSSetter_shadowColor(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString color(cx, vpStr);
     m_Skia->setShadowColor(color.ptr());
 
@@ -1294,6 +1299,11 @@ bool Canvas2DContext::JSSetter_fontStyle(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString style(cx, vpStr);
     m_Skia->setFontStyle(style.ptr());
 
@@ -1430,6 +1440,11 @@ bool Canvas2DContext::JSSetter_textBaseline(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString baseline(cx, vpStr);
     m_Skia->textBaseline(baseline.ptr());
 
@@ -1440,6 +1455,11 @@ bool Canvas2DContext::JSSetter_textAlign(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString align(cx, vpStr);
     m_Skia->textAlign(align.ptr());
 
@@ -1450,8 +1470,13 @@ bool Canvas2DContext::JSSetter_fontFamily(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString font(cx, vpStr);
-    m_Skia->setFontType(font.ptr(), JSDocument::GetInstanceSingleton());;
+    m_Skia->setFontType(font.ptr(), JSDocument::GetInstanceSingleton());
 
     return true;
 }
@@ -1461,6 +1486,11 @@ bool Canvas2DContext::JSSetter_fontFile(v8::Isolate *cx,
 {
 
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString font(cx, vpStr);
 
     if (!m_Skia->setFontFile(font.ptr())) {
@@ -1658,6 +1688,11 @@ bool Canvas2DContext::JSSetter_globalCompositeOperation(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString composite(cx, vpStr);
     m_Skia->setGlobalComposite(composite.ptr());
 
@@ -1668,6 +1703,11 @@ bool Canvas2DContext::JSSetter_lineCap(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString lineCap(cx, vpStr);
     m_Skia->setLineCap(lineCap.ptr());
 
@@ -1678,6 +1718,11 @@ bool Canvas2DContext::JSSetter_lineJoin(v8::Isolate *cx,
     v8::Local<v8::Value> vp)
 {
     v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
+
+    if (vpStr.IsEmpty()) {
+        return false;
+    }
+
     JSAutoByteString lineJoin(cx, vpStr);
     m_Skia->setLineJoin(lineJoin.ptr());
 
