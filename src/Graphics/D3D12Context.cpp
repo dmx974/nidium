@@ -138,6 +138,8 @@ struct Devices
 
     bool start(WGPUDevice dawn);
     bool start11();
+    /* Everything goes : the device was lost */
+    void stop();
 };
 } // namespace
 
@@ -191,6 +193,51 @@ bool Devices::start(WGPUDevice dawn)
     }
 
     return true;
+}
+
+void Devices::stop()
+{
+    if (watch) {
+        /* Once what it calls returned */
+        UnregisterWaitEx(watch, INVALID_HANDLE_VALUE);
+        watch = nullptr;
+    }
+
+    for (HANDLE *handle : { &removed, &reached, &shared }) {
+        if (*handle) {
+            CloseHandle(*handle);
+            *handle = nullptr;
+        }
+    }
+
+    used.clear();
+
+    if (context11) {
+        /* It keeps what it was given until it's flushed */
+        context11->ClearState();
+        context11->Flush();
+    }
+
+    drawn.Reset();
+    drawn11.Reset();
+    fence11.Reset();
+    context11.Reset();
+    device11.Reset();
+    tried11 = false;
+    life.Reset();
+    fence.Reset();
+    queue.Reset();
+    submission = draws = 0;
+
+    if (device) {
+        const ULONG left = device.Detach()->Release();
+
+        if (left) {
+            ndm_logf(NDM_LOG_ERROR, "D3D12Context",
+                     "The device that was lost still has %lu references : no other one can be made before they go",
+                     left);
+        }
+    }
 }
 
 bool Devices::start11()
@@ -512,18 +559,91 @@ D3D12Context *D3D12Context::Create(void *window, bool transparent)
     return self;
 }
 
+/*
+    The library, which stays loaded : Dawn lets it go with its instance, and it crashes when it's loaded a second time
+    in a process
+*/
+static HMODULE KeepDirect3D()
+{
+    static const HMODULE library = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    return library;
+}
+
+/*
+    The device of |adapter|, that every one who asks for one then gets : null as long as something refers to one
+    that was lost. Dawn would give another GPU, or the processor, in its place.
+*/
+static ComPtr<ID3D12Device> MakeDevice(IDXGIAdapter1 *adapter)
+{
+    const auto create
+        = reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(KeepDirect3D(), "D3D12CreateDevice"));
+    ComPtr<ID3D12Device> device;
+
+    if (!create || FAILED(create(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+        return nullptr;
+    }
+
+    return device;
+}
+
+void D3D12Context::dropDevice()
+{
+    Window *window = m_Window.get();
+
+    m_Surface.reset();
+    m_Presented = m_Submitted = true;
+    m_Pending                 = false;
+
+    if (window->visual) {
+        /* It has the swap chain, which has the queue */
+        window->visual->SetContent(nullptr);
+        window->composition->Commit();
+    }
+
+    window->chain.Reset();
+    window->texture.Reset();
+    window->commands.Reset();
+    window->textureWidth = window->textureHeight = 0;
+
+    for (UINT i = 0; i < kBuffers; i++) {
+        window->allocators[i].Reset();
+        window->copies[i] = 0;
+    }
+
+    if (window->ready) {
+        CloseHandle(window->ready);
+        window->ready = nullptr;
+    }
+
+    window->isReady = false;
+}
+
 sk_sp<SkiaGPU> D3D12Context::createGrContext(const GrContextOptions &)
 {
     dawn::native::d3d::RequestAdapterOptionsLUID options;
+    /* In the place of one that was lost : on a GPU, or later */
+    const bool again = IsLost();
+    ComPtr<ID3D12Device> made;
     ComPtr<IDXGIFactory1> factory;
     ComPtr<IDXGIAdapter1> adapter;
     DXGI_ADAPTER_DESC1 description = {};
 
-    /* The GPU of the main display, then whatever Dawn finds */
+    KeepDirect3D();
+
+    if (again) {
+        Get().stop();
+    }
+
+    /* The GPU of the main display (looked up again : its driver was maybe updated), then whatever Dawn finds */
     const bool found = SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))
                        && SUCCEEDED(factory->EnumAdapters1(0, &adapter)) && SUCCEEDED(adapter->GetDesc1(&description));
 
     options.adapterLUID = description.AdapterLuid;
+
+    if (again && (!found || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || !(made = MakeDevice(adapter.Get())))) {
+        return nullptr;
+    }
 
     std::unique_ptr<DawnDevice> dawn
         = DawnDevice::Create(WGPUBackendType_D3D12, found ? reinterpret_cast<WGPUChainedStruct *>(&options) : nullptr,
@@ -534,8 +654,17 @@ sk_sp<SkiaGPU> D3D12Context::createGrContext(const GrContextOptions &)
     }
 
     ndm_logf(NDM_LOG_INFO, "D3D12Context", "Direct3D 12 : %ls", description.Description);
+    /* It's this one that can be from here on */
+    g_Lost = false;
 
-    return GraphiteContext::CreateDawn(std::move(dawn));
+    sk_sp<SkiaGPU> context = GraphiteContext::CreateDawn(std::move(dawn));
+
+    if (!context && again) {
+        /* To try again */
+        g_Lost = true;
+    }
+
+    return context;
 }
 
 void D3D12Context::setTransparent(bool transparent)

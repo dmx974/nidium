@@ -41,6 +41,15 @@ std::shared_ptr<CanvasSurface> CanvasSurface::Create(int width,
 {
     Frontend::Context *nctx = Frontend::Context::GetObject<Frontend::Context>();
 
+    if (SkiaContext::IsDeviceLost()) {
+        /* A real one with the others (SkiaContext::remakeSurface()) */
+        auto none = std::make_shared<CanvasSurface>(width, height, nullptr);
+
+        none->lose();
+
+        return none;
+    }
+
     /* Check for reusable surface */
     auto cached = nctx->m_ContextCache.getCachedSurface(width, height);
     if (cached) {
@@ -147,6 +156,26 @@ void CanvasSurface::setSurface(sk_sp<SkSurface> newSurface)
     }
 
     m_SkiaSurface = newSurface;
+    m_Lost = false;
+}
+
+void CanvasSurface::lose()
+{
+    this->setSurface(SkSurfaces::Null(nidium_max(m_Width, 1), nidium_max(m_Height, 1)));
+    m_Lost = true;
+}
+
+bool CanvasSurface::remake(SkiaGPU *gr)
+{
+    sk_sp<SkSurface> surface = CreateSurface(gr, m_Width, m_Height, m_Multisampling);
+
+    if (!surface) {
+        return false;
+    }
+
+    this->setSurface(surface);
+
+    return true;
 }
 
 void CanvasSurface::reset()

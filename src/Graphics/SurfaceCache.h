@@ -29,6 +29,13 @@ public:
     }
 
     /*
+        The device is lost : what still has a surface of it (a context whose
+        canvas is gone) draws nothing. The canvases put theirs back when they
+        have one again.
+    */
+    void lose();
+
+    /*
         Release the surfaces that have no canvas anymore. They are kept for
         one more period, so that a canvas of the same size created in the
         meantime gets one of them.

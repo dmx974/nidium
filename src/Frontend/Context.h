@@ -189,6 +189,15 @@ public:
     }
 
     /*
+        The device of the GPU was lost : nothing of what is displayed keeps
+        anything of it. remakeGraphics() : there is another one, and the
+        window is drawn whole. Never during a frame nor under JS
+        (UIInterface::recoverDevice()).
+    */
+    void loseGraphics();
+    void remakeGraphics();
+
+    /*
         A frame is running (its callbacks, layout, events, paint) : JS that
         stops there (a debugger) mustn't change the tree of the canvases
     */

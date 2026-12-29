@@ -88,6 +88,12 @@ public:
 
     void paint() override;
 
+    /* The image of its record */
+    void loseGraphics() override
+    {
+        m_Record.changed();
+    }
+
     /*
         What the frame draws without a record of the style : its quads, and
         the record of its text or null. False when it's to be composed as any

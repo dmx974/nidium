@@ -47,6 +47,20 @@ std::shared_ptr<CanvasSurface> SurfaceCache::getCachedSurface(int width, int hei
     return nullptr;
 }
 
+void SurfaceCache::lose()
+{
+    for (auto &entry : m_Store) {
+        for (auto &surface : entry.second) {
+            if (surface.use_count() > 1 && !surface->isLost()) {
+                surface->lose();
+            }
+        }
+    }
+
+    m_Store.clear();
+    m_Counter = 0;
+}
+
 SurfaceCache::Stats SurfaceCache::stats() const
 {
     Stats st;

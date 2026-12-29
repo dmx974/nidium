@@ -137,6 +137,8 @@ public:
     bool m_SetterDisabled;
 
     void markFrame(uint64_t frame) override;
+    void loseGraphics() override;
+    void remakeGraphics() override;
     void clear(uint32_t color = 0x00000000) override;
 
     uint32_t getTextureID() const override;

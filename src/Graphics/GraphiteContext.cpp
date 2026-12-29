@@ -333,22 +333,21 @@ sk_sp<GraphiteContext> GraphiteContext::CreateDawn(std::unique_ptr<DawnDevice> d
 
 GraphiteContext::~GraphiteContext()
 {
+    /* What it compiles ahead */
+    m_Pipelines.reset();
+
     if (m_Images) {
         m_Images->clear();
     }
 
     m_Recorder.reset();
+#ifdef NIDIUM_DAWN
+    if (m_Dawn) {
+        /* The context waits for the pixels that were asked, which a device that is lost never gives */
+        m_Dawn->destroy();
+    }
+#endif
     m_Context.reset();
-}
-
-void GraphiteContext::abandon()
-{
-    m_Pipelines.reset();
-    m_Images->clear();
-    /* Its surfaces have no recorder then */
-    m_Recorder.reset();
-    /* Nothing asks for a pipeline anymore */
-    m_Workers.reset();
 }
 
 bool GraphiteContext::submit(bool wait)
@@ -423,6 +422,7 @@ void GraphiteContext::freeGpuResources()
 // }}}
 
 // {{{ SkiaGPU.h
+/* |gpu| is null while the device that was lost can't be made again : nothing is made then */
 SkSurfaceProps TextSurfaceProps(uint32_t flags)
 {
     return SkSurfaceProps(flags, kUnknown_SkPixelGeometry);
@@ -431,6 +431,10 @@ SkSurfaceProps TextSurfaceProps(uint32_t flags)
 sk_sp<SkSurface> MakeGPUSurface(SkiaGPU *gpu, const SkImageInfo &info, bool, bool, const SkSurfaceProps *props)
 {
     const SkSurfaceProps text = TextSurfaceProps();
+
+    if (!gpu) {
+        return nullptr;
+    }
 
     return SkSurfaces::RenderTarget(gpu->recorder(), info, skgpu::Mipmapped::kNo, props ? props : &text);
 }
@@ -452,18 +456,30 @@ sk_sp<SkImage> CopyOfSurface(SkSurface *surface, const SkIRect *part)
 
 sk_sp<SkImage> WrapGPUTexture(SkiaGPU *gpu, const SkiaTexture &texture, bool bottomUp, SkColorType, SkAlphaType alpha)
 {
+    if (!gpu) {
+        return nullptr;
+    }
+
     return SkImages::WrapTexture(gpu->recorder(), texture, alpha, nullptr,
                                  bottomUp ? skgpu::Origin::kBottomLeft : skgpu::Origin::kTopLeft);
 }
 
 sk_sp<SkImage> ImageFromYUVA(SkiaGPU *gpu, const SkYUVAPixmaps &pixmaps)
 {
-    return SkImages::TextureFromYUVAPixmaps(gpu->recorder(), pixmaps);
+    return gpu ? SkImages::TextureFromYUVAPixmaps(gpu->recorder(), pixmaps) : nullptr;
 }
 
 sk_sp<SkImage> ImageFromYUVA(SkiaGPU *gpu, const SkYUVAInfo &info, const SkiaTexture textures[],
                              void (*release)(void *), void *arg)
 {
+    if (!gpu) {
+        if (release) {
+            release(arg);
+        }
+
+        return nullptr;
+    }
+
     graphite::YUVABackendTextures planes(info, SkSpan<const SkiaTexture>(textures, info.numPlanes()));
 
     return SkImages::TextureFromYUVATextures(gpu->recorder(), planes, nullptr, release, arg);

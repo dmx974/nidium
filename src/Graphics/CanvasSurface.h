@@ -69,6 +69,16 @@ public:
         return m_Multisampling;
     }
 
+    /*
+        The device its pixels are on is lost : what is drawn goes nowhere, and only the matrix is kept.
+        remake() : a surface again, empty, once there is another device.
+    */
+    void lose();
+    bool remake(SkiaGPU *gr);
+    bool isLost() const {
+        return m_Lost;
+    }
+
     /* Reset the state of the underlying SkCanvas object */
     void reset();
 
@@ -90,6 +100,7 @@ private:
     sk_sp<SkSurface> m_SkiaSurface;
     int m_Width = 0, m_Height = 0;
     bool m_Multisampling = false;
+    bool m_Lost = false;
 };
 
 }}

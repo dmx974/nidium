@@ -2536,6 +2536,20 @@ void Canvas2DContext::markFrame(uint64_t frame)
     }
 }
 
+void Canvas2DContext::loseGraphics()
+{
+    if (m_Skia) {
+        m_Skia->loseSurface();
+    }
+}
+
+void Canvas2DContext::remakeGraphics()
+{
+    if (m_Skia) {
+        m_Skia->remakeSurface();
+    }
+}
+
 Canvas2DContext::~Canvas2DContext()
 {
     if (m_Skia) {

@@ -488,7 +488,7 @@ bool SkiaContext::useSurface(const char *reason)
     SkiaGPU *gr = GetGrContext();
     std::shared_ptr<CanvasSurface> surface;
 
-    if (gr) {
+    if (gr || IsDeviceLost()) {
         surface = CanvasSurface::Create(m_RecordSize.width(), m_RecordSize.height(), gr);
     }
 
@@ -806,7 +806,7 @@ SkiaContext *SkiaContext::CreateWithTextureBackend(Frontend::Context *fctx,
 
     SkiaGPU *gr = GetGrContext(fctx);
 
-    if (!gr) {
+    if (!gr && !IsDeviceLost()) {
         ndm_log(NDM_LOG_ERROR, "SkiaContext", "Can't resolve GrContext");
         return nullptr;
     }
@@ -922,7 +922,10 @@ SkiaContext *SkiaContext::CreateWithFBOBackend(Frontend::Context *fctx,
 {
     float ratio = Interface::SystemInterface::GetInstance()->backingStorePixelRatio();
 
-    sk_sp<SkSurface> surface = CreateGLSurface(ceilf(width * ratio), ceilf(height * ratio), fctx, fbo);
+    /* (an application that starts without a device : the first frame that is drawn gives it the image of the window) */
+    sk_sp<SkSurface> surface = IsDeviceLost()
+                                   ? SkSurfaces::Null(ceilf(width * ratio), ceilf(height * ratio))
+                                   : CreateGLSurface(ceilf(width * ratio), ceilf(height * ratio), fctx, fbo);
 
     if (!surface) {
         ndm_log(NDM_LOG_ERROR, "SkiaContext", "Can't create surface");
@@ -1079,21 +1082,88 @@ uint32_t SkiaContext::getOpenGLTextureId()
 #endif
 }
 
+#ifdef NIDIUM_WINDOW_RENDERER
+/*
+    The images of the window belong to it, and they outlive an application
+    that is replaced in its window (document.run()) : the next one takes the
+    same. With another one Skia draws none of its pictures on them.
+*/
+static SkiaGPU *s_OfWindow = nullptr;
+#endif
+/* It went with its device, and there is no other one yet */
+static bool s_DeviceLost = false;
+
+bool SkiaContext::IsDeviceLost()
+{
+    return s_DeviceLost;
+}
+
+#ifdef NIDIUM_WINDOW_RENDERER
+void SkiaContext::DropGrContext()
+{
+    s_DeviceLost = true;
+
+    if (Frontend::LocalContext *lc = Frontend::LocalContext::Get()) {
+        lc->setGrContext(nullptr);
+    }
+
+    if (s_OfWindow) {
+        s_OfWindow->unref();
+        s_OfWindow = nullptr;
+    }
+}
+
+bool SkiaContext::RemakeGrContext(Frontend::Context *fctx)
+{
+    s_DeviceLost = false;
+    s_DeviceLost = GetGrContext(fctx) == nullptr;
+
+    return !s_DeviceLost;
+}
+#endif
+
+void SkiaContext::loseSurface()
+{
+    /* The image of its record */
+    m_Record.changed();
+
+    if (!m_CSurface || m_CSurface->isLost()) {
+        return;
+    }
+
+    const SkM44 matrix = this->getCanvas()->getLocalToDevice();
+
+    m_CSurface->lose();
+    this->restoreCanvasState(this->getCanvas(), matrix);
+}
+
+void SkiaContext::remakeSurface()
+{
+    SkiaGPU *gr = GetGrContext();
+
+    /* The one of the window comes with the next frame (useNextWindowSurface()) */
+    if (!gr || !m_CSurface || !m_CSurface->isLost() || m_CanvasBindMode == BIND_GL) {
+        return;
+    }
+
+    const SkM44 matrix = this->getCanvas()->getLocalToDevice();
+
+    if (!m_CSurface->remake(gr)) {
+        return;
+    }
+
+    this->restoreCanvasState(this->getCanvas(), matrix);
+    Frontend::Context::GetObject<Frontend::Context>()->m_ContextCache.addToCache(m_CSurface->width(),
+                                                                                m_CSurface->height(), m_CSurface);
+}
+
 SkiaGPU *SkiaContext::GetGrContext(Frontend::Context *fctx)
 {
     Frontend::LocalContext *lc = Frontend::LocalContext::Get();
     SkiaGPU *gr        = lc->getGrContext();
 
-    if (!gr && fctx != nullptr) {
+    if (!gr && fctx != nullptr && !s_DeviceLost) {
 #ifdef NIDIUM_WINDOW_RENDERER
-        /*
-            The images of the window belong to it, and they outlive an
-            application that is replaced in its window (document.run()) :
-            the next one takes the same. With another one Skia draws none of
-            its pictures on them.
-        */
-        static SkiaGPU *s_OfWindow = nullptr;
-
         if (!s_OfWindow) {
             s_OfWindow = CreateGrContext(fctx).release();
         }

@@ -795,6 +795,11 @@ bool Context::frame(bool draw)
 {
     NIDIUM_PROFILE_SCOPE("a frame (its self time: the layout, the composition, drawing the window)");
 
+    if (Graphics::SkiaContext::IsDeviceLost()) {
+        /* Nothing to draw with (UIInterface::recoverDevice()) */
+        return false;
+    }
+
     /*
         NIDIUM_CONTINUOUS_FRAMES=1 draws every frame, as it used to, and
         NIDIUM_NO_FRAME_SKIP=1 every frame that is run, even when the window
@@ -1910,6 +1915,16 @@ bool Context::frame(bool draw)
             drawn            = false;
         }
     }
+
+#ifdef NIDIUM_WINDOW_RENDERER
+    if (drawn && m_UI->getWindowRenderer() && m_UI->getWindowRenderer()->isLost()) {
+        /*
+            Lost while the callbacks ran : what is drawn then keeps something of the device, which can't be made
+            again. The window is drawn whole once it was (remakeGraphics())
+        */
+        return false;
+    }
+#endif
 
     if (drawn) {
         m_DrawnTimes = same ? m_DrawnTimes + 1 : 1;
@@ -3184,6 +3199,39 @@ v8::Local<v8::Object> Context::ReadStructuredCloneOp(v8::Isolate *cx,
                                 | JSPROP_READONLY);
 
     return dataObject;
+}
+
+void Context::loseGraphics()
+{
+    for (CanvasHandler *handler : m_CanvasSlots) {
+        if (!handler) {
+            continue;
+        }
+
+        handler->backdrop() = Graphics::BackgroundEffect::Backdrop();
+
+        if (Graphics::CanvasContext *context = handler->getContext()) {
+            context->loseGraphics();
+        }
+    }
+
+    m_ContextCache.lose();
+    m_VerifySurface.reset();
+    m_Moving.clear();
+    m_ComposedScratch.clear();
+    m_ComposedMoreScratch.clear();
+}
+
+void Context::remakeGraphics()
+{
+    for (CanvasHandler *handler : m_CanvasSlots) {
+        if (Graphics::CanvasContext *context = handler ? handler->getContext() : nullptr) {
+            context->remakeGraphics();
+        }
+    }
+
+    this->forceDraw();
+    this->requestFrame();
 }
 
 bool Context::movesWhole(const Graphics::CanvasHandler *root) const

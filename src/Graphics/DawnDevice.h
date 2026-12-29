@@ -32,6 +32,12 @@ public:
                                               void (*lost)() = nullptr);
     ~DawnDevice();
 
+    /*
+        What it was asked and didn't do is given up, and who waits for it is told : a device that is lost answers
+        nothing by itself. It draws nothing from then on.
+    */
+    void destroy();
+
     DawnDevice(const DawnDevice &) = delete;
     DawnDevice &operator=(const DawnDevice &) = delete;
 

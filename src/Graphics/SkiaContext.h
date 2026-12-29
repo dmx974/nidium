@@ -312,6 +312,24 @@ public:
     */
     static SkiaGPU *GetGrContext(Frontend::Context *fctx = nullptr);
 
+    /*
+        The device was lost (UIInterface::recoverDevice()). DropGrContext() :
+        the context goes, once no canvas has a surface of it (loseSurface()),
+        and GetGrContext() gives null until RemakeGrContext() could make
+        another one, which is what IsDeviceLost() tells : a canvas that is
+        made meanwhile draws nothing.
+    */
+    static void DropGrContext();
+    static bool RemakeGrContext(Frontend::Context *fctx);
+    static bool IsDeviceLost();
+    /*
+        For each context : what it has on the GPU goes, its state stays (the
+        matrix, the clips, what was saved), and what is drawn is only kept by
+        the ones that record. remakeSurface() : a surface again, empty.
+    */
+    void loseSurface();
+    void remakeSurface();
+
     static std::optional<uint32_t> ReadColor(const char *str);
     static uint32_t ParseColor(const char *str);
     static void GetStringColor(uint32_t color, char *out);

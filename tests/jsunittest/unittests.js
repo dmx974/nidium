@@ -163,6 +163,7 @@ if (args["file"]) {
             'ImageFormats.js',
             'Canvas.js',
             'CanvasPixels.js',
+            'DeviceLost.js', // Before what leaves something on the GPU that nothing takes back
             'WebGL2.js',
             'Vector.js',
             'RichText.js',

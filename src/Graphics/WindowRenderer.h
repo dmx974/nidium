@@ -85,6 +85,15 @@ public:
     }
 
     /*
+        The device is about to be made again (createGrContext(), which gives
+        null as long as it can't be) : what the window has of the one that
+        was lost goes. Before the context of Skia does.
+    */
+    virtual void dropDevice()
+    {
+    }
+
+    /*
         For the tests : the device is lost, as when its driver is updated or
         crashes. Only the one of this process. False when it can't be.
     */

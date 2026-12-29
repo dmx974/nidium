@@ -64,6 +64,7 @@ public:
     {
         return IsLost();
     }
+    void dropDevice() override;
 
     /* The alpha of what is drawn is the one of the window. From the next image on */
     void setTransparent(bool transparent);
@@ -73,6 +74,11 @@ public:
         Direct3D tells it by a fence, that a device that goes signals : at once, also while nothing is drawn, and
         nothing has to be asked. Whoever finds it otherwise (an error of Direct3D, Dawn) says so too, the first one
         only writes it on the log. These two are for any thread.
+
+        The process has one device of Direct3D 12 per GPU, whoever asks for it : another one can't be made as long as
+        anything refers to the one that was lost (a texture, a fence, the instance of Dawn). createGrContext() then
+        gives null, and is asked again (UIInterface::recoverDevice()). So nothing of the old one is ever used with
+        the new one.
     */
     static bool IsLost();
     static void Lost();

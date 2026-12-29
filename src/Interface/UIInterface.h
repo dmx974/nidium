@@ -881,6 +881,15 @@ public:
 
     /* Show the frame that was drawn */
     void present();
+#ifdef NIDIUM_WINDOW_RENDERER
+    /*
+        The device of the GPU was lost (its driver was updated or crashed) :
+        it's made again with all that was made with it, now or, as long as it
+        can't be, once a second. Meanwhile no frame runs, everything else
+        does. Between two turns of the loop : nothing may be drawing.
+    */
+    void recoverDevice();
+#endif
 #ifndef NIDIUM_NO_OPENGL
     /*
         The image of the window (Frontend::Context::getWindowImage()) copied
@@ -1167,6 +1176,9 @@ protected:
     UIConsole *m_Console;
     NativeGLContext m_MainGLCtx;
     Graphics::WindowRenderer *m_Renderer = nullptr;
+    /* recoverDevice() : when it was tried the last time, and how many times */
+    uint64_t m_DeviceTriedAt = 0;
+    int m_DeviceTries        = 0;
     /* The fingers of a touch screen */
     TouchScroll m_TouchScroll{ this };
     /* The finger that is the mouse (finger()) : the first one that came down */

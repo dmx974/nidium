@@ -200,6 +200,14 @@ public:
     virtual void markFrame(uint64_t frame) {}
 
     /*
+        The device of the GPU was lost : what the context has on it goes, and
+        what is called meanwhile draws nothing. remakeGraphics() : there is
+        another one. No JS runs in either (Frontend::Context::loseGraphics()).
+    */
+    virtual void loseGraphics() {}
+    virtual void remakeGraphics() {}
+
+    /*
         The canvas shows and has to be painted again (its size changed, or
         requestPaint() was called) : for the contexts that aren't drawn by a
         script, which is told by the "paint" event of the canvas

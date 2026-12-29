@@ -45,6 +45,9 @@
 #include "Graphics/VulkanContext.h"
 #endif
 #include "Binding/JSWindow.h"
+#ifdef NIDIUM_WEBGPU
+#include "Binding/JSWebGPU.h"
+#endif
 
 #define NIDIUM_TITLEBAR_HEIGHT 0
 #define NIDIUM_VSYNC 1
@@ -781,9 +784,69 @@ void UIInterface::runTurns()
     }
 }
 
+#ifdef NIDIUM_WINDOW_RENDERER
+void UIInterface::recoverDevice()
+{
+    if (!m_Renderer || !m_Renderer->isLost() || !this->isContextReady()) {
+        return;
+    }
+
+    const uint64_t now = Core::Utils::GetTick(true);
+
+    if (m_DeviceTries > 0 && now - m_DeviceTriedAt < 1000) {
+        return;
+    }
+
+    if (m_DeviceTries > 0) {
+        /* What has something of the one that was lost can be garbage */
+        m_NidiumCtx->getNJS()->gc();
+    }
+
+    /* What draws with it before the window that shows it, and none of it runs JS */
+#ifdef NIDIUM_WEBGPU
+    const bool dropped = Binding::JSWebGPU::DropDevice();
+#else
+    const bool dropped = true;
+#endif
+
+    m_NidiumCtx->loseGraphics();
+    m_Renderer->dropDevice();
+    Graphics::SkiaContext::DropGrContext();
+
+    if (!dropped) {
+        /* A thread still compiles with it : again at the next tick */
+        return;
+    }
+
+    m_DeviceTries++;
+
+    if (!Graphics::SkiaContext::RemakeGrContext(m_NidiumCtx)) {
+        if (m_DeviceTries == 1) {
+            ndm_log(NDM_LOG_ERROR, "UIInterface", "Nothing is drawn until the device can be made again");
+        }
+
+        m_DeviceTriedAt = Core::Utils::GetTick(true);
+        return;
+    }
+
+    ndm_logf(NDM_LOG_INFO, "UIInterface", "The device was made again (%d ms)",
+             static_cast<int>(Core::Utils::GetTick(true) - now));
+    m_DeviceTries = 0;
+    m_NidiumCtx->remakeGraphics();
+#ifdef NIDIUM_WEBGPU
+    /* JS runs */
+    Binding::JSWebGPU::DeviceRestored();
+#endif
+}
+#endif
+
 void UIInterface::tick(uint64_t frameTime)
 {
     UIInterface *uii = this;
+
+#ifdef NIDIUM_WINDOW_RENDERER
+    this->recoverDevice();
+#endif
 
     /* The GPU is done with the frame before last (before reading the events : they are displayed sooner) */
     if (uii->isContextReady()) {

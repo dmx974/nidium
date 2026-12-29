@@ -179,6 +179,13 @@ DawnDevice::~DawnDevice()
     }
 }
 
+void DawnDevice::destroy()
+{
+    wgpuDeviceDestroy(m_Device);
+    /* Who waits is only told from here */
+    wgpuInstanceProcessEvents(m_Instance);
+}
+
 bool DawnDevice::has(WGPUFeatureName feature) const
 {
     return wgpuDeviceHasFeature(m_Device, feature);
