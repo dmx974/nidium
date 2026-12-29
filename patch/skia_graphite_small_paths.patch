@@ -1,0 +1,14 @@
+--- a/src/gpu/graphite/PathAtlas.cpp
++++ b/src/gpu/graphite/PathAtlas.cpp
+@@ -57,7 +57,10 @@
+ 
+     // If the clip isn't excluding very much of the original shape, store the entire path in the
+     // atlas to avoid redundant entries with slightly different clips.
+-    if (maskBounds.area() >= 0.8f * clip.transformedShapeBounds().area()) {
++    // nidium: a small shape always is. The CPU doesn't give the same coverage to a part of a path as
++    // to the whole, and a frame that draws a part of the window has to give the pixels of a whole one.
++    if (maskBounds.area() >= 0.8f * clip.transformedShapeBounds().area() ||
++        all(clip.transformedShapeBounds().size() <= 64.f)) {
+         maskBounds = clip.transformedShapeBounds();
+     }
+ 

@@ -471,14 +471,15 @@ endif()
 if(skia_images)
     string(APPEND skia_text " -DIMAGES_SRC='${NIDIUM_DEPS_DIR}'")
 endif()
-# With Graphite it's another library, in a directory of its own (skia-graphite) : its sources have a patch more,
+# With Graphite it's another library, in a directory of its own (skia-graphite) : its sources have two patches more,
 # and a build with Ganesh can be next to it. dep::skia is the one nidium is built with
 set(skia_name skia)
 set(skia_depends harfbuzz ${skia_vulkan} ${skia_images})
 if(NIDIUM_FRONTEND AND NIDIUM_GRAPHITE)
     set(skia_name skia-graphite)
     string(APPEND skia_text " -DSKIA_GRAPHITE=ON")
-    list(APPEND skia_patches ${patches}/skia_graphite_dependencies.patch)
+    list(APPEND skia_patches ${patches}/skia_graphite_dependencies.patch
+                             ${patches}/skia_graphite_small_paths.patch)
     if(NIDIUM_D3D12)
         # Its headers, built (webgpu.h is generated)
         string(APPEND skia_text " -DDAWN_SRC='${NIDIUM_DEPS_DIR}/dawn'")
