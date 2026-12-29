@@ -3866,4 +3866,25 @@ Tests.registerAsync("Canvas2D kept out of the window keeps its surface", functio
     });
 }, 5000);
 
+// The gradient was still what fills, and a color was read
+Tests.register("Context2D : a fillStyle that isn't one changes nothing", function() {
+    var ctx = new Canvas(10, 10).getContext("2d");
+    var gradient = ctx.createLinearGradient(0, 0, 10, 0);
+
+    ["fillStyle", "strokeStyle"].forEach(function(name) {
+        ctx[name] = "red";
+        Assert.equal(ctx[name], "#ff0000");
+        ctx[name] = gradient;
+        [12, null, undefined, {}].forEach(function(value) {
+            ctx[name] = value;
+            Assert.equal(ctx[name], gradient, name + " = " + value);
+        });
+        ctx.save();
+        ctx[name] = "#00ff00";
+        Assert.equal(ctx[name], "#00ff00");
+        ctx.restore();
+        Assert.equal(ctx[name], gradient, "restored");
+    });
+});
+
 })();

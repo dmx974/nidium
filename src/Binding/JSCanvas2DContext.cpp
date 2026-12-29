@@ -1527,12 +1527,9 @@ bool Canvas2DContext::JSSetter_fillStyle(v8::Isolate *cx,
         m_Skia->setFillColor(JSCanvasPattern::GetInstanceUnsafe(JSUtils::ToObjectOrNull(vp)));
 
         state->m_CurrentShader = vp;
-    } else {
-
-
-        state->m_CurrentShader.reset();
-        return true;
     }
+
+    /* Anything else changes nothing */
     return true;
 }
 
@@ -1556,11 +1553,6 @@ bool Canvas2DContext::JSSetter_strokeStyle(v8::Isolate *cx,
         /* Since out obj doesn't store the actual value (JSPROP_SHARED),
            we implicitly store and root our pattern obj */
         state->m_CurrentStrokeShader = vp;
-    } else {
-
-        state->m_CurrentStrokeShader.reset();
-
-        return true;
     }
 
     return true;
