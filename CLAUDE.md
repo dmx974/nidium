@@ -2151,7 +2151,7 @@ The binding of the ANGLE implementation (`Binding/JSWebGL.{h,cpp}` and what is g
 ## Writing apps with the framework (`src/Embed`)
 
 Read from disk at run time (`embed://` is `src/Embed/`), no rebuild needed. On this fork an NML file gets the framework of
-2016 (elements that are canvases, NSS, components, `Elements`, `setAnimation()`) unless `<application dom="standard">`
+2016 (elements that are canvases, NSS, components, `Elements`) unless `<application dom="standard">`
 asks for the DOM of the web (see the DOM section) or `<application dom="none">` for a bare native canvas
 (`document.canvas`, filling the window, for what draws its canvases itself: `tests/bench`). Upstream removed the framework on
 2026-12-11 and made the DOM the default; here the framework stays the default. Examples: `~/dev/nidium-demo/` (`kitchen/` and `hud/` are UIs
@@ -2226,9 +2226,17 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
 - Scripts share one global scope: `const` at the top level of two scripts collide.
 - An application at rest draws nothing. A `requestAnimationFrame()` loop that never stops, or a timer, still runs
   its JS and the layout each time (the window is only drawn again if something visible changed): stop them when
-  there is nothing to animate (as `AnimationBlock.js` does). `paint()` is only called while the element is
+  there is nothing to animate (an `Animate()` stops by itself). `paint()` is only called while the element is
   displayed: an animation that asks for its next step from `paint()` stops by itself when the element is hidden
   (see the `<spinner>` component).
+- **`Animate(ms, ease, () => { element.left = 200; })`** (upstream's, here since 2026-12-29 in the place of `setAnimation()`
+  and `Easing`, which are gone; `docs/en/guide/graphics/animation.md`): what the function sets is animated. The values of
+  a canvas are native (`Graphics/Animation`): each setter that can be animated has an `AnimatedSetter` on its stack, its
+  getter gives `Animation::End()`, and `Context::callFrame()` samples what runs before the `requestAnimationFrame()`
+  callbacks. A native property added to that list needs the three (`NIDIUM_ANIMATED_LENGTHS`, `Read()`, `Write()`), and
+  what writes such a property otherwise calls `Animation::Release()`. The styles an element has in JS (a color, a radius)
+  are of this fork: their accessors tell `styles.changed()` (`additions/animate.js`: `COLORS`, `NUMBERS`), only while a
+  function runs or one is animated. Not the styles of the DOM. Tests: `Animate.js`.
 - Create the canvases added by scripts in the `ready` event of `window`: the `<layout>` is added at that time, above what exists.
 - Nidium fires a `change` event on an element when a layout property changes: don't use this name for your own events.
 - There is no hover event: `mousemove` on a parent gives the element under the mouse in `e.target`. Scroll events are named
