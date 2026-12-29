@@ -2172,6 +2172,11 @@ bool Context::frame(bool draw)
                     cr, cr);
                 canvas->save();
                 canvas->clipRRect(windowRR, SkClipOp::kIntersect, true);
+
+                /* Transparent for its corners only */
+                if (strcmp(m_UI->getWindowBackdrop(), "none") == 0) {
+                    canvas->drawColor(SK_ColorWHITE);
+                }
             }
 
             /* Draws a canvas over what was drawn before it */

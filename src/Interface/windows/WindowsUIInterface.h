@@ -7,10 +7,14 @@
 #define interface_windows_windowsuiinterface_h__
 
 #include <atomic>
+#include <memory>
 #include <thread>
 #include <stdint.h>
 
 #include "Interface/sdl/SDLUIInterface.h"
+#ifdef NIDIUM_D3D12
+#include "HostBackdrop.h"
+#endif
 
 namespace Nidium {
 namespace Interface {
@@ -107,6 +111,10 @@ private:
     /* Windows 11 rounds the window, Windows 10 needs a region */
     bool m_NativeCorners = false;
     bool m_HasRegion     = false;
+#ifdef NIDIUM_D3D12
+    /* What the window shows behind it, on Windows 10 */
+    std::unique_ptr<HostBackdrop> m_HostBackdrop;
+#endif
 };
 // }}}
 

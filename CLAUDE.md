@@ -2391,10 +2391,16 @@ built with NML, NSS and custom elements (`hud/` also has shaders on canvases and
   `window.minimize()`, `maximize()`, `restore()`, `window.maximized`.
 - `<backdrop>` in `<meta>`, also `window.backdrop` at any time (Windows): `acrylic`, `mica` (Windows 11, acrylic on
   10), `blur`, `transparent` or `none`. Any but `none` makes the window transparent where the application draws
-  nothing or a translucent color (it's cleared transparent instead of white). The acrylic of Windows 10 lags behind
-  the mouse while the window is moved or resized (a bug of the system): it's a plain blur meanwhile
-  (`WM_ENTERSIZEMOVE`). `<radius>10</radius>`, also `window.cornerRadius`: rounded corners, by the system on Windows
-  11, by a region on Windows 10 (not antialiased, and no shadow there). Example: `examples/titlebar`.
+  nothing or a translucent color (it's cleared transparent instead of white). `<radius>10</radius>`, also
+  `window.cornerRadius`: rounded corners, by the system on Windows 11, by the clip of the frame on Windows 10
+  (`needsSoftRoundedClip()`: smooth, no shadow). Example: `examples/titlebar`.
+  On Windows 10 the blur is `Interface/windows/HostBackdrop` with Direct3D 12 (since 2026-12-29): a tree of
+  Windows.UI.Composition under the swap chain, with the corners of the window (`acrylic`, `mica` and `blur` are the
+  same one there). With OpenGL that tree would cover what is drawn (tried), so it's what
+  `SetWindowCompositionAttribute()` gives, which is always a square: only for a window whose corners are square,
+  and rounded ones have no blur. It lags behind the mouse while the window is moved (a bug of the system): it's a
+  plain blur meanwhile (`WM_ENTERSIZEMOVE`). No test sees any of this: `getScreenData()` is what nidium draws. Look at
+  the screen itself (`CopyFromScreen()` of a window of yours over another one of yours), never at `PrintWindow()`.
   A window with a region isn't framed by DWM anymore: `DefWindowProc()` paints the classic title bar over the
   application on `WM_NCACTIVATE`/`WM_NCPAINT`/`WM_SETTEXT`, which `WindowProc` (`WindowsUIInterface.cpp`) prevents.
   SDL limits the size of the window with the frame of its style (`WM_GETMINMAXINFO`): `removeFrameFromSizes()`.

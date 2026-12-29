@@ -804,6 +804,7 @@ elseif(WIN32)
         Interface/windows/GLWarmUp.cpp
         Interface/windows/System.cpp
         Interface/windows/WindowsUIInterface.cpp
+        $<$<BOOL:${NIDIUM_D3D12}>:Interface/windows/HostBackdrop.cpp>
         # UTF-8 as code page
         Port/windows/nidium.manifest
         # The icon
@@ -813,6 +814,10 @@ elseif(WIN32)
     add_executable(nidium WIN32 ${app_sources})
     target_include_directories(nidium PRIVATE Interface/windows)
     target_link_libraries(nidium PRIVATE nidiumfrontend dxgi dwmapi comctl32 ole32 shell32)
+    if(NIDIUM_D3D12)
+        # The Windows Runtime, for HostBackdrop
+        target_link_libraries(nidium PRIVATE runtimeobject)
+    endif()
     # A stack of 8 MB for the main thread, as the others ; main(), not WinMain()
     target_link_options(nidium PRIVATE /STACK:8388608 /ENTRY:mainCRTStartup)
 else()

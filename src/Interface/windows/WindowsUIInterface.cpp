@@ -33,6 +33,7 @@
 #include "Frontend/Context.h"
 #ifdef NIDIUM_D3D12
 #include "Graphics/D3D12Context.h"
+#include "HostBackdrop.h"
 #endif
 
 namespace Nidium {
@@ -672,7 +673,13 @@ void UIWindowsInterface::applyUserResize(int width, int height)
 void UIWindowsInterface::setWindowCornerRadius(int radius)
 {
     m_CornerRadius = radius < 0 ? 0 : radius;
-    this->updateCorners();
+
+    if (!m_Win || !WindowHandle(m_Win)) {
+        return;
+    }
+
+    /* What is behind the window depends on its corners on Windows 10, and so does its alpha */
+    this->setWindowBackdrop(std::string(m_Backdrop).c_str());
 }
 
 void UIWindowsInterface::setWindowAspectRatio(float ratio)
@@ -797,6 +804,17 @@ void UIWindowsInterface::updateCorners()
         return;
     }
 
+#ifdef NIDIUM_D3D12
+    RECT client = {};
+
+    GetClientRect(hwnd, &client);
+    /* (a window in the task bar has no size) */
+    if (m_HostBackdrop && client.right > 0 && client.bottom > 0) {
+        /* The corners the application is drawn with (needsSoftRoundedClip()) */
+        m_HostBackdrop->update(client.right, client.bottom, m_CustomTitleBar && !IsZoomed(hwnd) ? m_CornerRadius : 0);
+    }
+#endif
+
     /* DWMWA_WINDOW_CORNER_PREFERENCE (33) : DWMWCP_DONOTROUND, DWMWCP_ROUND */
     int pref = m_CornerRadius > 0 ? 2 : 1;
     m_NativeCorners
@@ -878,7 +896,9 @@ enum
 {
     ACCENT_DISABLED                   = 0,
     ACCENT_ENABLE_BLURBEHIND          = 3,
-    ACCENT_ENABLE_ACRYLICBLURBEHIND   = 4
+    ACCENT_ENABLE_ACRYLICBLURBEHIND   = 4,
+    /* What a tree of the window can show of what is behind it (HostBackdrop) */
+    ACCENT_ENABLE_HOSTBACKDROP        = 5
 };
 
 static bool SetAccent(HWND hwnd, int state)
@@ -1120,7 +1140,20 @@ bool UIWindowsInterface::setWindowBackdrop(const char *backdrop)
        paints a square blur box outside corners. Only enable it when corners
        are square; rounded Windows 10 windows use Skia antialiased clipRRect. */
     m_Accent = ACCENT_DISABLED;
-    bool allowWin10Accent = !system && (!m_CustomTitleBar || m_CornerRadius <= 0);
+#ifdef NIDIUM_D3D12
+    /* Blurred by a tree of the window, whatever its corners are */
+    if (!system && (acrylic || mica || blur)) {
+        if (!m_HostBackdrop) {
+            m_HostBackdrop = HostBackdrop::Create(hwnd);
+        }
+        if (m_HostBackdrop) {
+            m_Accent = ACCENT_ENABLE_HOSTBACKDROP;
+        }
+    } else {
+        m_HostBackdrop.reset();
+    }
+#endif
+    bool allowWin10Accent = !system && m_Accent == ACCENT_DISABLED && (!m_CustomTitleBar || m_CornerRadius <= 0);
     if (allowWin10Accent && (acrylic || mica)) {
         m_Accent = ACCENT_ENABLE_ACRYLICBLURBEHIND;
     } else if (allowWin10Accent && blur) {
