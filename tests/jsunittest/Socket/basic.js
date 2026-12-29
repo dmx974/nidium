@@ -288,3 +288,33 @@ Tests.register("Socket listen twice on the same port fails", function() {
     Assert.strictEqual(second.listen(), second, "listen() again, once the port is free");
     second.disconnect();
 });
+
+/*
+    A server that is closed has no native socket anymore. Until 2026-12-29 it
+    kept a pointer to the one the loop had freed : it couldn't listen() again,
+    and wrote in freed memory when it was closed again or the process ended.
+*/
+Tests.registerAsync("Socket listen again once closed", function(next) {
+    var server = new Socket("127.0.0.1", 9048).listen();
+
+    server.disconnect();
+    Assert.strictEqual(server.disconnect(), -1, "it's closed already");
+
+    // Once the loop freed the native socket
+    setTimeout(function() {
+        Assert.strictEqual(server.listen(), server);
+
+        var client = new Socket("127.0.0.1", 9048);
+
+        server.onaccept = function(peer) {
+            peer.write("again");
+        };
+        client.onread = function(data) {
+            Assert.equal(data, "again");
+            client.disconnect();
+            server.disconnect();
+            next();
+        };
+        client.connect();
+    }, 50);
+}, 2000);
