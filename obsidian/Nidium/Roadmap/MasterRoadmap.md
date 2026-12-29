@@ -33,7 +33,7 @@ This is the single planning document for all platforms. The 2026-12-12 review co
 | Target | Current implementation | Next verification |
 | --- | --- | --- |
 | macOS arm64 | Ganesh on Metal, ANGLE on Metal with generated WebGL 1 and 2, Dawn WebGPU, VideoToolbox and cubeb | Sanitizers, display changes, device loss and packaging |
-| Windows x64 | WGL and Ganesh, system OpenGL WebGL 1 and 2 with ANGLE shader translation, Dawn WebGPU on Direct3D 12, D3D11VA, WASAPI and optional PortAudio | DPI, large streams, native modules and certificate trust on a clean checkout |
+| Windows x64 | WGL and Ganesh, system OpenGL WebGL 1 and 2 with ANGLE shader translation; or, as an option, Graphite on Direct3D 12 and WebGL of ANGLE; Dawn WebGPU on Direct3D 12, D3D11VA, WASAPI and optional PortAudio | Direct3D 12 as the default, DPI, large streams, native modules and certificate trust on a clean checkout |
 | Linux | CMake support and the system OpenGL path are present. No post-port build is recorded. | Build the server, then the GTK/X11 frontend before replacing graphics backends |
 | iOS | Builds for the simulator and for devices (`ios-sim`, `ios`: Metal, ANGLE, Dawn, V8 without JIT, the files of `src/Embed` in the executable). Runs in the simulator: the default document, fingers, the keyboard of the screen, video, audio, WebGPU, the rotation, `tests/dom` (`interact`, `display`, the four targets) and the 892 tests of the frontend suite, on two iPhones (see the iOS section). | A device (H6) and a network that only has IPv6 (H4) |
 | Intel Mac and Android | Intel Mac is unverified. Android sources were removed. | Retest Intel Mac later. Keep Android on hold pending a SpiderMonkey 153 port. |
@@ -152,10 +152,14 @@ Started 2026-12-10. The platform gate is `NIDIUM_WEBGPU`, enabled by default on 
 
 ### Phase 6 — Graphics backends and presentation
 
-- [ ] **Decision** — prototype Skia Graphite on Dawn before replacing Ganesh. Measure the value of a shared 2D and WebGPU device and queue. ANGLE still needs texture sharing. The migration affects `SkiaContext`, `CanvasSurface` and composition, moving from `GrDirectContext` to Graphite context and recorder APIs. Large.
-- [ ] **Later** — target D3D12 for Windows, Vulkan for Linux and Metal for macOS. Investigate ANGLE on D3D11 for Windows, preserve GPU video delivery through D3D11VA and evaluate Vulkan Video.
+- [x] **2026-12-29** — Windows draws with Direct3D 12: Skia Graphite on Dawn, ANGLE on Direct3D 11 for WebGL, the videos and WebGPU without a copy by the processor (`-DNIDIUM_D3D12=ON`, `CLAUDE.md` "Graphite and Direct3D 12"). The frontend suites, `tests/dom` and `tests/replace` pass with it.
+- [ ] **Decision** — make Direct3D 12 what is built by default on Windows. To see first on a real screen: acrylic, mica and transparent windows, rounded corners, a window moved between two displays. Only the RTX 4090 ran it: a GPU of Intel or AMD is to try.
+- [ ] **Next, on the Mac** — build Graphite on Metal (`-DNIDIUM_GRAPHITE=ON`): written on Windows and never compiled (`MetalContext`, `IOSurfaceImage.cpp`, `VideoFrameImage.cpp`). Then the frontend suite, `NIDIUM_VERIFY_REDRAW=1`, and the times against Ganesh. The Ganesh build changed too (`SkiaGPU.h`, an opaque view that is released now): run it first.
+- [ ] **Next** — a device that is lost (`DXGI_ERROR_DEVICE_REMOVED`: a driver that is updated or crashes) ends the picture of a Direct3D 12 build: make the devices and what they have again (`DawnDevice.cpp`, `D3D12Context.cpp`). Medium.
+- [ ] **Later** — `getCurrentTexture()` of WebGPU, the 2D canvases and the window on one device of Dawn, without shared textures. Skia's recorders on several threads.
+- [ ] **Later** — Graphite on Dawn's Vulkan for Linux, in the place of `NIDIUM_VULKAN` on Ganesh. Evaluate Vulkan Video.
 - [ ] **Later** — test up-front MSAA allocation across canvases, GPU path coverage and VRAM use. Profile the previously observed ~22 ms mid-animation cost in `SkiaContext::updateMultisampling()`.
-- [ ] **Later** — evaluate DXGI flip presentation, variable refresh, HDR, low latency and partial redraw. For Linux OpenGL, test `EGL_EXT_buffer_age` to avoid full redraw when previous buffer content is known.
+- [ ] **Later** — evaluate variable refresh (the Direct3D 12 build has the flip presentation and the partial redraw), HDR, low latency and partial redraw. For Linux OpenGL, test `EGL_EXT_buffer_age` to avoid full redraw when previous buffer content is known.
 - [ ] **Later** — test interactive Metal resize, moving between displays, HDR and wide-gamut screens, and dual-GPU Macs. Window IOSurfaces currently lack an explicit color space.
 - [ ] **Next when Linux builds** — keep system OpenGL working until a replacement ships. For Dawn on Linux, enable Vulkan and share DMA-BUFs or Vulkan images with Skia in place of IOSurfaces.
 

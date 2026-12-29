@@ -823,6 +823,10 @@ Other tools:
   On macOS the frames are paced by the display: a `CVDisplayLink` thread calls `UIInterface::displayTick()` at each
   refresh, which wakes the loop up to run `UIInterface::tick()` (events of the system, then a frame if needed), and the
   buffers are swapped without waiting (swap interval 0), so the loop is never blocked by the display.
+  At rest (10 ticks without a frame) the display stops on macOS and Linux (`restDisplay()`, since 2026-12-29, not built
+  there yet): JS that runs, a message, `requestFrame()` or an event of the system calls `wakeDisplay()`.
+  `NIDIUM_NO_REST=1` compares. On macOS each turn of the loop has its autorelease pool: an object of Cocoa or a
+  `UTF8String` that is kept has to be retained or copied.
   `requestAnimationFrame()` callbacks get the time the frame will be displayed at. When the link doesn't tick (display
   asleep, or `NIDIUM_NO_DISPLAY_LINK=1`), the `HandleEvents` timer runs `tick()` every 8ms as before
 - `src/Interface`: window/OS integration, one directory per platform. `UIInterface` is what the rest of nidium
@@ -1131,6 +1135,15 @@ Other tools:
   system had given it to whatever the process opened since, which lost its descriptor without an error nor an
   event (a `Socket` of JS kept such a socket until its object was collected, so at any time). Whatever closes a
   descriptor and keeps the socket takes the number out of it.
+  `NL_async()` runs in the order of the calls, and the loop doesn't wait while one is pending: `NL_loop_step()` works
+  out its wait after `turn.end`. The logger (`nl_log.c`) is the one of the process: any thread can log, and no lock is
+  held during its callback. `NL_socket_is_broken()` tells `on_disconnect` that the connection was lost (a reset, a
+  write that failed) and not closed by the other end: an HTTP body without length is then an error.
+  There is no TLS server: `listen("ssl")` and a `wss://` server throw, as any unknown kind of socket does.
+  `nl_websocket.c` refuses what the protocol doesn't allow and closes with the code that says it (1002, 1007 for a
+  text that isn't UTF-8, checked as it comes, 1009): a pong has the payload of its ping, a close its code. A client
+  writes no frame before its handshake is done (`m_HandShakeDone`): `close()` then ends the connection, and `onclose`
+  always comes later, also when `connect()` fails at once.
   A WebSocket message can come in several frames (`nl_websocket.c`): they are gathered (`websocket_state::message`)
   and `on_frame` is called once with the whole message, which has the limit of a frame (64 MB). A client masks what
   it sends in a copy, the data it's given is left as it is. `nl_ws_release()` frees what a connection that goes left
@@ -1161,7 +1174,7 @@ room for, 2.5 GB each: ninja alone ran 26 on a machine with 24 threads and 32 GB
 the `debug` preset has a debug V8, which checks how its API is used (a handle without a scope, the
 wrong isolate...). To update it: change the version and the commit in `cmake/Dependencies.cmake`.
 
-`NIDIUM_V8_FLAGS` gives V8 any of its flags (`NIDIUM_V8_FLAGS="--expose-gc --gc-interval=300"`).
+`NIDIUM_V8_FLAGS` gives V8 any of its flags (`NIDIUM_V8_FLAGS="--expose-gc --stress-compaction"`).
 `V8_PORT.md` is the account of the port from SpiderMonkey: what was measured, what turned out otherwise than
 planned, and how the files were converted (`tools/v8/port.py`, `fixup.py`).
 
@@ -1205,6 +1218,11 @@ Rules for the code using it (`Binding/JSApi.h` and `Binding/ClassMapper.h` say t
   uncaught and the promise was resolved with undefined: `JS/JS_async.js`). Only what throws outside of any
   native, with no JS on the stack and no `JSAutoCatch`, reports at once. A native that returns false without
   throwing gives JS undefined: a debug build (`NIDIUM_DEBUG`) stops there.
+- A native that converts to a string checks `IsEmpty()` before it uses it, and never does `args[n].As<v8::String>()`
+  on what it hasn't checked: both end the process when a script gives something else (a symbol, an object whose
+  `toString()` throws).
+- A `JSHeap` is set once its object has its cell (after `CreateObject()`, or last in a `Constructor()`): nothing
+  traces it before.
 - An empty `v8::Local` given as an argument crashes the engine: `JSUtils::CallFunctionValue()` fills them with
   undefined.
 - A native object is plain C++ (`new`, `delete`) with a cell in the C++ heap of V8 (`JSCell`, cppgc), which is
@@ -1307,7 +1325,7 @@ After changing bindings, run the tests with the collector under stress: what a r
 handle out of its scope breaks is seen then.
 
 ```sh
-NIDIUM_V8_FLAGS="--gc-interval=300" nidium-server unittests.js ...   # also --stress-compaction, --stress-scavenge=50
+NIDIUM_V8_FLAGS="--stress-compaction" nidium-server unittests.js ...   # also --stress-scavenge=50. --gc-interval only does something in a debug V8
 NIDIUM_V8_FLAGS="--expose-gc" nidium index.nml                       # gc() for the scripts: destructors run before it returns
 cmake --preset debug -DNIDIUM_SERVER_NO_FORK=ON && cmake --build --preset debug    # the debug V8, bin-debug/
 ```
@@ -1642,6 +1660,41 @@ OpenGL (compositor & WebGL):
 
 To update Skia: change the commit in `cmake/Dependencies.cmake`, fix the lists of `cmake/skia/CMakeLists.txt` if CMake complains, then
 compare the rendering of a few apps, not only the tests.
+
+## Graphite and Direct3D 12 (since 2026-12-29, not the default)
+
+`NIDIUM_GRAPHITE` has Skia draw with Graphite, its other GPU backend, in the place of Ganesh. `SkiaGPU.h` is what
+nidium calls for both (the context, the submissions, a surface, an image of a texture): what is only in one of them
+stays behind it. `Graphics/GraphiteContext` and `Graphics/GraphitePipelines` are what Graphite asks of who uses it.
+
+- **Windows: `-DNIDIUM_D3D12=ON`** (off by default: OpenGL stays what is built). It implies `NIDIUM_GRAPHITE`,
+  `NIDIUM_WEBGL_ANGLE`, `NIDIUM_DAWN`, `NIDIUM_WINDOW_RENDERER` and `NIDIUM_NO_OPENGL` (a raw `gl...()` call is a link
+  error, as with Metal). Its Skia and its ANGLE are other libraries, in directories of their own of `build/deps`: both
+  builds share the directory. `document.getFrameStats().renderer` tells which one runs (`"direct3d12"`, `"opengl"`,
+  `"metal"`, `"vulkan"`).
+  - `D3D12Context` is its `WindowRenderer`. Graphite draws through a device of Dawn in one texture that keeps the window;
+    what changed is copied to a swap chain of DirectComposition (the backdrops, the windows without frame). The
+    texture is made by us and given to Dawn by a handle: what Dawn has for a resource as it is needs its unsafe API.
+  - WebGL is ANGLE on a device of Direct3D 11 (so WebGL 2 with the generated bindings), a WebGPU canvas has its own
+    device of Dawn, the videos the one of their decoder. They share textures (`SharedImage`), and fences order them:
+    the GPU waits, never the processor.
+  - The driver of NVIDIA can leave a query of Direct3D 11 without an answer: a sync object of WebGL 2 is answered by
+    a fence (`D3D12Context::DrawnValue()`, `IsDrawn()`), not by ANGLE.
+  - A device that is lost (a driver that is updated or that crashed) isn't handled: the roadmap has it.
+- **macOS: `-DNIDIUM_GRAPHITE=ON`**, on Metal without Dawn. Written on Windows, **not built yet**.
+- Small paths (under 64 pixels) are drawn by the processor in an atlas, for the smoothness of their edges, the others
+  with 4 samples. `patch/skia_graphite_small_paths.patch` has Skia draw them whole when a part of the window clips
+  them: their pixels were others otherwise, and a part drawn again showed.
+- A border and the background under it have pixels that differ from the ones JS paints by 7 of 255 at most (8 are
+  allowed there by `NSS.js`, with this renderer only).
+- `NIDIUM_NO_PRECOMPILE=1` compiles no pipeline in advance, `NIDIUM_GRAPHITE_PIPELINES=<file>` keeps the ones a run
+  needed, `NIDIUM_GRAPHITE_LABELS=1` and `NIDIUM_DAWN_VALIDATION=1` are to debug, `NIDIUM_GRAPHITE_THREADS=<n>` compares.
+- Measured on the RTX 4090 (hidden windows): the window is there 68 ms after the process starts instead of 133 (no
+  driver of OpenGL to load); `demos/perf` has the same frames per second; the wall of 30 videos 154 instead of 157,
+  with its videos closer to each other. Sending a frame costs 0.1 to 0.7 ms more of the main thread.
+- After a change of what draws, run the frontend tests on both builds, with `NIDIUM_VERIFY_REDRAW=1` too:
+  `cmake --preset release -B build/d3d12 -DNIDIUM_D3D12=ON -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=<root>/bin-d3d12`
+  (with `NIDIUM_DEPS_FROZEN=ON` in the checkout that has it). `tests/webgl` has its own expected files there.
 
 ## WebGPU (work in progress, December 2026)
 
