@@ -284,7 +284,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, Direct3D 12 and OpenGL, 2026-12-29): the 268 server tests and the 1026 frontend ones (67 suites) all
+Expected on Windows (release, Direct3D 12 and OpenGL, 2026-12-29): the 268 server tests and the 1064 frontend ones (67 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -1701,7 +1701,23 @@ stays behind it. `Graphics/GraphiteContext` and `Graphics/GraphitePipelines` are
     the GPU waits, never the processor.
   - The driver of NVIDIA can leave a query of Direct3D 11 without an answer: a sync object of WebGL 2 is answered by
     a fence (`D3D12Context::DrawnValue()`, `IsDrawn()`), not by ANGLE.
-  - A device that is lost (a driver that is updated or that crashed) isn't handled: the roadmap has it.
+  - A device that is lost (a driver that is updated or that crashed; since 2026-12-29) is made again, and the window
+    shows what it did some 300 ms later (`UIInterface::recoverDevice()`, asked at each tick: everything that has
+    something of it lets it go, then has it again). What draws with the GPU needs both halves:
+    `CanvasContext::loseGraphics()` and `remakeGraphics()`, `DropDevice()` and `DeviceRestored()` (ANGLE, WebGL,
+    WebGPU, the videos). Nothing of the old device may be drawn by the new one: Dawn doesn't check here, and the
+    process ends in `TextureViewBase::GetTexture()` (`NIDIUM_DAWN_VALIDATION=1` says what it was). So a record that
+    draws a picture of the GPU says so (`SkiaContext::willDrawTexture()`): it's emptied, as a canvas that has a surface
+    is, and both get a `paint` event. A canvas drawn once, out of `paint`, stays empty then.
+    WebGL loses its contexts as on the web (`webglcontextlost`, which has to be prevented to be restored), WebGPU
+    settles `device.lost` ("unknown"), a video shows its picture again. `window._systemEvent("devicelost", 0)` loses
+    the device for good, for `tests/jsunittest/DeviceLost.js`: run it after a change here, with the validation too.
+  - Direct3D 12 makes no other device for an adapter while anything refers to the one that was lost ("The device that
+    was lost still has 13 references": the recovery is then tried each second). `patch/dawn_d3d12_lost_device.patch`
+    has Dawn give back all it has when its device is destroyed. **In a checkout whose dependencies are frozen**: delete
+    `build/deps/.stamp/dawn.build` and `dawn.fetch`, then configure.
+  - `UIInterface.cpp` is in the core library: `NIDIUM_AUDIO_ENABLED`, `NIDIUM_SVG` and `NIDIUM_WEBGL_ENABLED` aren't
+    defined there, and what is under them is silently left out. `Frontend/Context.cpp` has them.
 - **macOS: `-DNIDIUM_GRAPHITE=ON`**, on Metal without Dawn. Written on Windows, **not built yet**.
 - Small paths (under 64 pixels) are drawn by the processor in an atlas, for the smoothness of their edges, the others
   with 4 samples. `patch/skia_graphite_small_paths.patch` has Skia draw them whole when a part of the window clips
@@ -2967,7 +2983,7 @@ Native (no WSL), x64, clang-cl and lld-link from the LLVM release, the headers a
 as fallback or with `NIDIUM_AUDIO_PORTAUDIO=1`; video decoded by D3D11VA, see below). How to install the tools without administrator rights and to build: README, section Windows. Every command runs in a `cmd.exe` prepared by
 `tools\windows\devenv.cmd`; `tools\windows\mozbash.cmd "<command>"` runs one in the bash of MozillaBuild.
 
-- Results on V8 (2026-12-29): the 268 server tests, the C++ tests (197, and the 99 of `src/Loop`) and the 1026
+- Results on V8 (2026-12-29): the 268 server tests, the C++ tests (197, and the 99 of `src/Loop`) and the 1064
   frontend tests in 67 suites all pass (25 of them are the ones of WebGPU). The checkout needs `git config core.symlinks true` (then delete
   `tests/jsunittest/Global/dummy_symlink.js` and check it out again), which works for an account that can make
   symbolic links: an administrator, or anyone with the developer mode of Windows on.

@@ -147,7 +147,7 @@ Started 2026-12-10. The platform gate is `NIDIUM_WEBGPU`, enabled by default on 
 - [ ] **Later** — replace repeated CPU readback in `JSWebGPU.cpp` with shared Skia or WebGL textures where possible. Measure per-frame sources separately from one-time uploads.
 - [ ] **Later** — apply canvas `colorSpace`, `toneMapping`, Display P3 and extended range to presentation. Apply destination color space to image copies. Coordinate with window color management below.
 - [ ] **Later** — report buffer and texture allocations to the JS collector. Measure memory retained until collection when callers omit `destroy()`.
-- [ ] **Later** — exercise real device loss and recovery. The callback reports `device.lost`. Define how a canvas replaces the last image after loss.
+- [x] **2026-12-29** — a device that is lost for real, on Windows: `device.lost` is settled, another device can be asked, and a canvas shows nothing until something is drawn in it. Not tried on macOS.
 - [ ] **Later** — add compatibility feature level, `compilationHints` and worker access as applications require them. The current binding runs in the main context.
 
 ### Phase 6 — Graphics backends and presentation
@@ -160,7 +160,9 @@ Started 2026-12-10. The platform gate is `NIDIUM_WEBGPU`, enabled by default on 
 - [x] **2026-12-29** — Direct3D 12 is what is built by default on Windows (`NIDIUM_D3D12`), decided by the user on their screen. OpenGL stays an option that must build and pass.
 - [ ] **Next** — run the Direct3D 12 build on a GPU of Intel or AMD, on Windows 11, and move a window between two displays: only the RTX 4090 on Windows 10 ran it.
 - [ ] **Next, on the Mac** — build Graphite on Metal (`-DNIDIUM_GRAPHITE=ON`): written on Windows and never compiled (`MetalContext`, `IOSurfaceImage.cpp`, `VideoFrameImage.cpp`). Then the frontend suite, `NIDIUM_VERIFY_REDRAW=1`, and the times against Ganesh. The Ganesh build changed too (`SkiaGPU.h`, an opaque view that is released now): run it first.
-- [ ] **Next** — a device that is lost (`DXGI_ERROR_DEVICE_REMOVED`: a driver that is updated or crashes) ends the picture of a Direct3D 12 build: make the devices and what they have again (`DawnDevice.cpp`, `D3D12Context.cpp`). Medium.
+- [x] **2026-12-29** — a device that is lost (`DXGI_ERROR_DEVICE_REMOVED`: a driver that is updated or crashes) is made again with everything it had, in some 300 ms (`UIInterface::recoverDevice()`, `tests/jsunittest/DeviceLost.js`).
+- [ ] **Next** — update the driver of NVIDIA while an application runs: the loss was only made by the tests (`RemoveDevice()`), which another process doesn't see. While a window is dragged by its frame, the device is only made again once it's released (`onSizeMoveTick()`).
+- [ ] **Later** — the OpenGL build of Windows when its driver is updated: nothing handles it.
 - [ ] **Later** — `getCurrentTexture()` of WebGPU, the 2D canvases and the window on one device of Dawn, without shared textures. Skia's recorders on several threads.
 - [ ] **Later** — Graphite on Dawn's Vulkan for Linux, in the place of `NIDIUM_VULKAN` on Ganesh. Evaluate Vulkan Video.
 - [ ] **Later** — test up-front MSAA allocation across canvases, GPU path coverage and VRAM use. Profile the previously observed ~22 ms mid-animation cost in `SkiaContext::updateMultisampling()`.

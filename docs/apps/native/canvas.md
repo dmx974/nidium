@@ -167,7 +167,7 @@ Canvases are event targets: `addEventListener(name, fn)` (alias `on`), `removeEv
 
 | Event | When | Fields |
 |---|---|---|
-| `paint` | During a frame, before the canvas is drawn, when it needs painting: the first time it's displayed, after its size changed, after `requestPaint()`. Never while hidden or clipped out. | |
+| `paint` | During a frame, before the canvas is drawn, when it needs painting: the first time it's displayed, after its size changed, after `requestPaint()`, once the GPU was lost (a driver that is updated: what the canvas had is gone, and what is only drawn once out of `paint` with it). Never while hidden or clipped out. | |
 | `resize` | During a frame, when the layout gave it another size (the 2D context was resized, its content kept). | |
 | `load` | The first time the canvas is in a visible place of a frame. | |
 | `mount` | When `add()` puts it in a parent (synchronous). There is no `unmount`. | |

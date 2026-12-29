@@ -172,8 +172,9 @@ for the pixels of a buffer. As in WebGL 1, a texture whose size isn't a power of
 
 ## A context that is lost
 
-Nothing loses a context but the application itself, with the `WEBGL_lose_context` extension, which is how
-what an application does about it is tested:
+On Windows every context is lost when the driver of the GPU is updated or crashes. Elsewhere nothing loses one but
+the application itself, with the `WEBGL_lose_context` extension, which is how what an application does about it is
+tested:
 
 ```js
 const lose = gl.getExtension("WEBGL_lose_context");
