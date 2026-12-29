@@ -34,6 +34,9 @@
 #import "UIConsole.h"
 #import "DragNSView.h"
 
+/* What NL_loop_stop() clears (nl_netlib.c) */
+extern "C" int nl_running;
+
 #define NIDIUM_TITLEBAR_HEIGHT 0
 #define NIDIUM_VSYNC 1
 
@@ -738,7 +741,27 @@ void UICocoaInterface::runLoop()
 
     @try {
         try {
-            NL_loop_run(m_Gnet);
+            /*
+                NL_loop_run(), with a pool for each turn : this never goes back to the loop of AppKit,
+                which has the only other one. What Metal gives (each command buffer, each encoder)
+                would stay until the end.
+            */
+            int64_t next = 1000000;
+
+            while (true) {
+                while (m_Gnet->is_running && nl_running) {
+                    @autoreleasepool {
+                        next = NL_loop_step(m_Gnet, next);
+                    }
+                }
+
+                /* What stops the loop can be refused */
+                if (!m_Gnet->is_running || !m_Gnet->kill_handler || !m_Gnet->kill_handler(0, m_Gnet)) {
+                    break;
+                }
+
+                nl_running = 1;
+            }
         } catch (const std::exception &e) {
             ReportThrown("the loop", nil, e.what());
             thrown = true;
