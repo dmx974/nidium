@@ -75,10 +75,10 @@ Styles of a child in its container:
 
 | Style | Values | |
 |---|---|---|
-| `flex` | number, `"2 0 100"`, `"auto"`, `"none"` | The three below at once, as in CSS: `1` is `flexGrow: 1, flexShrink: 1, flexBasis: 0`, a text gives grow, shrink and basis, `"auto"` is `1 1 auto` and `"none"` is `0 0 auto` |
+| `flex` | number, `"2 0 100"`, `"auto"`, `"none"` | The three below at once, as in CSS: `1` is `flexGrow: 1, flexShrink: 1, flexBasis: "0%"`, a text gives grow, shrink and basis, `"auto"` is `1 1 auto` and `"none"` is `0 0 auto` |
 | `flexGrow` | number | Share of the free space the child takes (0: none) |
 | `flexShrink` | number | How much it gives back when there isn't enough space |
-| `flexBasis` | number, `"auto"` | Its size along the main axis before growing and shrinking |
+| `flexBasis` | number, `"N%"`, `"auto"` | Its size along the main axis before growing and shrinking. In a column as high as its content a percentage is the height of what the child has, and a number is its height: `0` shows nothing of it there |
 | `alignSelf` | the values of `alignItems`, and `"auto"` | Replaces the `alignItems` of the parent for this child |
 | `margin` | one to four numbers | Space around the element, written as `padding` |
 | `marginTop`, `marginRight`, `marginBottom`, `marginLeft` | number, % | One side |

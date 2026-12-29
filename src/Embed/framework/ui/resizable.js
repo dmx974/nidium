@@ -128,10 +128,10 @@
             this.applyHandle();
             panes[0].style.flexGrow = this.ratio;
             panes[0].style.flexShrink = 1;
-            panes[0].style.flexBasis = 0;
+            panes[0].style.flexBasis = "0%";
             panes[1].style.flexGrow = 1 - this.ratio;
             panes[1].style.flexShrink = 1;
-            panes[1].style.flexBasis = 0;
+            panes[1].style.flexBasis = "0%";
             if (this.direction == "vertical") {
                 panes[0].style.width = panes[1].style.width = "100%";
             } else {

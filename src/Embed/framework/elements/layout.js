@@ -12,6 +12,8 @@
         constructor(attr) {
             super(attr);
             this.style.flexGrow = 1;
+            /* The size of the window, whatever it has : "100%" and flex: 1 in it are of that size */
+            this.style.flexShrink = 1;
             this.style.flexDirection = "column";
         }
     }

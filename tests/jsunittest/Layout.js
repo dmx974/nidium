@@ -129,6 +129,59 @@ Tests.registerAsync("Layout flexBasis in percents, in a container of no size", f
     }, 80);
 }, 2000);
 
+// The same for the elements : the flex-1 class and style.flex are flex: 1 of CSS, and a card keeps its height
+["class", "style"].forEach(function(way) {
+    Tests.registerAsync("Layout flex: 1 in a card as high as its content, by its " + way, function(next) {
+        var section = function(parent, style, attributes) {
+            var element = require("Elements").Create("section", attributes || {});
+            Object.assign(element.style, style);
+            parent.add(element);
+            return element;
+        };
+        var column = section(document.canvas, {position: "absolute", left: 0, top: 0, width: 200, flexDirection: "column"});
+        var card = section(column, {flexDirection: "column", padding: 8});
+        var body = section(card, {flexDirection: "column"}, way == "class" ? {"class": "flex-1"} : null);
+
+        if (way == "style") {
+            body.style.flex = 1;
+        }
+        section(body, {height: 30, flexShrink: 0});
+        section(body, {height: 20, flexShrink: 0});
+
+        setTimeout(function() {
+            var heights = [card.getDimensions().height, body.getDimensions().height].join(" ");
+            column.removeFromParent();
+            Assert.equal(heights, "66 50", "Unexpected layout");
+            Assert.equal(body.style.flexBasis, "0%", "flex: 1 is a basis of 0%");
+            next();
+        }, 80);
+    }, 2000);
+});
+
+// The <layout> of an application is the size of the window: what is flex: 1 in it isn't as high as a long list it has
+Tests.registerAsync("Layout flex: 1 in a <layout>, with more than it can show", function(next) {
+    const { Create } = require("Elements");
+    const add = function(parent, name, attributes, style) {
+        const element = Create(name, attributes);
+        Object.assign(element.style, style);
+        parent.add(element);
+        return element;
+    };
+    const root = add(document.canvas, "section", {}, {position: "absolute", left: 0, top: 0, width: 200, height: 100, flexDirection: "column"});
+    const app = add(add(root, "layout", {}, {}), "section", {}, {flexDirection: "column", width: "100%", height: "100%"});
+
+    add(app, "section", {}, {height: 20, flexShrink: 0});
+    const list = add(app, "section", {"class": "flex-1"}, {flexDirection: "column"});
+    add(list, "section", {}, {height: 1000, flexShrink: 0});
+
+    setTimeout(function() {
+        const heights = [app.getDimensions().height, list.getDimensions().height].join(" ");
+        root.removeFromParent();
+        Assert.equal(heights, "100 80", "Unexpected layout");
+        next();
+    }, 80);
+}, 2000);
+
 // The names CSS has now, the same as flex-start and flex-end
 check("alignItems and justifyContent end", {flexDirection: "row", alignItems: "end", justifyContent: "end"}, [{}, {alignSelf: "start"}],
       ["120,80,40,20", "160,0,40,20"]);
@@ -290,6 +343,18 @@ Tests.register("Layout properties", function() {
 
     canvas.gap = undefined;
     Assert.equal(canvas.gap, undefined, "gap can be unset");
+
+    Assert.equal(canvas.flexBasis, "auto", "flexBasis by default");
+    canvas.flexBasis = 12;
+    Assert.equal(canvas.flexBasis, 12);
+    canvas.flexBasis = "50%";
+    Assert.equal(canvas.flexBasis, "50%", "a basis in percents");
+    canvas.flexBasis = "auto";
+    Assert.equal(canvas.flexBasis, "auto");
+    canvas.flexBasis = "7";
+    Assert.equal(canvas.flexBasis, 7, "a number as a text");
+    canvas.flexBasis = undefined;
+    Assert.equal(canvas.flexBasis, "auto", "flexBasis can be unset");
 
     canvas.gap = "5%";
     Assert.equal(canvas.gap, "5%", "a gap in percents");

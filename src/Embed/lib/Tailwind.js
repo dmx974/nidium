@@ -90,7 +90,7 @@
         "flex-col-reverse": { flexDirection: "column-reverse" },
         "flex-wrap": { flexWrap: "wrap" },
         "flex-nowrap": { flexWrap: "nowrap" },
-        "flex-1": { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+        "flex-1": { flexGrow: 1, flexShrink: 1, flexBasis: "0%" },
         "flex-auto": { flexGrow: 1, flexShrink: 1, flexBasis: "auto" },
         "flex-initial": { flexGrow: 0, flexShrink: 1, flexBasis: "auto" },
         "flex-none": { flexGrow: 0, flexShrink: 0 },

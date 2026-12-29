@@ -87,7 +87,7 @@ or `null` unsets.
 | `justifyContent` | `"flex-start"`, `"center"`, `"flex-end"`, `"space-between"`, `"space-around"`, `"space-evenly"` |
 | `alignItems`, `alignSelf`, `alignContent` | `"flex-start"`, `"center"`, `"flex-end"`, `"stretch"`, `"baseline"`, `"space-between"`, `"space-around"`, `"space-evenly"`, `"auto"` |
 | `flexGrow`, `flexShrink` | number (negative values become 0) |
-| `flexBasis` | number or `"auto"` |
+| `flexBasis` | number, `"N%"` of the container (what the canvas has, in a container as large as its content) or `"auto"` |
 | `aspectRatio` | number (at least 0.1), `null` unsets |
 | `gap`, `rowGap`, `columnGap` | number or `"N%"` of the container; `undefined` unsets |
 | `overflow` | `true` (default): children are drawn outside the canvas. `false`: they are clipped to it. |

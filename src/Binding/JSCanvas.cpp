@@ -22,7 +22,6 @@
 #include "Graphics/Image.h"
 #include "Graphics/YogaEnums.h"
 
-#include <yoga/node/Node.h>
 
 #include "Interface/SystemInterface.h"
 #include "Binding/JSCanvas2DContext.h"
@@ -2437,14 +2436,18 @@ bool JSCanvas::JSGetter_flexShrink(v8::Isolate *cx, JSRval vp)
 
 bool JSCanvas::JSGetter_flexBasis(v8::Isolate *cx, JSRval vp)
 {
-    YGValue val = YGNodeStyleGetFlexBasis(m_CanvasHandler->m_YogaRef);
-    if (isnan(val.value)) {
-        vp.setUndefined();
+    const YGValue val = YGNodeStyleGetFlexBasis(m_CanvasHandler->m_YogaRef);
 
-        return true;
+    if (val.unit == YGUnitPercent) {
+        char str[32];
+
+        snprintf(str, sizeof(str), "%g%%", val.value);
+        vp.setString(JSUtils::NewString(cx, str));
+    } else if (val.unit != YGUnitPoint || isnan(val.value)) {
+        vp.setString(JSUtils::NewString(cx, "auto"));
+    } else {
+        vp.setNumber(val.value);
     }
-
-    vp.setNumber(val.value);
 
     return true;
 }
@@ -2661,32 +2664,41 @@ bool JSCanvas::JSSetter_flexShrink(v8::Isolate *cx, v8::Local<v8::Value> vp)
     return true;
 }
 
+/* A number, "auto" (what null and undefined are too), or a percentage ("0%") of the size of the container : what the
+   canvas has when it isn't known, a column as high as its content */
 bool JSCanvas::JSSetter_flexBasis(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    v8::Local<v8::String> vpStr = JSUtils::ToString(cx, vp);
-
-    if (vpStr.IsEmpty()) {
-        return false;
-    }
-
-    JSAutoByteString setstr(cx, vpStr);
-
-    if (strcmp("auto", setstr.ptr()) == 0) {
-
-        YGNodeStyleSetFlexBasisAuto(m_CanvasHandler->m_YogaRef);
-
-        return true;
-    }
-
+    YGNodeRef node = m_CanvasHandler->m_YogaRef;
     double dval;
 
-    if (!JSUtils::ToNumber(cx, vp, &dval)) {
+    if (vp->IsNullOrUndefined()) {
+        YGNodeStyleSetFlexBasisAuto(node);
         return true;
     }
 
-    dval = nidium_max(0, dval);
+    if (vp->IsString()) {
+        v8::Local<v8::String> vpStr = vp.As<v8::String>();
+        JSAutoByteString setstr(cx, vpStr);
+        char *end;
 
-    YGNodeStyleSetFlexBasis(m_CanvasHandler->m_YogaRef, dval);
+        if (strcmp("auto", setstr.ptr()) == 0) {
+            YGNodeStyleSetFlexBasisAuto(node);
+            return true;
+        }
+
+        dval = strtod(setstr.ptr(), &end);
+
+        if (end != setstr.ptr() && *end == '%') {
+            YGNodeStyleSetFlexBasisPercent(node, nidium_max(0, dval));
+            return true;
+        }
+    }
+
+    if (!JSUtils::ToNumber(cx, vp, &dval) || isnan(dval)) {
+        return true;
+    }
+
+    YGNodeStyleSetFlexBasis(node, nidium_max(0, dval));
 
     return true;
 }

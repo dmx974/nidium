@@ -139,7 +139,7 @@
             this.viewport = new Elements.element({});
             this.viewport.style.flexGrow = 1;
             this.viewport.style.flexShrink = 1;
-            this.viewport.style.flexBasis = 0;
+            this.viewport.style.flexBasis = "0%";
             this.viewport.style.minHeight = 0;
             this.viewport.style.overflow = false;
             this.list = new Elements.element({});

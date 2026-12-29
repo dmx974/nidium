@@ -1065,7 +1065,7 @@
     }
 
     /*
-        flex, as in CSS : 1 (grows from nothing : flexGrow 1, flexShrink 1, flexBasis 0), "2 0 100"
+        flex, as in CSS : 1 (grows from nothing : flexGrow 1, flexShrink 1, flexBasis "0%"), "2 0 100"
         (grow, shrink, basis), "auto" (1 1 auto) or "none" (0 0 auto). Read back as flexGrow.
     */
     Object.defineProperty(StyleContainer.Create(Elements.Element.prototype).prototype, "flex", {
@@ -1077,14 +1077,14 @@
             const words = value == "none" ? [0, 0, "auto"]
                         : value == "auto" ? [1, 1, "auto"]
                         : String(value).trim().split(/\s+/);
-            const [grow, shrink = 1, basis = 0] = words;
+            const [grow, shrink = 1, basis = "0%"] = words;
 
             if (isNaN(parseFloat(grow))) {
                 return;
             }
             this.flexGrow = parseFloat(grow);
             this.flexShrink = parseFloat(shrink);
-            this.flexBasis = basis == "auto" ? "auto" : parseFloat(basis);
+            this.flexBasis = basis == "auto" || /%$/.test(basis) ? basis : parseFloat(basis);
         }
     });
 
