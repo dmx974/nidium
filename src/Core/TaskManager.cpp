@@ -148,7 +148,16 @@ void TaskManager::schedule(const std::shared_ptr<Queue> &queue)
 
     if (m_Ready.size() > available
         && m_Workers.size() < NIDIUM_TASKMANAGER_MAX_THREAD) {
-        m_Workers.emplace_back([this] { this->work(); });
+        try {
+            m_Workers.emplace_back([this] { this->work(); });
+        } catch (...) {
+            /*
+                The system refuses to make a thread (a std::system_error, which can't be told by its type : without
+                RTTI, macOS doesn't match the one of libc++). The workers there are take the task ; without any it
+                waits for the next one, which tries again.
+            */
+            ndm_log(NDM_LOG_ERROR, "TaskManager", "The system refuses to make a thread");
+        }
     }
 
     m_Cond.notify_one();
@@ -164,13 +173,19 @@ void TaskManager::stopAll()
 
         m_Stop = true;
         workers.swap(m_Workers);
-        ready.swap(m_Ready);
     }
 
     m_Cond.notify_all();
 
     for (std::thread &worker : workers) {
         worker.join();
+    }
+
+    {
+        /* Now : an object whose task was running came back to the list */
+        std::lock_guard<std::mutex> lock(m_Lock);
+
+        ready.swap(m_Ready);
     }
 
     for (std::shared_ptr<Queue> &queue : ready) {
