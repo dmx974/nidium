@@ -97,6 +97,7 @@ TEST(Socket, Simple)
 #include <vector>
 #ifndef _WIN32
 #include <netinet/tcp.h>
+#include <sys/un.h>
 #endif
 #include <nl_events_loop.h>
 
@@ -733,4 +734,70 @@ TEST(Socket, Broken)
         sclose(server);
         NL_destroy(g_net);
     }
+}
+
+static void connect_closed(nl_socket *s, nl_global *net, void *arg)
+{
+    ++*(int *)arg;
+}
+
+// The local port is taken : the socket was left as it was, and nothing was ever told
+TEST(Socket, LocalPortTaken)
+{
+    nl_global *g_net = NL_init();
+    int closed       = 0;
+
+    // On every address, as the client takes it : Windows shares a port that is taken on one of them
+    nl_socket *taken = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    ASSERT_NE(NL_socket_listen(taken, 27366, "0.0.0.0", 0, 0), -1);
+
+    int server = broken_listen(27367);
+    ASSERT_NE(server, -1);
+
+    nl_socket *client               = NL_socket_new(NL_SOCKET_PT_TCP, 0, g_net);
+    client->callbacks.on_disconnect = connect_closed;
+    client->callbacks.arg           = &closed;
+
+    EXPECT_EQ(NL_socket_connect(client, 27367, "127.0.0.1", 27366), -1);
+    EXPECT_EQ(client->states.state, NL_SOCKET_ST_OFFLINE);
+    EXPECT_EQ(closed, 1);
+
+    sclose(server);
+    NL_destroy(g_net);
+}
+
+/*
+    The whole path is given to the system (it had 14 bytes of it), and one that
+    is too long is refused rather than cut
+*/
+TEST(Socket, UnixPath)
+{
+    nl_global *g_net = NL_init();
+    int closed       = 0;
+    struct sockaddr_un addr;
+    const std::string path = "nidium-unittests-unix.socket";
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, path.c_str(), path.size());
+
+    remove(path.c_str());
+    int server = (int)socket(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_NE(server, -1);
+    ASSERT_EQ(bind(server, (struct sockaddr *)&addr, sizeof(addr)), 0);
+    ASSERT_EQ(listen(server, 1), 0);
+
+    nl_socket *client = NL_socket_new(NL_SOCKET_PT_UNIX, 0, g_net);
+    ASSERT_TRUE(client != NULL);
+    EXPECT_EQ(NL_socket_connect(client, 1, path.c_str(), 0), 0);
+
+    nl_socket *refused               = NL_socket_new(NL_SOCKET_PT_UNIX, 0, g_net);
+    refused->callbacks.on_disconnect = connect_closed;
+    refused->callbacks.arg           = &closed;
+    EXPECT_EQ(NL_socket_connect(refused, 1, std::string(sizeof(addr.sun_path), 'a').c_str(), 0), -1);
+    EXPECT_EQ(closed, 1);
+
+    sclose(server);
+    remove(path.c_str());
+    NL_destroy(g_net);
 }

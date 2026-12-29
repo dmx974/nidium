@@ -376,7 +376,9 @@ static int nl_socket_connect_ready_to_connect(const char *remote_ip, void *arg,
 {
     nl_socket *socket = arg;
     struct sockaddr_in addr;
+    struct sockaddr_un unixaddr;
     struct sockaddr *punaddr;
+    socklen_t addrlen;
 
     socket->dns_state = NULL;
 
@@ -388,14 +390,22 @@ static int nl_socket_connect_ready_to_connect(const char *remote_ip, void *arg,
 #endif
 
     if (socket->states.proto == NL_SOCKET_PT_UNIX) {
-        struct sockaddr_un unixaddr;
+        size_t len = strlen(remote_ip);
 
+        /* Cut, it would be the path of another socket */
+        if (len >= sizeof(unixaddr.sun_path)) {
+            NL_ERROR("loop", "[Socket] The path of a unix socket has %d bytes at most : %s\n",
+                   (int)sizeof(unixaddr.sun_path) - 1, remote_ip);
+            nl_socket_destroy(socket);
+            return -1;
+        }
+
+        memset(&unixaddr, 0, sizeof(unixaddr));
         unixaddr.sun_family = AF_UNIX;
-        memset(unixaddr.sun_path, 0, sizeof(unixaddr.sun_path));
-        memcpy(unixaddr.sun_path, remote_ip,
-               nl_min(strlen(remote_ip), sizeof(unixaddr.sun_path) - 1));
+        memcpy(unixaddr.sun_path, remote_ip, len);
 
         punaddr = (struct sockaddr *)&unixaddr;
+        addrlen = sizeof(unixaddr);
     } else {
 
         addr.sin_family      = AF_INET;
@@ -404,6 +414,7 @@ static int nl_socket_connect_ready_to_connect(const char *remote_ip, void *arg,
         memset(&(addr.sin_zero), '\0', 8);
 
         punaddr = (struct sockaddr *)&addr;
+        addrlen = sizeof(addr);
     }
     int ntry = 0;
 retry_connect:
@@ -418,11 +429,12 @@ retry_connect:
             == -1) {
             NL_ERROR("loop", "[Socket] bind() error(%d) on %d : %s\n", SOCKERRNO,
                    socket->s.fd, strerror(SOCKERRNO));
+            nl_socket_destroy(socket);
             return -1;
         }
     }
 
-    if (connect(socket->s.fd, punaddr, sizeof(struct sockaddr)) == -1
+    if (connect(socket->s.fd, punaddr, addrlen) == -1
         && (SOCKERRNO != EWOULDBLOCK && SOCKERRNO != EAGAIN
             && SOCKERRNO != EINPROGRESS)) {
         NL_ERROR("loop", "[Socket] connect() error(%d) on %d : %s (retry : %d)\n",

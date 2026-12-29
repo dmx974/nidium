@@ -437,3 +437,29 @@ Tests.register("Socket connect (a kind that isn't supported)", function() {
         });
     });
 });
+
+// It returned the socket, which never connected nor closed
+Tests.registerAsync("Socket connect from a local port that is taken", function(next) {
+    var server = new Socket("127.0.0.1", 9058).listen();
+    // On every address, as the client takes it
+    var taken = new Socket("0.0.0.0", 9059).listen();
+    var client = new Socket("127.0.0.1", 9058);
+    var error = null;
+
+    try {
+        client.connect("tcp", 9059);
+    } catch (e) {
+        error = e;
+    }
+
+    Assert(error !== null && /Can't connect/.test(error.message), "" + error);
+
+    // And it can be used again
+    client.onconnect = function() {
+        client.disconnect();
+        server.disconnect();
+        taken.disconnect();
+        next();
+    };
+    client.connect();
+}, 3000);
