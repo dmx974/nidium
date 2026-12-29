@@ -119,6 +119,37 @@ Tests.register("Canvas2D rectangles", function() {
     assertPixel(ctx, 60, 60, RED);
 });
 
+Tests.register("Canvas2D globalCompositeOperation", function() {
+    var ctx = create();
+
+    Assert.equal(ctx.globalCompositeOperation, "source-over");
+
+    function blend(mode) {
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = "rgb(200, 50, 25)";
+        ctx.fillRect(0, 0, 100, 100);
+        ctx.globalCompositeOperation = mode;
+        Assert.equal(ctx.globalCompositeOperation, mode);
+        ctx.fillStyle = "rgb(100, 100, 50)";
+        ctx.fillRect(0, 0, 100, 100);
+        return pixel(ctx, 50, 50);
+    }
+
+    assertColor(blend("lighten"), [200, 100, 50, 255], "lighten");
+    assertColor(blend("darken"), [100, 50, 25, 255], "darken");
+    assertColor(blend("multiply"), [78, 20, 5, 255], "multiply");
+    assertColor(blend("difference"), [100, 50, 25, 255], "difference");
+    assertColor(blend("lighter"), [255, 150, 75, 255], "lighter");
+
+    ctx.globalCompositeOperation = "multiply";
+    ctx.globalCompositeOperation = "unknown";
+    Assert.equal(ctx.globalCompositeOperation, "multiply", "an unknown mode changes nothing");
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.restore();
+    Assert.equal(ctx.globalCompositeOperation, "multiply", "the mode is a part of the state");
+});
+
 Tests.register("Canvas2D save/restore", function() {
     var ctx = create();
 

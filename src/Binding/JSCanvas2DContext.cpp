@@ -1833,8 +1833,7 @@ bool Canvas2DContext::JSGetter_shadowColor(v8::Isolate *cx,
 bool Canvas2DContext::JSGetter_globalCompositeOperation(v8::Isolate *cx,
     JSRval vp)
 {
-    JSUtils::ReportWarning(cx, "Not implemented");
-    vp.setUndefined();
+    vp.setString(JSUtils::NewString(cx, m_Skia->getGlobalComposite()));
 
     return true;
 }

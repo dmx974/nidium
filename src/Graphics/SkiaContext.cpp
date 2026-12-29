@@ -100,24 +100,43 @@ using Nidium::Frontend::Context;
 namespace Nidium {
 namespace Graphics {
 
-static struct _nidium_blend_mode
+/*
+    The modes of the web, and "darker" (what WebKit had). The first name of a
+    mode is the one that is read back.
+*/
+static const struct
 {
     const char *str;
     SkBlendMode mode;
-} nidium_blend_mode[] = { { "source-over", SkBlendMode::kSrcOver},
-                          { "source-in", SkBlendMode::kSrcIn},
-                          { "source-out", SkBlendMode::kSrcOut},
-                          { "source-atop", SkBlendMode::kSrcATop},
-                          { "destination-over", SkBlendMode::kDstOver},
-                          { "destination-in", SkBlendMode::kDstIn},
-                          { "destination-out", SkBlendMode::kDstOut},
-                          { "destination-atop", SkBlendMode::kDstATop},
-                          { "lighter", SkBlendMode::kPlus},
-                          { "darker", SkBlendMode::kDarken},
-                          { "copy", SkBlendMode::kSrc},
-                          { "xor", SkBlendMode::kXor},
-                          { "lighten", SkBlendMode::kColorDodge},
-                          { NULL, SkBlendMode::kSrcOver} };
+} nidium_blend_mode[] = {
+    { "source-over", SkBlendMode::kSrcOver },
+    { "source-in", SkBlendMode::kSrcIn },
+    { "source-out", SkBlendMode::kSrcOut },
+    { "source-atop", SkBlendMode::kSrcATop },
+    { "destination-over", SkBlendMode::kDstOver },
+    { "destination-in", SkBlendMode::kDstIn },
+    { "destination-out", SkBlendMode::kDstOut },
+    { "destination-atop", SkBlendMode::kDstATop },
+    { "lighter", SkBlendMode::kPlus },
+    { "copy", SkBlendMode::kSrc },
+    { "xor", SkBlendMode::kXor },
+    { "multiply", SkBlendMode::kMultiply },
+    { "screen", SkBlendMode::kScreen },
+    { "overlay", SkBlendMode::kOverlay },
+    { "darken", SkBlendMode::kDarken },
+    { "darker", SkBlendMode::kDarken },
+    { "lighten", SkBlendMode::kLighten },
+    { "color-dodge", SkBlendMode::kColorDodge },
+    { "color-burn", SkBlendMode::kColorBurn },
+    { "hard-light", SkBlendMode::kHardLight },
+    { "soft-light", SkBlendMode::kSoftLight },
+    { "difference", SkBlendMode::kDifference },
+    { "exclusion", SkBlendMode::kExclusion },
+    { "hue", SkBlendMode::kHue },
+    { "saturation", SkBlendMode::kSaturation },
+    { "color", SkBlendMode::kColor },
+    { "luminosity", SkBlendMode::kLuminosity },
+};
 
 // {{{ Static funcs and macros
 /* Current SkPaint (change during a this::save()/restore()) */
@@ -2716,20 +2735,31 @@ void SkiaContext::setSmooth(bool val, int quality)
 
 void SkiaContext::setGlobalComposite(const char *str)
 {
-    for (int i = 0; nidium_blend_mode[i].str != NULL; i++) {
-        if (strcasecmp(nidium_blend_mode[i].str, str) == 0) {
-            SkBlendMode mode = nidium_blend_mode[i].mode;
-
-            if (m_Recorder && mode != SkBlendMode::kSrcOver) {
+    for (const auto &blend : nidium_blend_mode) {
+        if (strcasecmp(blend.str, str) == 0) {
+            if (m_Recorder && blend.mode != SkBlendMode::kSrcOver) {
                 /* What is drawn changes what was : not the window under it */
                 this->useSurface("blend mode");
             }
 
-            PAINT->setBlendMode(mode);
-            PAINT_STROKE->setBlendMode(mode);
+            PAINT->setBlendMode(blend.mode);
+            PAINT_STROKE->setBlendMode(blend.mode);
             break;
         }
     }
+}
+
+const char *SkiaContext::getGlobalComposite() const
+{
+    const SkBlendMode mode = PAINT->getBlendMode_or(SkBlendMode::kSrcOver);
+
+    for (const auto &blend : nidium_blend_mode) {
+        if (blend.mode == mode) {
+            return blend.str;
+        }
+    }
+
+    return "source-over";
 }
 
 void SkiaContext::setLineWidth(double size)

@@ -442,10 +442,12 @@ read-only, are in pixels: 200 for a 100-point canvas on a Retina display). After
   `textAlign` (`"left"`/`"start"`, `"center"`, `"right"`/`"end"`), `textBaseline` (`"alphabetic"`,
   `"top"`, `"middle"`, `"bottom"`; `"hanging"` and `"ideographic"` are drawn as `"alphabetic"`).
 
-`globalCompositeOperation` takes `"source-over"`, `"source-in"`, `"source-out"`, `"source-atop"`,
-`"destination-over"`, `"destination-in"`, `"destination-out"`, `"destination-atop"`, `"lighter"`,
-`"darker"`, `"copy"`, `"xor"`, `"lighten"` (drawn as a color dodge, not as CSS's `lighten`). Reading it
-returns `undefined` with a "Not implemented" warning.
+`globalCompositeOperation` takes the modes of the web: `"source-over"` (the default), `"source-in"`,
+`"source-out"`, `"source-atop"`, `"destination-over"`, `"destination-in"`, `"destination-out"`,
+`"destination-atop"`, `"lighter"`, `"copy"`, `"xor"`, `"multiply"`, `"screen"`, `"overlay"`, `"darken"`,
+`"lighten"`, `"color-dodge"`, `"color-burn"`, `"hard-light"`, `"soft-light"`, `"difference"`, `"exclusion"`,
+`"hue"`, `"saturation"`, `"color"`, `"luminosity"`. `"darker"` is `"darken"`, which is what it reads back as.
+Another name changes nothing.
 
 ### Text in the 2D context
 
