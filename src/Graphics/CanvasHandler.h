@@ -125,6 +125,11 @@ struct LayerizeContext
     std::vector<ComposeMatrices> *m_Matrices = nullptr;
     /* The groups of the frame (see ComposeGroup), in the order of the list */
     std::vector<ComposeGroup> *m_Groups = nullptr;
+    /*
+        In a group that turns and is drawn from a texture : what the clip around it leaves out is listed too, so
+        that the texture has all of it and stays the same when a canvas comes in the window or goes out of it
+    */
+    bool m_Whole = false;
 
     void reset()
     {

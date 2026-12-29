@@ -1024,6 +1024,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
             }
         }
     } group;
+    /* See LayerizeContext::m_Whole */
+    bool whole = layerContext.m_Whole;
 
     /* The parent asks for it, whether this canvas shows or not */
     m_LaidOut = LaidOutNode(m_YogaRef);
@@ -1141,6 +1143,17 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
 
                 m_Matrix.preConcat(local);
                 m_Transformed = true;
+
+                if (group.root == this && layerContext.m_Clip && m_NidiumContext->movesWhole(this)) {
+                    /*
+                        Turned, nothing in it clips (see below) : its clip is the one of what is around it, which
+                        the texture is drawn in. Scaled only, the clips of its canvases are in that clip too, and
+                        what they leave out is to leave out.
+                    */
+                    SkMatrix toClip;
+
+                    whole = layerContext.m_ClipMatrix.invert(&toClip) && !toClip.preConcat(m_Matrix).rectStaysRect();
+                }
             }
         }
 
@@ -1155,7 +1168,9 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                       p_Left.getCachedValue() + reach + m_LaidOut.width,
                       p_Top.getCachedValue() + reach + m_LaidOut.height)));
 
-        if (layerContext.m_Clip && (m_Transformed || !layerContext.m_ClipMatrix.isIdentity())) {
+        if (whole) {
+            willDraw = true;
+        } else if (layerContext.m_Clip && (m_Transformed || !layerContext.m_ClipMatrix.isIdentity())) {
             /* Where it is on the window, and where the clip is */
             SkRect area = m_Matrix.mapRect(SkRect::MakeLTRB(
                 p_Left.getCachedValue() - reach, p_Top.getCachedValue() - reach,
@@ -1396,7 +1411,8 @@ void CanvasHandler::layerize(LayerizeContext &layerContext,
                    .m_tTop       = layerContext.m_tTop + shiftTop,
                    .m_Drag       = drag,
                    .m_Matrices   = layerContext.m_Matrices,
-                   .m_Groups     = layerContext.m_Groups};
+                   .m_Groups     = layerContext.m_Groups,
+                   .m_Whole      = whole};
 
             cur->layerize(ctx, compList, draw, frame);
 

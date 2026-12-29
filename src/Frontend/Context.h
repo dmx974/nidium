@@ -235,6 +235,9 @@ public:
         return m_MovingCount;
     }
 
+    /* Whether what this canvas has is drawn from a texture, or is about to be : layerize() then lists all of it */
+    bool movesWhole(const Graphics::CanvasHandler *root) const;
+
     uint64_t getRedrawMismatches() const
     {
         return m_RedrawMismatches;

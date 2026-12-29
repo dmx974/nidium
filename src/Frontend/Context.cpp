@@ -1546,6 +1546,11 @@ bool Context::frame(bool draw)
                 }
             }
 
+            if (clip.kind == MovingClip::kClipped && clip.rect.contains(area)) {
+                /* It cuts nothing : the same picture as without it */
+                clip.kind = MovingClip::kWhole;
+            }
+
             content = mix(content, reinterpret_cast<uintptr_t>(key.context));
             content = mix(content, key.content);
             content = mix(content, key.size);
@@ -1610,9 +1615,12 @@ bool Context::frame(bool draw)
             return;
         }
 
-        /* Not much larger than its texture, nor so small that pixels of it are skipped */
+        /*
+            The one that is there is kept while it has from one to two times the pixels the matrix asks for : a
+            larger one is made when it has less, so what is shown is never less sharp than drawn by itself
+        */
         if (moving.image && moving.drawn == content && moving.bounds == holds
-            && (wanted <= moving.scale * 1.1f || moving.capped) && wanted >= moving.scale / 2) {
+            && (wanted <= moving.scale * 1.001f || moving.capped) && wanted >= moving.scale / 2) {
             moving.changes = 0;
         } else {
             const float scale = wanted > 0.5f && wanted <= 1.001f ? 1 : wanted * 1.25f;
@@ -3165,6 +3173,14 @@ v8::Local<v8::Object> Context::ReadStructuredCloneOp(v8::Isolate *cx,
                                 | JSPROP_READONLY);
 
     return dataObject;
+}
+
+bool Context::movesWhole(const Graphics::CanvasHandler *root) const
+{
+    auto found = m_Moving.find(root);
+
+    /* Not at rest, nor a group that isn't drawn from a texture : these are listed as any canvas is */
+    return found != m_Moving.end() && !found->second.refused && found->second.still <= kMovingStill;
 }
 
 Context::~Context()
