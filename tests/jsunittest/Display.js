@@ -559,4 +559,23 @@ test("collected", async ({ tree, page }) => {
     /* Slow with a collector that is made to run all the time (JS_GC_ZEAL) */
 }, 120000);
 
+/*
+    A whole collection while a tree is made took its root : crashed with --stress-compaction (--gc-interval does
+    nothing in a release V8). A canvas with some 170 properties : the one the tree adds makes their table bigger
+    one time in eight, and that is most of what is allocated.
+*/
+test("the root of a tree that was just made", async () => {
+    for (let i = 0; i < 6000; i++) {
+        const canvas = new Canvas(10, 10);
+
+        for (let j = 0; j < 164 + (i % 8); j++) {
+            canvas[`own${j}`] = j;
+        }
+
+        if (!(new DisplayTree(canvas).root instanceof DisplayNode)) {
+            throw new Error(`tree ${i} : its root isn't a node`);
+        }
+    }
+}, 60000);
+
 })();
