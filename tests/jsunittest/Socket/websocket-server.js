@@ -299,40 +299,18 @@ Tests.registerAsync("Websocket - A key that is too long is refused", function(ne
     }
 }, 3000);
 
-/*
-Tests.registerAsync("Websocket - Echo local server (Secure)", function(next) {
-    var server = new WebSocketServer("wss://127.0.0.1:9102/");
-    var done = false;
+// It has no TLS : it took this URL, and spoke in clear
+Tests.register("Websocket - a server with wss:// throws", function() {
+    var error = null;
 
-    server.onopen = function(client) {
-        client.send("hello !");
+    try {
+        new WebSocketServer("wss://127.0.0.1:9102/");
+    } catch (e) {
+        error = e;
     }
 
-    server.onmessage = function(client, ev) {
-        Assert.equal(ev.data, "hello !");
+    Assert(error !== null && /TLS/.test(error.message), "" + error);
 
-        done = true;
-        client.close();
-    }
-
-    server.onclose = function(client) {
-        Assert.equal(done, true);
-        next();
-    }
-
-    var wsclient = new WebSocket("wss://127.0.0.1:9102/");
-
-    wsclient.onopen = function() {
-        
-    }
-
-    wsclient.onmessage = function(ev) {
-        Assert.equal(ev.data, "hello !");
-        wsclient.send(ev.data);
-    }
-
-    wsclient.onclose = function() {
-    }
-
-}, 3000);
-*/
+    // Nothing listens there
+    new Socket("127.0.0.1", 9102).listen().disconnect();
+});

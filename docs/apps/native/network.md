@@ -376,8 +376,8 @@ wss.onmessage = (client, ev) => {                // a chat: send to everybody
 wss.onclose = (client) => clients.delete(client);   // client.send() now returns -1
 ```
 
-The URL gives the address and the port; its path is ignored (a client can connect with any path). `wss://` is
-accepted but the server still speaks plain WebSocket: there is no TLS server. Throws when it can't bind.
+The URL gives the address and the port; its path is ignored (a client can connect with any path). Throws
+when it can't bind, and for a `wss://` URL: there is no TLS server.
 
 The `client` objects (`WebSocketClientConnection`) have `send(data)` (string or `ArrayBuffer`; returns 0, or -1
 once the connection is closed) and `close()`. They have no `ip`. Keep your own set of clients: add in `onopen`,
