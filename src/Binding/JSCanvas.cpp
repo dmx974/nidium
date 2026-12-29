@@ -896,8 +896,10 @@ bool JSCanvas::JS_getVisibleRect(v8::Isolate *cx, JSCallArgs &args)
 
 void JSCanvas::JS_setCoordinates(double left, double top)
 {
-    m_CanvasHandler->p_Left = left;
-    m_CanvasHandler->p_Top  = top;
+    m_CanvasHandler->p_Left.setIsPercentageValue(false);
+    m_CanvasHandler->p_Top.setIsPercentageValue(false);
+    m_CanvasHandler->setPropLeft(left);
+    m_CanvasHandler->setPropTop(top);
 }
 
 bool JSCanvas::JS_addSubCanvas(v8::Isolate *cx, JSCallArgs &args)

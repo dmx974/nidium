@@ -548,3 +548,27 @@ Tests.registerAsync("Canvas.getVisibleRect()", function(next) {
         next();
     }, 80);
 }, 1000);
+
+// It only wrote what |left| and |top| answer : the canvas stayed where it was
+Tests.registerAsync("Canvas.setCoordinates() moves the canvas", function(next) {
+    var canvas = new Canvas(20, 20), place = function() {
+        var d = canvas.getDimensions();
+        return [d.left, d.top].join();
+    };
+
+    canvas.position = "relative";
+    canvas.left = "50%";
+    document.canvas.add(canvas);
+
+    setTimeout(function() {
+        canvas.setCoordinates(70, 30);
+        Assert.equal([canvas.left, canvas.top].join(), "70,30", "no percentage anymore");
+
+        setTimeout(function() {
+            var moved = place();
+            canvas.removeFromParent();
+            Assert.equal(moved, "70,30");
+            next();
+        }, 80);
+    }, 80);
+}, 1000);
