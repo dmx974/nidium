@@ -2513,6 +2513,13 @@ Canvas2DContext::~Canvas2DContext()
     if (m_Skia) {
         delete m_Skia;
     }
+
+    while (m_CurrentState) {
+        Canvas2DContextState *next = m_CurrentState->m_Next;
+
+        delete m_CurrentState;
+        m_CurrentState = next;
+    }
 }
 
 
