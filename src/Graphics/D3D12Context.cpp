@@ -261,6 +261,15 @@ bool D3D12Context::IsLost()
     return g_Lost.load(std::memory_order_relaxed);
 }
 
+bool D3D12Context::CheckLost()
+{
+    if (!IsLost() && Get().device && FAILED(Get().device->GetDeviceRemovedReason())) {
+        Lost();
+    }
+
+    return IsLost();
+}
+
 void D3D12Context::Lost()
 {
     if (g_Lost.exchange(true)) {

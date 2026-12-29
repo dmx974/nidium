@@ -32,6 +32,9 @@ public:
     virtual ~JSGPUCanvasContext();
 
     static void RegisterObject(v8::Isolate *cx);
+
+    /* The device of every canvas is lost : they show nothing until they are configured with another one */
+    static void DropAll();
     static JSFunctionSpec *ListMethods();
     static JSPropertySpec *ListProperties();
 
@@ -75,6 +78,11 @@ private:
     /* In pixels */
     int m_Width, m_Height;
 
+    /* What configure() was given, for as long as it's configured */
+    Graphics::GPUSwapChain::Config m_Config;
+    bool m_Configured = false;
+
+    /* Null when it isn't configured, or when its device is lost */
     Graphics::GPUSwapChain *m_SwapChain = nullptr;
     /* The one of the size the canvas had, while it's what is shown (see replaceSwapChain()) */
     Graphics::GPUSwapChain *m_Previous = nullptr;

@@ -34,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_set>
+#include <utility>
 
 
 #include <nl_events_loop.h>
@@ -327,12 +328,21 @@ bool ToTextureView(Scratch &s, v8::Local<v8::Value> v, WGPUTextureView *out, con
         v8::Local<v8::Object> obj = v.As<v8::Object>();
 
         if (JSGPUTextureView *view = JSGPUTextureView::GetInstance(obj)) {
-            *out = view->handle();
+            if (!(*out = view->handle())) {
+                s.lost = true;
+            }
 
             return s.keep(obj);
         }
 
         if (JSGPUTexture *texture = JSGPUTexture::GetInstance(obj)) {
+            if (!texture->handle()) {
+                *out   = nullptr;
+                s.lost = true;
+
+                return true;
+            }
+
             WGPUTextureView view = wgpuTextureCreateView(texture->handle(), nullptr);
 
             s.later([view]() { wgpuTextureViewRelease(view); });
@@ -645,9 +655,12 @@ static v8::Local<v8::Value> TakeThrown(v8::Isolate *cx)
     return exception;
 }
 
+/* The device of the window doesn't answer anymore, and the ones of WebGPU with it */
+static bool IsDeviceLost();
+
 void Events::Process()
 {
-    if (!g_Instance || g_Processing || !g_GPU) {
+    if (!g_Instance || g_Processing || !g_GPU || IsDeviceLost()) {
         return;
     }
 
@@ -709,6 +722,8 @@ void Events::Process()
 struct Request;
 /* The ones that wait, for JSWebGPU::Shutdown() */
 static std::unordered_set<Request *> g_Requests;
+/* Between DropDevice() and DeviceRestored() : nothing of Dawn is made, and no JS is told anything */
+static bool g_Dropped = false;
 
 struct Request {
     Request(v8::Isolate *cx, v8::Local<v8::Object> promise, v8::Local<v8::Object> kept = {})
@@ -726,11 +741,12 @@ struct Request {
 
     /*
         The application that asked is gone, with its engine : Dawn answers later, while the
-        next one runs. What it gives is released, and nothing else is done.
+        next one runs. What it gives is released, and nothing else is done. The same for
+        a device that is lost, but the request is then kept (RequestPtr), and answered later.
     */
     bool ended() const
     {
-        return cx == nullptr;
+        return cx == nullptr || g_Dropped;
     }
 
     void end()
@@ -780,6 +796,16 @@ struct Request {
         rejectThrown();
     }
 
+    /* What it's answered when the device is lost before Dawn answers */
+    typedef void (*WhenLost)(Request &request);
+
+    Request *whenLost(WhenLost answer)
+    {
+        lost = answer;
+
+        return this;
+    }
+
     void setLabel(WGPUStringView text)
     {
         labelText = Text(text);
@@ -793,7 +819,98 @@ struct Request {
     /* The label of what is being made */
     std::string labelText;
     WGPUStringView label = WGPU_STRING_VIEW_INIT;
+    WhenLost lost        = nullptr;
 };
+
+// {{{ A device that is lost
+/* What waits for DeviceRestored() : JS only runs then */
+static std::vector<std::unique_ptr<Request>> g_Unanswered;
+static std::vector<JSPersistent<v8::Object>> g_LostDevices;
+
+/* The adapters that were asked meanwhile, with what they were asked with */
+struct AdapterRequest {
+    std::unique_ptr<Request> request;
+    WGPURequestAdapterOptions options;
+};
+
+static std::vector<AdapterRequest> g_Adapters;
+
+static bool IsDeviceLost()
+{
+#ifdef NIDIUM_D3D12
+    return g_Dropped || Graphics::D3D12Context::IsLost();
+#else
+    return g_Dropped;
+#endif
+}
+
+/* What a callback of Dawn has of its request */
+struct RequestDone {
+    void operator()(Request *request) const
+    {
+        if (g_Dropped && request->cx && request->lost) {
+            g_Unanswered.emplace_back(request);
+        } else {
+            delete request;
+        }
+    }
+};
+
+typedef std::unique_ptr<Request, RequestDone> RequestPtr;
+
+GPUHandle *GPUHandle::g_First = nullptr;
+GPUHandle *GPUHandle::g_Next  = nullptr;
+
+GPUHandle::GPUHandle() : m_After(g_First)
+{
+    if (g_First) {
+        g_First->m_Before = this;
+    }
+
+    g_First = this;
+}
+
+GPUHandle::~GPUHandle()
+{
+    if (g_Next == this) {
+        g_Next = m_After;
+    }
+
+    (m_Before ? m_Before->m_After : g_First) = m_After;
+
+    if (m_After) {
+        m_After->m_Before = m_Before;
+    }
+}
+
+void GPUHandle::DropAll(v8::Isolate *cx)
+{
+    for (GPUHandle *object = g_First; object; object = g_Next) {
+        g_Next = object->m_After;
+        object->drop(cx);
+    }
+}
+
+bool GivenLost(Scratch &s)
+{
+    ndm_logf(NDM_LOG_ERROR, "WebGPU", "%s: it was given an object of a device that was lost", s.where);
+
+    return true;
+}
+
+static void TellLost(v8::Isolate *cx, v8::Local<v8::Object> promise, const char *reason, const std::string &message)
+{
+    v8::Local<v8::Object> info = JSUtils::NewObject(cx);
+
+    if (!promise.IsEmpty() && !info.IsEmpty() && SetString(cx, info, "reason", reason)
+        && SetString(cx, info, "message", message)) {
+        v8::Local<v8::Value> value = info;
+
+        JSUtils::ResolvePromise(cx, promise, value);
+    }
+}
+
+// }}}
 
 /*
     A promise rejected with what was thrown while |thrown| was there, as what a method that
@@ -815,6 +932,31 @@ static bool ReturnRejected(v8::Isolate *cx, JSCallArgs &args, JSAutoCatch &throw
         return false;
     }
 
+    args.rval().setObject(promise);
+
+    return true;
+}
+
+/* The promise of an object that is lost */
+static bool ReturnSettled(v8::Isolate *cx, JSCallArgs &args, Request::WhenLost answer)
+{
+    v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
+
+    if (promise.IsEmpty()) {
+        return false;
+    }
+
+    /* What it's rejected with is taken from who catches it */
+    JSAutoCatch thrown(cx);
+    JSAutoCatch *before = std::exchange(g_Thrown, &thrown);
+
+    {
+        Request request(cx, promise);
+
+        answer(request);
+    }
+
+    g_Thrown = before;
     args.rval().setObject(promise);
 
     return true;
@@ -880,6 +1022,88 @@ static v8::Local<v8::Object> AdapterInfoToJS(v8::Isolate *cx, const WGPUAdapterI
     return obj;
 }
 
+static v8::Local<v8::Object> Features(v8::Isolate *cx, WGPUAdapter handle)
+{
+    WGPUSupportedFeatures features = {};
+
+    if (handle) {
+        wgpuAdapterGetFeatures(handle, &features);
+    }
+
+    v8::Local<v8::Object> set = FeaturesToJS(cx, features);
+
+    wgpuSupportedFeaturesFreeMembers(features);
+
+    return set;
+}
+
+static v8::Local<v8::Object> Limits(v8::Isolate *cx, WGPUAdapter handle)
+{
+    WGPULimits limits = WGPU_LIMITS_INIT;
+
+    if (handle) {
+        wgpuAdapterGetLimits(handle, &limits);
+    }
+
+    return LimitsToJS(cx, limits);
+}
+
+static v8::Local<v8::Object> Info(v8::Isolate *cx, WGPUAdapter handle)
+{
+    WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+
+    if (handle) {
+        wgpuAdapterGetInfo(handle, &info);
+    }
+
+    v8::Local<v8::Object> obj = AdapterInfoToJS(cx, info);
+
+    wgpuAdapterInfoFreeMembers(info);
+
+    return obj;
+}
+
+static v8::Local<v8::Object> Features(v8::Isolate *cx, WGPUDevice handle)
+{
+    WGPUSupportedFeatures features = {};
+
+    if (handle) {
+        wgpuDeviceGetFeatures(handle, &features);
+    }
+
+    v8::Local<v8::Object> set = FeaturesToJS(cx, features);
+
+    wgpuSupportedFeaturesFreeMembers(features);
+
+    return set;
+}
+
+static v8::Local<v8::Object> Limits(v8::Isolate *cx, WGPUDevice handle)
+{
+    WGPULimits limits = WGPU_LIMITS_INIT;
+
+    if (handle) {
+        wgpuDeviceGetLimits(handle, &limits);
+    }
+
+    return LimitsToJS(cx, limits);
+}
+
+static v8::Local<v8::Object> Info(v8::Isolate *cx, WGPUDevice handle)
+{
+    WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+
+    if (handle) {
+        wgpuDeviceGetAdapterInfo(handle, &info);
+    }
+
+    v8::Local<v8::Object> obj = AdapterInfoToJS(cx, info);
+
+    wgpuAdapterInfoFreeMembers(info);
+
+    return obj;
+}
+
 /* What a getter that always gives the same object returns : made the first time */
 template <typename Make>
 static bool Cached(v8::Isolate *cx, JSHeap<v8::Object> &cache, JSRval vp, Make make)
@@ -912,7 +1136,9 @@ bool Custom_GPUBindGroupEntry_resource(Scratch &s, v8::Local<v8::Value> v, WGPUB
     v8::Local<v8::Object> obj = v.As<v8::Object>();
 
     if (JSGPUSampler *sampler = JSGPUSampler::GetInstance(obj)) {
-        out->sampler = sampler->handle();
+        if (!(out->sampler = sampler->handle())) {
+            s.lost = true;
+        }
 
         return s.keep(obj);
     }
@@ -923,7 +1149,9 @@ bool Custom_GPUBindGroupEntry_resource(Scratch &s, v8::Local<v8::Value> v, WGPUB
 
     if (JSGPUBuffer *buffer = JSGPUBuffer::GetInstance(obj)) {
         /* All of it */
-        out->buffer = buffer->handle();
+        if (!(out->buffer = buffer->handle())) {
+            s.lost = true;
+        }
 
         return s.keep(obj);
     }
@@ -1172,30 +1400,13 @@ bool Custom_GPUTextureViewDescriptor_swizzle(Scratch &s, v8::Local<v8::Value> v,
 // }}}
 
 // {{{ GPU
-bool JSGPU::JS_requestAdapter(v8::Isolate *cx, JSCallArgs &args)
+static void RequestAdapter(Request *request, WGPURequestAdapterOptions options)
 {
-    Scratch s(cx, "GPU.requestAdapter");
-    WGPURequestAdapterOptions options;
-
-    {
-        JSAutoCatch thrown(cx);
-
-        if (!From_GPURequestAdapterOptions(s, args.get(0), &options, "options")) {
-            return ReturnRejected(cx, args, thrown);
-        }
-    }
-
-    v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
-
-    if (promise.IsEmpty()) {
-        return false;
-    }
-
     WGPURequestAdapterCallbackInfo info = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
 
     info.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message,
                        void *userdata1, void *userdata2) {
-        std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+        RequestPtr request(static_cast<Request *>(userdata1));
 
         if (request->ended()) {
             if (adapter) {
@@ -1223,7 +1434,40 @@ bool JSGPU::JS_requestAdapter(v8::Isolate *cx, JSCallArgs &args)
     }
 #endif
 
-    wgpuInstanceRequestAdapter(Events::Instance(), &options, CallbackInfo(info, new Request(cx, promise)));
+    wgpuInstanceRequestAdapter(Events::Instance(), &options, CallbackInfo(info, request));
+}
+
+bool JSGPU::JS_requestAdapter(v8::Isolate *cx, JSCallArgs &args)
+{
+    Scratch s(cx, "GPU.requestAdapter");
+    WGPURequestAdapterOptions options;
+
+    {
+        JSAutoCatch thrown(cx);
+
+        if (!From_GPURequestAdapterOptions(s, args.get(0), &options, "options")) {
+            return ReturnRejected(cx, args, thrown);
+        }
+    }
+
+    v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
+
+    if (promise.IsEmpty()) {
+        return false;
+    }
+
+    Request *request = new Request(cx, promise);
+
+    /* One that the loss of the device interrupts is none : who asks again gets the next one */
+    request->whenLost([](Request &request) { request.resolve(v8::Null(request.cx)); });
+
+    if (IsDeviceLost()) {
+        /* What an application does when it's told that its device is lost : it gets the one that comes */
+        options.nextInChain = nullptr;
+        g_Adapters.push_back({ std::unique_ptr<Request>(request), options });
+    } else {
+        RequestAdapter(request, options);
+    }
 
     args.rval().setObject(promise);
 
@@ -1274,46 +1518,52 @@ bool JSGPU::JSGetter_wgslLanguageFeatures(v8::Isolate *cx, JSRval vp)
 }
 // }}}
 
+/* A device that is lost keeps what it said */
+template <typename H>
+static void Remember(v8::Isolate *cx, H handle, JSHeap<v8::Object> &features, JSHeap<v8::Object> &limits,
+                     JSHeap<v8::Object> &info)
+{
+    if (!features) {
+        features = Features(cx, handle);
+    }
+
+    if (!limits) {
+        limits = Limits(cx, handle);
+    }
+
+    if (!info) {
+        info = Info(cx, handle);
+    }
+}
+
+void AdapterState::rememberState(v8::Isolate *cx, JSGPUAdapter *adapter)
+{
+    Remember(cx, adapter->handle(), m_Features, m_Limits, m_Info);
+}
+
+void DeviceState::rememberState(v8::Isolate *cx, JSGPUDevice *device)
+{
+    Remember(cx, device->handle(), m_Features, m_Limits, m_AdapterInfo);
+
+    if (!m_LostTold && m_Lost) {
+        g_LostDevices.emplace_back(cx, device->getJSObject());
+    }
+}
+
 // {{{ GPUAdapter
 bool JSGPUAdapter::JSGetter_features(v8::Isolate *cx, JSRval vp)
 {
-    return Cached(cx, m_Features, vp, [&]() {
-        WGPUSupportedFeatures features = {};
-
-        wgpuAdapterGetFeatures(m_Handle, &features);
-
-        v8::Local<v8::Object> set = FeaturesToJS(cx, features);
-
-        wgpuSupportedFeaturesFreeMembers(features);
-
-        return set;
-    });
+    return Cached(cx, m_Features, vp, [&]() { return Features(cx, m_Handle); });
 }
 
 bool JSGPUAdapter::JSGetter_limits(v8::Isolate *cx, JSRval vp)
 {
-    return Cached(cx, m_Limits, vp, [&]() {
-        WGPULimits limits = WGPU_LIMITS_INIT;
-
-        wgpuAdapterGetLimits(m_Handle, &limits);
-
-        return LimitsToJS(cx, limits);
-    });
+    return Cached(cx, m_Limits, vp, [&]() { return Limits(cx, m_Handle); });
 }
 
 bool JSGPUAdapter::JSGetter_info(v8::Isolate *cx, JSRval vp)
 {
-    return Cached(cx, m_Info, vp, [&]() {
-        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
-
-        wgpuAdapterGetInfo(m_Handle, &info);
-
-        v8::Local<v8::Object> obj = AdapterInfoToJS(cx, info);
-
-        wgpuAdapterInfoFreeMembers(info);
-
-        return obj;
-    });
+    return Cached(cx, m_Info, vp, [&]() { return Info(cx, m_Handle); });
 }
 
 static void Device_Lost(WGPUDevice const *device, WGPUDeviceLostReason reason, WGPUStringView message,
@@ -1322,20 +1572,23 @@ static void Device_Lost(WGPUDevice const *device, WGPUDeviceLostReason reason, W
     DeviceLink *link    = static_cast<DeviceLink *>(userdata1);
     JSGPUDevice *native = link->device;
 
-    /* Told once per device, whatever happens to it : also when it could not be made, or isn't anymore */
-    if (native && !native->getJSObject().IsEmpty() && reason != WGPUDeviceLostReason_CallbackCancelled
+    /* Told once per device, whatever happens to it (by DeviceRestored() when it's lost with the window's) : also when it could not be made, or isn't anymore */
+    if (native && !g_Dropped && !native->getJSObject().IsEmpty() && reason != WGPUDeviceLostReason_CallbackCancelled
         && reason != WGPUDeviceLostReason_FailedCreation) {
-        v8::Isolate *cx = native->getJSContext();
-        v8::Local<v8::Object> promise = native->m_Lost.get(cx);
-        v8::Local<v8::Object> info = JSUtils::NewObject(cx);
         const char *name = FromEnum(reason);
 
-        if (!promise.IsEmpty() && !info.IsEmpty() && SetString(cx, info, "reason", name ? name : "unknown")
-            && SetString(cx, info, "message", Text(message))) {
-            v8::Local<v8::Value> value = info;
-
-            JSUtils::ResolvePromise(cx, promise, value);
+#ifdef NIDIUM_D3D12
+        if (reason != WGPUDeviceLostReason_Destroyed && Graphics::D3D12Context::CheckLost()) {
+            /* With the one of the window : told once there is another one to ask for */
+            link->release();
+            return;
         }
+#endif
+
+        native->m_LostTold = true;
+
+        TellLost(native->getJSContext(), native->m_Lost.get(native->getJSContext()), name ? name : "unknown",
+                 Text(message));
     }
 
     link->release();
@@ -1357,6 +1610,11 @@ static void Device_UncapturedError(WGPUDevice const *device, WGPUErrorType type,
     Events::Kick();
 }
 
+static void AdapterLost(Request &request)
+{
+    request.reject("OperationError", { "the adapter was lost : ask for another one", WGPU_STRLEN });
+}
+
 bool JSGPUAdapter::JS_requestDevice(v8::Isolate *cx, JSCallArgs &args)
 {
     Scratch s(cx, "GPUAdapter.requestDevice");
@@ -1368,6 +1626,10 @@ bool JSGPUAdapter::JS_requestDevice(v8::Isolate *cx, JSCallArgs &args)
         if (!From_GPUDeviceDescriptor(s, args.get(0), &descriptor, "descriptor")) {
             return ReturnRejected(cx, args, thrown);
         }
+    }
+
+    if (!m_Handle) {
+        return ReturnSettled(cx, args, AdapterLost);
     }
 
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
@@ -1413,7 +1675,7 @@ bool JSGPUAdapter::JS_requestDevice(v8::Isolate *cx, JSCallArgs &args)
 
     info.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message,
                        void *userdata1, void *userdata2) {
-        std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+        RequestPtr request(static_cast<Request *>(userdata1));
         DeviceLink *link = static_cast<DeviceLink *>(userdata2);
         v8::Isolate *cx    = request->cx;
 
@@ -1459,6 +1721,7 @@ bool JSGPUAdapter::JS_requestDevice(v8::Isolate *cx, JSCallArgs &args)
     Request *request = new Request(cx, promise);
 
     request->setLabel(descriptor.label);
+    request->whenLost(AdapterLost);
 
     wgpuAdapterRequestDevice(m_Handle, &descriptor, CallbackInfo(info, request, link));
 
@@ -1471,48 +1734,26 @@ bool JSGPUAdapter::JS_requestDevice(v8::Isolate *cx, JSCallArgs &args)
 // {{{ GPUDevice
 bool JSGPUDevice::JSGetter_features(v8::Isolate *cx, JSRval vp)
 {
-    return Cached(cx, m_Features, vp, [&]() {
-        WGPUSupportedFeatures features = {};
-
-        wgpuDeviceGetFeatures(m_Handle, &features);
-
-        v8::Local<v8::Object> set = FeaturesToJS(cx, features);
-
-        wgpuSupportedFeaturesFreeMembers(features);
-
-        return set;
-    });
+    return Cached(cx, m_Features, vp, [&]() { return Features(cx, m_Handle); });
 }
 
 bool JSGPUDevice::JSGetter_limits(v8::Isolate *cx, JSRval vp)
 {
-    return Cached(cx, m_Limits, vp, [&]() {
-        WGPULimits limits = WGPU_LIMITS_INIT;
-
-        wgpuDeviceGetLimits(m_Handle, &limits);
-
-        return LimitsToJS(cx, limits);
-    });
+    return Cached(cx, m_Limits, vp, [&]() { return Limits(cx, m_Handle); });
 }
 
 bool JSGPUDevice::JSGetter_adapterInfo(v8::Isolate *cx, JSRval vp)
 {
-    return Cached(cx, m_AdapterInfo, vp, [&]() {
-        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
-
-        wgpuDeviceGetAdapterInfo(m_Handle, &info);
-
-        v8::Local<v8::Object> obj = AdapterInfoToJS(cx, info);
-
-        wgpuAdapterInfoFreeMembers(info);
-
-        return obj;
-    });
+    return Cached(cx, m_AdapterInfo, vp, [&]() { return Info(cx, m_Handle); });
 }
 
 bool JSGPUDevice::JSGetter_queue(v8::Isolate *cx, JSRval vp)
 {
     return Cached(cx, m_Queue, vp, [&]() -> v8::Local<v8::Object> {
+        if (!m_Handle) {
+            return JSGPUQueue::NewLost(cx);
+        }
+
         v8::Local<v8::Object> obj = JSGPUQueue::New(cx, wgpuDeviceGetQueue(m_Handle));
 
         if (!obj.IsEmpty()) {
@@ -1534,6 +1775,12 @@ bool JSGPUDevice::JSGetter_lost(v8::Isolate *cx, JSRval vp)
 
 bool JSGPUDevice::JS_destroy(v8::Isolate *cx, JSCallArgs &args)
 {
+    m_Destroyed = true;
+
+    if (!m_Handle) {
+        return true;
+    }
+
     wgpuDeviceDestroy(m_Handle);
 
     /* Dawn has something to tell (lost), which nothing awaits : it has to be asked */
@@ -1544,6 +1791,13 @@ bool JSGPUDevice::JS_destroy(v8::Isolate *cx, JSCallArgs &args)
 
 bool JSGPUDevice::JS_popErrorScope(v8::Isolate *cx, JSCallArgs &args)
 {
+    /* A device that is lost has no errors */
+    static const Request::WhenLost none = [](Request &request) { request.resolve(v8::Null(request.cx)); };
+
+    if (!m_Handle) {
+        return ReturnSettled(cx, args, none);
+    }
+
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
 
     if (promise.IsEmpty()) {
@@ -1554,7 +1808,7 @@ bool JSGPUDevice::JS_popErrorScope(v8::Isolate *cx, JSCallArgs &args)
 
     info.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message,
                        void *userdata1, void *userdata2) {
-        std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+        RequestPtr request(static_cast<Request *>(userdata1));
         v8::Isolate *cx = request->cx;
 
         if (request->ended()) {
@@ -1597,11 +1851,18 @@ bool JSGPUDevice::JS_popErrorScope(v8::Isolate *cx, JSCallArgs &args)
         request->resolve(error);
     };
 
-    wgpuDevicePopErrorScope(m_Handle, CallbackInfo(info, new Request(cx, promise)));
+    wgpuDevicePopErrorScope(m_Handle, CallbackInfo(info, (new Request(cx, promise))->whenLost(none)));
 
     args.rval().setObject(promise);
 
     return true;
+}
+
+/* A device that is lost makes pipelines, that are lost too */
+template <typename T>
+static void PipelineLost(Request &request)
+{
+    request.resolveObject(T::NewLost(request.cx, &request.label));
 }
 
 /* The callback of both kinds of pipelines : T is the class of the pipeline */
@@ -1609,7 +1870,7 @@ template <typename T>
 static void Device_Pipeline(WGPUCreatePipelineAsyncStatus status, typename T::Handle pipeline,
                             WGPUStringView message, void *userdata1, void *userdata2)
 {
-    std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+    RequestPtr request(static_cast<Request *>(userdata1));
     v8::Isolate *cx = request->cx;
 
     if (request->ended()) {
@@ -1665,6 +1926,10 @@ bool JSGPUDevice::JS_createComputePipelineAsync(v8::Isolate *cx, JSCallArgs &arg
         }
     }
 
+    if (IsLost(s, m_Handle)) {
+        return ReturnSettled(cx, args, PipelineLost<JSGPUComputePipeline>);
+    }
+
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
 
     if (promise.IsEmpty()) {
@@ -1676,6 +1941,7 @@ bool JSGPUDevice::JS_createComputePipelineAsync(v8::Isolate *cx, JSCallArgs &arg
 
     info.callback = Device_Pipeline<JSGPUComputePipeline>;
     request->setLabel(descriptor.label);
+    request->whenLost(PipelineLost<JSGPUComputePipeline>);
 
     wgpuDeviceCreateComputePipelineAsync(m_Handle, &descriptor, CallbackInfo(info, request));
 
@@ -1697,6 +1963,10 @@ bool JSGPUDevice::JS_createRenderPipelineAsync(v8::Isolate *cx, JSCallArgs &args
         }
     }
 
+    if (IsLost(s, m_Handle)) {
+        return ReturnSettled(cx, args, PipelineLost<JSGPURenderPipeline>);
+    }
+
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
 
     if (promise.IsEmpty()) {
@@ -1708,6 +1978,7 @@ bool JSGPUDevice::JS_createRenderPipelineAsync(v8::Isolate *cx, JSCallArgs &args
 
     info.callback = Device_Pipeline<JSGPURenderPipeline>;
     request->setLabel(descriptor.label);
+    request->whenLost(PipelineLost<JSGPURenderPipeline>);
 
     wgpuDeviceCreateRenderPipelineAsync(m_Handle, &descriptor, CallbackInfo(info, request));
 
@@ -1718,6 +1989,11 @@ bool JSGPUDevice::JS_createRenderPipelineAsync(v8::Isolate *cx, JSCallArgs &args
 // }}}
 
 // {{{ GPUBuffer
+static void MapLost(Request &request)
+{
+    request.reject("OperationError", { "the device was lost", WGPU_STRLEN });
+}
+
 bool JSGPUBuffer::JS_mapAsync(v8::Isolate *cx, JSCallArgs &args)
 {
     Scratch s(cx, "GPUBuffer.mapAsync");
@@ -1734,6 +2010,10 @@ bool JSGPUBuffer::JS_mapAsync(v8::Isolate *cx, JSCallArgs &args)
         }
     }
 
+    if (!m_Handle) {
+        return ReturnSettled(cx, args, MapLost);
+    }
+
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
 
     if (promise.IsEmpty()) {
@@ -1743,7 +2023,7 @@ bool JSGPUBuffer::JS_mapAsync(v8::Isolate *cx, JSCallArgs &args)
     WGPUBufferMapCallbackInfo info = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
 
     info.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void *userdata1, void *userdata2) {
-        std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+        RequestPtr request(static_cast<Request *>(userdata1));
 
         if (request->ended()) {
             return;
@@ -1768,7 +2048,7 @@ bool JSGPUBuffer::JS_mapAsync(v8::Isolate *cx, JSCallArgs &args)
     /* The buffer lives until then */
     wgpuBufferMapAsync(m_Handle, static_cast<WGPUMapMode>(mode), offset,
                        args.hasDefined(2) ? static_cast<size_t>(size) : WGPU_WHOLE_MAP_SIZE,
-                       CallbackInfo(info, new Request(cx, promise, args.thisv().As<v8::Object>())));
+                       CallbackInfo(info, (new Request(cx, promise, args.thisv().As<v8::Object>()))->whenLost(MapLost)));
 
     args.rval().setObject(promise);
 
@@ -1805,6 +2085,10 @@ bool JSGPUBuffer::JS_getMappedRange(v8::Isolate *cx, JSCallArgs &args)
     if ((args.hasDefined(0) && !ToInt(s, args[0], &offset, "offset", kEnforceRange))
         || (args.hasDefined(1) && !ToInt(s, args[1], &size, "size", kEnforceRange))) {
         return false;
+    }
+
+    if (!m_Handle) {
+        return ThrowDOM(s, "OperationError", "the device was lost");
     }
 
     uint64_t whole = wgpuBufferGetSize(m_Handle);
@@ -1868,7 +2152,9 @@ bool JSGPUBuffer::JS_unmap(v8::Isolate *cx, JSCallArgs &args)
 {
     bool ok = Buffer_DetachRanges(cx, this);
 
-    wgpuBufferUnmap(m_Handle);
+    if (m_Handle) {
+        wgpuBufferUnmap(m_Handle);
+    }
 
     return ok;
 }
@@ -1877,9 +2163,18 @@ bool JSGPUBuffer::JS_destroy(v8::Isolate *cx, JSCallArgs &args)
 {
     bool ok = Buffer_DetachRanges(cx, this);
 
-    wgpuBufferDestroy(m_Handle);
+    if (m_Handle) {
+        wgpuBufferDestroy(m_Handle);
+    }
 
     return ok;
+}
+
+/* The memory it's mapped in goes with the device */
+void BufferState::rememberState(v8::Isolate *cx, JSGPUBuffer *buffer)
+{
+    Buffer_DetachRanges(cx, this);
+    wgpuBufferUnmap(buffer->handle());
 }
 // }}}
 
@@ -1896,6 +2191,14 @@ bool JSGPUTexture::JSGetter_textureBindingViewDimension(v8::Isolate *cx, JSRval 
 // {{{ GPUShaderModule
 bool JSGPUShaderModule::JS_getCompilationInfo(v8::Isolate *cx, JSCallArgs &args)
 {
+    static const Request::WhenLost lost = [](Request &request) {
+        request.reject("OperationError", { "the device was lost", WGPU_STRLEN });
+    };
+
+    if (!m_Handle) {
+        return ReturnSettled(cx, args, lost);
+    }
+
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
 
     if (promise.IsEmpty()) {
@@ -1906,7 +2209,7 @@ bool JSGPUShaderModule::JS_getCompilationInfo(v8::Isolate *cx, JSCallArgs &args)
 
     info.callback = [](WGPUCompilationInfoRequestStatus status, struct WGPUCompilationInfo const *info,
                        void *userdata1, void *userdata2) {
-        std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+        RequestPtr request(static_cast<Request *>(userdata1));
         v8::Isolate *cx = request->cx;
 
         if (request->ended()) {
@@ -1959,7 +2262,7 @@ bool JSGPUShaderModule::JS_getCompilationInfo(v8::Isolate *cx, JSCallArgs &args)
         request->resolveObject(result);
     };
 
-    wgpuShaderModuleGetCompilationInfo(m_Handle, CallbackInfo(info, new Request(cx, promise)));
+    wgpuShaderModuleGetCompilationInfo(m_Handle, CallbackInfo(info, (new Request(cx, promise))->whenLost(lost)));
 
     args.rval().setObject(promise);
 
@@ -1987,11 +2290,15 @@ bool JSGPUCommandEncoder::JS_copyBufferToBuffer(v8::Isolate *cx, JSCallArgs &arg
         return false;
     }
 
-    if (args.hasDefined(sizeAt)) {
-        if (!ToInt(s, args[sizeAt], &size, "size", kEnforceRange)) {
-            return false;
-        }
-    } else {
+    if (args.hasDefined(sizeAt) && !ToInt(s, args[sizeAt], &size, "size", kEnforceRange)) {
+        return false;
+    }
+
+    if (IsLost(s, m_Handle)) {
+        return true;
+    }
+
+    if (!args.hasDefined(sizeAt)) {
         /* What is left of the source */
         uint64_t whole = wgpuBufferGetSize(source);
 
@@ -2017,6 +2324,10 @@ static bool SetBindGroup(v8::Isolate *cx, JSCallArgs &args, const char *where, H
     if (!ToInt(s, args.get(0), &index, "index", kEnforceRange)
         || !ToHandle<JSGPUBindGroup>(s, args.get(1), &group, "bindGroup", true)) {
         return false;
+    }
+
+    if (IsLost(s, handle)) {
+        return true;
     }
 
     if (!args.hasDefined(2)) {
@@ -2087,6 +2398,10 @@ static bool SetImmediates(v8::Isolate *cx, JSCallArgs &args, const char *where, 
         return false;
     }
 
+    if (!handle) {
+        return true;
+    }
+
     {
         uint8_t *data;
         size_t length;
@@ -2145,6 +2460,13 @@ bool JSGPURenderBundleEncoder::JS_setImmediates(v8::Isolate *cx, JSCallArgs &arg
 // {{{ GPUQueue
 bool JSGPUQueue::JS_onSubmittedWorkDone(v8::Isolate *cx, JSCallArgs &args)
 {
+    /* The work will never be more done */
+    static const Request::WhenLost done = [](Request &request) { request.resolveUndefined(); };
+
+    if (!m_Handle) {
+        return ReturnSettled(cx, args, done);
+    }
+
     v8::Local<v8::Object> promise = JSUtils::NewPromise(cx);
 
     if (promise.IsEmpty()) {
@@ -2155,19 +2477,19 @@ bool JSGPUQueue::JS_onSubmittedWorkDone(v8::Isolate *cx, JSCallArgs &args)
 
     info.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView message, void *userdata1,
                        void *userdata2) {
-        std::unique_ptr<Request> request(static_cast<Request *>(userdata1));
+        RequestPtr request(static_cast<Request *>(userdata1));
 
         if (request->ended()) {
             return;
         }
 
-        /* Also when the device was lost : the work will never be more done */
+        /* Also when the device was lost */
         if (status != WGPUQueueWorkDoneStatus_CallbackCancelled) {
             request->resolveUndefined();
         }
     };
 
-    wgpuQueueOnSubmittedWorkDone(m_Handle, CallbackInfo(info, new Request(cx, promise)));
+    wgpuQueueOnSubmittedWorkDone(m_Handle, CallbackInfo(info, (new Request(cx, promise))->whenLost(done)));
 
     args.rval().setObject(promise);
 
@@ -2186,6 +2508,10 @@ bool JSGPUQueue::JS_writeBuffer(v8::Isolate *cx, JSCallArgs &args)
         || !ToInt(s, args.get(1), &offset, "bufferOffset", kEnforceRange)
         || !range.convert(s, args.get(3), args.get(4))) {
         return false;
+    }
+
+    if (IsLost(s, m_Handle)) {
+        return true;
     }
 
     {
@@ -2219,6 +2545,10 @@ bool JSGPUQueue::JS_writeTexture(v8::Isolate *cx, JSCallArgs &args)
         || !From_GPUTexelCopyBufferLayout(s, args.get(2), &layout, "dataLayout")
         || !From_GPUExtent3D(s, args.get(3), &size, "size")) {
         return false;
+    }
+
+    if (IsLost(s, m_Handle)) {
+        return true;
     }
 
     {
@@ -2500,7 +2830,7 @@ bool JSGPUQueue::JS_copyExternalImageToTexture(v8::Isolate *cx, JSCallArgs &args
         return false;
     }
 
-    if (size.width == 0 || size.height == 0 || size.depthOrArrayLayers == 0) {
+    if (size.width == 0 || size.height == 0 || size.depthOrArrayLayers == 0 || IsLost(s, m_Handle)) {
         return true;
     }
 
@@ -2609,6 +2939,103 @@ void JSWebGPU::Shutdown()
     for (WebGPU::Request *request : WebGPU::g_Requests) {
         request->end();
     }
+
+    /* Nobody waits for them anymore */
+    WebGPU::g_Unanswered.clear();
+    WebGPU::g_Adapters.clear();
+    WebGPU::g_LostDevices.clear();
+}
+
+bool JSWebGPU::DropDevice()
+{
+    using namespace WebGPU;
+
+    if (!g_Instance || !g_GPU) {
+        g_Dropped = true;
+        return true;
+    }
+
+    v8::Isolate *cx = g_GPU->getJSContext();
+    v8::HandleScope scope(cx);
+    /* What is remembered can throw (no memory) : it's then not remembered */
+    JSAutoCatch ignored(cx);
+
+    g_Dropped = true;
+
+    JSGPUCanvasContext::DropAll();
+    GPUHandle::DropAll(cx);
+    Events_Wakeup(nullptr, nullptr);
+
+    {
+        /* Of objects that are gone */
+        std::vector<UncapturedError> errors;
+        std::lock_guard<std::mutex> lock(g_ErrorsLock);
+
+        errors.swap(g_Errors);
+
+        for (auto &error : errors) {
+            error.link->release();
+        }
+    }
+
+    /*
+        What Dawn hasn't answered yet refers to the device : it does now, but for the pipelines a thread
+        compiles, which nothing stops.
+    */
+    wgpuInstanceProcessEvents(g_Instance);
+
+    if (g_Requests.size() > g_Unanswered.size() + g_Adapters.size()) {
+        return false;
+    }
+
+    wgpuInstanceRelease(g_Instance);
+    g_Instance = nullptr;
+
+    return true;
+}
+
+void JSWebGPU::DeviceRestored()
+{
+    using namespace WebGPU;
+
+    g_Dropped = false;
+
+    if (!g_GPU || (g_Unanswered.empty() && g_LostDevices.empty() && g_Adapters.empty())) {
+        return;
+    }
+
+    v8::Isolate *cx = g_GPU->getJSContext();
+    /* The reactions of the promises run when this one ends */
+    JSAutoEntry entry(cx);
+    JSAutoCatch thrown(cx);
+    JSAutoCatch *before = std::exchange(g_Thrown, &thrown);
+    std::vector<std::unique_ptr<Request>> unanswered;
+    std::vector<JSPersistent<v8::Object>> devices;
+    std::vector<AdapterRequest> adapters;
+
+    unanswered.swap(g_Unanswered);
+    devices.swap(g_LostDevices);
+    adapters.swap(g_Adapters);
+
+    for (auto &obj : devices) {
+        JSGPUDevice *device = JSGPUDevice::GetInstance(obj.get(cx));
+
+        if (device && !device->m_LostTold) {
+            device->m_LostTold = true;
+            TellLost(cx, device->m_Lost.get(cx), device->m_Destroyed ? "destroyed" : "unknown",
+                     "the graphics driver was updated, or stopped");
+        }
+    }
+
+    for (auto &request : unanswered) {
+        request->lost(*request);
+    }
+
+    for (auto &adapter : adapters) {
+        RequestAdapter(adapter.request.release(), adapter.options);
+    }
+
+    g_Thrown = before;
 }
 // }}}
 

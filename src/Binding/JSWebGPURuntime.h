@@ -94,6 +94,8 @@ public:
     v8::Isolate *cx;
     /* "GPUDevice.createBuffer" : what the messages of the errors start with */
     const char *where;
+    /* An object it was given has no handle anymore (GPUHandle) : Dawn isn't to be called */
+    bool lost = false;
 
 private:
     /* Roots : a handle can be the one of a scope that ends before the call does */
@@ -195,7 +197,9 @@ bool ToHandle(Scratch &s, v8::Local<v8::Value> v, typename T::Handle *out, const
         return false;
     }
 
-    *out = native->handle();
+    if (!(*out = native->handle())) {
+        s.lost = true;
+    }
 
     return true;
 }
@@ -232,6 +236,44 @@ bool DefineConstants(v8::Isolate *cx, const char *name, const NamedNumber *const
 
 // {{{ GPUObject
 /*
+    What every object of Dawn that JS has is known by, for the time its
+    device is lost (JSWebGPU::DropDevice()) : its handle is released then, and
+    the JS object stays, as WebGPU has it for the objects of a device that is
+    lost : what is called does nothing, what it makes is lost too, and its
+    attributes are what they were.
+*/
+class GPUHandle
+{
+public:
+    GPUHandle();
+    virtual ~GPUHandle();
+
+    GPUHandle(const GPUHandle &) = delete;
+    GPUHandle &operator=(const GPUHandle &) = delete;
+
+    static void DropAll(v8::Isolate *cx);
+
+protected:
+    virtual void drop(v8::Isolate *cx) = 0;
+
+private:
+    static GPUHandle *g_First;
+    /* The next one DropAll() goes to : the collector can delete any of them meanwhile */
+    static GPUHandle *g_Next;
+
+    GPUHandle *m_Before = nullptr;
+    GPUHandle *m_After  = nullptr;
+};
+
+/* Whether there is nothing to call : the object is lost, or one it was given (which is written on the console) */
+bool GivenLost(Scratch &s);
+
+inline bool IsLost(Scratch &s, const void *handle)
+{
+    return !handle || (s.lost && GivenLost(s));
+}
+
+/*
     The JS class of an object of Dawn. The JS object owns one reference of
     the handle. Dawn keeps what an object needs alive by itself : the classes
     don't refer to each other.
@@ -239,7 +281,7 @@ bool DefineConstants(v8::Isolate *cx, const char *name, const NamedNumber *const
     T : the class (generated), which has Name(), AddRef(), Release() and SetLabel()
 */
 template <typename T, typename H, template <typename> class Base = ClassMapper>
-class GPUObject : public Base<T>
+class GPUObject : public Base<T>, public GPUHandle
 {
 public:
     typedef H Handle;
@@ -268,6 +310,17 @@ public:
             return {};
         }
 
+        return Make(cx, handle, label);
+    }
+
+    /* What a device that is lost makes */
+    static v8::Local<v8::Object> NewLost(v8::Isolate *cx, const WGPUStringView *label = nullptr)
+    {
+        return Make(cx, nullptr, label);
+    }
+
+    static v8::Local<v8::Object> Make(v8::Isolate *cx, H handle, const WGPUStringView *label)
+    {
         T *native = new T(handle);
 
         if (label && label->data) {
@@ -306,12 +359,25 @@ public:
         }
 
         m_Label.assign(label.data, label.length);
-        T::SetLabel(m_Handle, label);
+
+        if (m_Handle) {
+            T::SetLabel(m_Handle, label);
+        }
 
         return true;
     }
 
 protected:
+    void drop(v8::Isolate *cx) override
+    {
+        if (m_Handle) {
+            /* What its attributes are from now on */
+            static_cast<T *>(this)->remember(cx);
+            T::Release(m_Handle);
+            m_Handle = nullptr;
+        }
+    }
+
     H m_Handle;
     std::string m_Label;
 };
@@ -330,9 +396,27 @@ bool ReturnObject(v8::Isolate *cx, JSCallArgs &args, typename T::Handle handle,
 
     return true;
 }
+
+template <typename T>
+bool ReturnLost(v8::Isolate *cx, JSCallArgs &args, const WGPUStringView *label = nullptr)
+{
+    v8::Local<v8::Object> obj = T::NewLost(cx, label);
+
+    if (obj.IsEmpty()) {
+        return false;
+    }
+
+    args.rval().setObject(obj);
+
+    return true;
+}
 // }}}
 
 // {{{ Members of the classes
+/*
+    rememberState() is called while the object still has its handle, before it
+    loses it.
+*/
 inline void TraceObject(JSTracer *trc, JSHeap<v8::Object> &obj, const char *name)
 {
     if (obj) {
@@ -346,6 +430,10 @@ class InstanceState
 public:
     ~InstanceState();
 
+    void rememberState(v8::Isolate *cx, void *)
+    {
+    }
+
     void traceState(JSTracer *trc)
     {
         TraceObject(trc, m_WGSLFeatures, "GPU.wgslLanguageFeatures");
@@ -357,10 +445,17 @@ public:
     JSHeap<v8::Object> m_Hooks;
 };
 
+class JSGPUAdapter;
+class JSGPUBuffer;
+class JSGPUDevice;
+class JSGPUQueue;
+
 /* GPUAdapter : the objects it always gives */
 class AdapterState
 {
 public:
+    void rememberState(v8::Isolate *cx, JSGPUAdapter *adapter);
+
     void traceState(JSTracer *trc)
     {
         TraceObject(trc, m_Features, "GPUAdapter.features");
@@ -374,8 +469,6 @@ public:
     /* A device was made : an adapter gives one */
     bool m_Consumed = false;
 };
-
-class JSGPUDevice;
 
 /*
     What the callbacks Dawn has for a device are given : Dawn can call them
@@ -407,6 +500,8 @@ public:
         }
     }
 
+    void rememberState(v8::Isolate *cx, JSGPUDevice *device);
+
     void traceState(JSTracer *trc)
     {
         TraceObject(trc, m_Features, "GPUDevice.features");
@@ -422,6 +517,10 @@ public:
     JSHeap<v8::Object> m_Queue;
     /* The promise */
     JSHeap<v8::Object> m_Lost;
+    /* It was resolved */
+    bool m_LostTold = false;
+    /* destroy() was called */
+    bool m_Destroyed   = false;
     DeviceLink *m_Link = nullptr;
 };
 
@@ -429,6 +528,8 @@ public:
 class BufferState
 {
 public:
+    void rememberState(v8::Isolate *cx, JSGPUBuffer *buffer);
+
     void traceState(JSTracer *trc)
     {
         for (auto &range : m_Ranges) {
@@ -447,6 +548,14 @@ public:
     {
         if (m_Device) {
             wgpuDeviceRelease(m_Device);
+        }
+    }
+
+    void rememberState(v8::Isolate *cx, JSGPUQueue *queue)
+    {
+        if (m_Device) {
+            wgpuDeviceRelease(m_Device);
+            m_Device = nullptr;
         }
     }
 

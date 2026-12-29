@@ -28,6 +28,19 @@ public:
 
     /* Before the engine of the application goes : what it asked and wasn't answered is forgotten */
     static void Shutdown();
+
+    /*
+        The device of the window is lost, and with it the ones of WebGPU, on the same GPU : Direct3D 12 has one
+        device per GPU and process, and makes another one once nothing refers to it. So everything Dawn has is
+        released, and the objects of JS stay, as the ones of a device that is lost. No JS runs. False when
+        something still has the device (a pipeline that is being compiled) : to call again later.
+    */
+    static bool DropDevice();
+    /*
+        There is a device again : the |lost| promises are resolved, what waited is answered, and an adapter
+        that was asked meanwhile is requested. JS runs.
+    */
+    static void DeviceRestored();
 };
 
 } // namespace Binding

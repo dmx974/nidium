@@ -749,8 +749,11 @@ class Generator:
         lines = ['Scratch s(cx, "%s.%s");' % (interface, operation.name)] + declarations + [""] + conversions
 
         if returned.name == "undefined" and self.returned(method) is None:
-            lines += ["%s(%s);" % (function, ", ".join(call)), "", "return true;"]
+            lines += ["if (!IsLost(s, m_Handle)) {", "    %s(%s);" % (function, ", ".join(call)), "}", "",
+                      "return true;"]
         elif self.kind(returned) == "interface" and self.dawn_object(returned.name) == self.returned(method):
+            lines += ["if (IsLost(s, m_Handle)) {",
+                      "    return ReturnLost<JS%s>(cx, args, %s);" % (returned.name, label), "}", ""]
             lines += ["return ReturnObject<JS%s>(cx, args, %s(%s), %s);" % (returned.name, function,
                                                                               ", ".join(call), label)]
         else:
@@ -758,7 +761,8 @@ class Generator:
 
         return lines
 
-    def write_getter(self, interface, obj, attribute):
+    def write_getter(self, interface, obj, attribute, kept):
+        """ kept : the values an object that is lost gives, one for each getter written until now """
         method = self.dawn_method(obj, "get " + attribute.name)
 
         if method is None or method.get("args"):
@@ -770,16 +774,22 @@ class Generator:
         category = self.category(returned)
         call = "wgpu%s%s(m_Handle)" % (camel_upper(obj), camel_upper(method["name"]))
 
+        lost = "m_Kept[%d]" % len(kept)
+
         if kind == "integer" and category in ("native", "bitmask"):
-            return ["vp.setNumber(static_cast<double>(%s));" % call, "", "return true;"]
+            kept.append(call)
+            return ["vp.setNumber(m_Handle ? static_cast<double>(%s) : %s);" % (call, lost), "", "return true;"]
 
         if kind == "boolean" and returned == "bool":
-            return ["vp.setBoolean(%s);" % call, "", "return true;"]
+            kept.append(call)
+            return ["vp.setBoolean(m_Handle ? %s : %s != 0);" % (call, lost), "", "return true;"]
 
         if kind == "enum" and category == "enum":
             self.enum_pair(type.name, returned)
+            kept.append(call)
 
-            return ["return ReturnEnum(cx, vp, FromEnum(%s));" % call]
+            return ["return ReturnEnum(cx, vp, FromEnum(m_Handle ? %s : static_cast<%s>(%s)));"
+                    % (call, self.c_type(returned), lost)]
 
         raise Failure("no conversion from %s to %s" % (returned, type))
 
@@ -796,6 +806,7 @@ class Generator:
         properties = []
         bodies = []
         has_label = False
+        kept = []
 
         for member in definition.members:
             label = "%s.%s" % (name, member.name)
@@ -836,7 +847,7 @@ class Generator:
                 if setter:
                     raise Failure("an attribute that is set has to be written by hand")
 
-                lines = self.write_getter(name, obj, member)
+                lines = self.write_getter(name, obj, member, kept)
             except Failure as failure:
                 self.problem("%s: %s" % (label, failure))
                 continue
@@ -899,6 +910,18 @@ class Generator:
             "",
         ]
         header += indent(declarations)
+
+        # What it gives once it's lost (GPUHandle)
+        header += ["", "    void remember(v8::Isolate *cx)", "    {"]
+
+        if state:
+            header.append("        this->rememberState(cx, this);")
+
+        header += ["        m_Kept[%d] = static_cast<double>(%s);" % (i, call) for i, call in enumerate(kept)]
+        header.append("    }")
+
+        if kept:
+            header += ["", "    double m_Kept[%d] = {};" % len(kept)]
 
         if state:
             header += ["", "    NIDIUM_DECL_JSTRACER() { this->traceState(trc); }"]

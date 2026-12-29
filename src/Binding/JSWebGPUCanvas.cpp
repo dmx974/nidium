@@ -7,6 +7,7 @@
 
 #include <math.h>
 
+#include <unordered_set>
 
 #include "Binding/JSGlobal.h"
 #include "Binding/JSWebGPUGenerated.h"
@@ -20,9 +21,22 @@ using namespace Nidium::Binding::WebGPU;
 namespace Nidium {
 namespace Binding {
 
+/* The ones there are */
+static std::unordered_set<JSGPUCanvasContext *> g_Contexts;
+
+void JSGPUCanvasContext::DropAll()
+{
+    for (JSGPUCanvasContext *context : g_Contexts) {
+        context->dropSwapChains();
+        context->m_Config.device   = nullptr;
+        context->m_Config.instance = nullptr;
+    }
+}
+
 JSGPUCanvasContext::JSGPUCanvasContext(CanvasHandler *handler, int width, int height)
     : Graphics::CanvasContext(handler)
 {
+    g_Contexts.insert(this);
     m_Mode = CONTEXT_WEBGPU;
 
     float ratio = this->getPixelRatio();
@@ -33,6 +47,8 @@ JSGPUCanvasContext::JSGPUCanvasContext(CanvasHandler *handler, int width, int he
 
 JSGPUCanvasContext::~JSGPUCanvasContext()
 {
+    g_Contexts.erase(this);
+
     delete m_SwapChain;
     delete m_Previous;
 }
@@ -274,7 +290,6 @@ bool JSGPUCanvasContext::JS_configure(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
-    config.instance = Events::Instance();
     config.opaque   = alphaMode == 0;
     config.width    = m_Width;
     config.height   = m_Height;
@@ -282,7 +297,14 @@ bool JSGPUCanvasContext::JS_configure(v8::Isolate *cx, JSCallArgs &args)
     /* What was configured before, its texture and what it shows are no more */
     this->dropSwapChains();
 
-    m_SwapChain = new GPUSwapChain(config);
+    /* A device that is lost : a canvas that is configured, and shows nothing */
+    if (!IsLost(s, config.device)) {
+        config.instance = Events::Instance();
+        m_SwapChain     = new GPUSwapChain(config);
+    }
+
+    m_Config     = config;
+    m_Configured = true;
 
     m_Device = device.As<v8::Object>();
     /* Kept to be told : nothing is converted for a color space, nor shown out of the range of the display */
@@ -296,19 +318,20 @@ bool JSGPUCanvasContext::JS_unconfigure(v8::Isolate *cx, JSCallArgs &args)
 {
     this->dropSwapChains();
 
-    m_Device = nullptr;
+    m_Device     = nullptr;
+    m_Configured = false;
 
     return true;
 }
 
 bool JSGPUCanvasContext::JS_getConfiguration(v8::Isolate *cx, JSCallArgs &args)
 {
-    if (!m_SwapChain) {
+    if (!m_Configured) {
         args.rval().setNull();
         return true;
     }
 
-    const GPUSwapChain::Config &config = m_SwapChain->config();
+    const GPUSwapChain::Config &config = m_Config;
     v8::Local<v8::Object> obj = JSUtils::NewObject(cx);
     v8::Local<v8::Object> tone = JSUtils::NewObject(cx);
     std::vector<v8::Local<v8::Value>> formats;
@@ -365,6 +388,10 @@ bool JSGPUCanvasContext::JS_getConfiguration(v8::Isolate *cx, JSCallArgs &args)
 
 bool JSGPUCanvasContext::JS_getCurrentTexture(v8::Isolate *cx, JSCallArgs &args)
 {
+    if (m_Configured && !m_SwapChain) {
+        return ReturnLost<JSGPUTexture>(cx, args);
+    }
+
     if (!m_SwapChain) {
         JSGlobal::ThrowDOMException(cx, "InvalidStateError",
                                     "GPUCanvasContext.getCurrentTexture: the context isn't configured");

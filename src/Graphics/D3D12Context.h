@@ -76,6 +76,8 @@ public:
     */
     static bool IsLost();
     static void Lost();
+    /* Asks the device itself : for who had an error that can be about something else */
+    static bool CheckLost();
     // }}}
 
     // {{{ The device of what isn't Skia
