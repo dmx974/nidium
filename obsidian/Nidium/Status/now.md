@@ -1,4 +1,4 @@
-# Now — status on 2026-12-23
+# Now — status on 2026-12-29
 
 > [[Wheel|Default scrolling]] · Wheel down moves content up and the scrollbar thumb down. This works without component options.
 
@@ -6,6 +6,12 @@ See [[MasterRoadmap]] · [[Architecture]] · [[Audio2]]
 
 ## Where we are
 
+- **The fixes of upstream, and Windows on Direct3D 12 (2026-12-29, on Windows, asked by the user).** Upstream's commits since the merge were read, and what fits this fork is rewritten here: its fixes, its performance work, Graphite and its new Yoga. The framework of 2016, NSS, `require()` and the OpenGL builds stay as they are.
+  - **Fixes**: sockets and WebSockets (what the protocol refuses is refused, a lost connection is told from a closed one), HTTP bodies cut short, properties given something that isn't a text ended the process, objects collected too early (the root of a display tree, what a framebuffer uses), blend modes that had each other's names, `getVisibleRect()`, the states of a 2D context that were never freed. Each has a test.
+  - **Direct3D 12**: `-DNIDIUM_D3D12=ON`, not the default. Every frontend suite, `tests/dom` and `tests/replace` pass with it; WebGL passes 911 pages of 940 and 1998 of 2072 (746 and 1567 with OpenGL). The window is there after some 70 ms instead of 133. The first screen of the 76 demos was compared on both. `CLAUDE.md`, "Graphite and Direct3D 12".
+  - **Not built**: what was written for macOS and Linux (an application at rest that isn't woken up by the display, the autorelease pool of each turn, Graphite on Metal). **For the Mac**: build the default first, wake it from rest with the mouse, a key and a socket, leave a dialog open, then `-DNIDIUM_GRAPHITE=ON` and the frontend suite.
+  - **Not seen**: acrylic, mica and transparent windows with Direct3D 12 on a real screen.
+  - **Being done, on branches of the Windows machine**: the new Yoga (`port/yoga`: two demos of 76 break, both for `flex: 1`), the last performance commits (`port/canvas`), what turns or grows drawn from one texture (`port/frame`).
 - **Reactive nidium is two to four times faster, and stores have tables in C++ (2026-12-23, on Windows, asked by the user, pushed).** Frames per second before and after, on the same machine, without a change in the applications: 10 000 elements 43 → 165 (what the display shows at most), the console 25 → 56, the panels 18 → 41. Moved by hand (NML + NSS): 119 → 165, 43 → 78, 31 → 55. Without a JIT, as on iOS: 25 → 81, 17 → 37, 12 → 27. The 10 000 rows are made in 0.1 s, 1.1 before. [The results](../../../benchmarks/README.md#results).
   - **What did it**: bindings compiled together, boxes given in one call, moves without a layout, lighter lists made by several threads, vertices written in the memory of the GPU, stores that copy nothing while nobody asks. `CLAUDE.md` has each of them.
   - **The signals stay in JS, and that is a decision**: read through C++ they are three times slower under a JIT. [[Reactive-Platform]] has the numbers, and the next steps in their order.
