@@ -22,8 +22,8 @@ Two products share the same C++ core (`libnidiumcore`):
 ## Features
 
 ### Graphics, Text & Windowing
-- **Skia m159 GPU backend**: Metal on macOS, OpenGL 3.2+ core on Windows and Linux, with partial redraw (damage rectangles), frame skipping, and bounded frames-in-flight.
-- **WebGL & WebGL 2**: Hardware-accelerated 3D rendering (ANGLE on Metal for macOS, core OpenGL with ANGLE shader translation on Windows/Linux), plus custom fragment shaders on any 2D canvas.
+- **Skia m159 GPU backend**: Metal on macOS, Direct3D 12 on Windows, OpenGL 3.2+ core on Linux, with partial redraw (damage rectangles), frame skipping, and bounded frames-in-flight.
+- **WebGL & WebGL 2**: Hardware-accelerated 3D rendering (ANGLE on Metal for macOS and on Direct3D 11 for Windows, core OpenGL with ANGLE shader translation on Linux), plus custom fragment shaders on any 2D canvas.
 - **Vector & Rich Text**: `Canvas 2D`, `Path2D` (stroking, flattening, tessellation, 3D extrusion), SVG images, and `TextLayout` shaped by **HarfBuzz 15.2** (multi-column flow around moving exclusions, selection, editing via `<ui-rich-text>`).
 - **Composited Transforms & Custom Chrome**: GPU-composited `scale`, `rotate`, and `translateX/Y` on any element (with transformed hit-testing and `UI.windowRect()`), plus frameless / custom translucent title bars (`<titlebar>nidium|custom</titlebar>`, acrylic/blur/mica backdrops, rounded corners).
 
@@ -160,7 +160,8 @@ Common options (pass via `cmake --preset release -D<OPT>=<VAL>`):
 | `NIDIUM_FRONTEND`, `NIDIUM_SERVER` | `ON` | Select products to build |
 | `NIDIUM_AUDIO`, `NIDIUM_WEBGL`, `NIDIUM_UI_CONSOLE` | `ON` | Enable frontend subsystems |
 | `NIDIUM_METAL` | `ON` (macOS) | Use Skia Metal backend (`OFF` selects OpenGL) |
-| `NIDIUM_WEBGL_ANGLE` | `ON` (macOS) | Use ANGLE on Metal for WebGL (`OFF` uses system OpenGL) |
+| `NIDIUM_D3D12` | `ON` (Windows) | Draw with Direct3D 12 and Skia Graphite (`OFF` selects OpenGL) |
+| `NIDIUM_WEBGL_ANGLE` | `ON` (macOS, Windows) | Use ANGLE for WebGL, on Metal or Direct3D 11 (`OFF` uses system OpenGL) |
 | `NIDIUM_EMBED` | `OFF` | Bundle `src/Embed` inside the executable instead of reading from disk |
 | `NIDIUM_GL_DEBUG` | `ON` (debug) | Check OpenGL errors after each call |
 | `NIDIUM_SERVER_NO_FORK` | `OFF` | Run server JS in the main process (forced `ON` on Windows) |

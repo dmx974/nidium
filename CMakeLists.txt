@@ -83,8 +83,15 @@ endif()
 if(NIDIUM_AUDIO_BACKEND STREQUAL "audiounit" AND NOT NIDIUM_IOS)
     message(FATAL_ERROR "NIDIUM_AUDIO_BACKEND=audiounit is the one of iOS")
 endif()
-# Windows : Skia draws with Graphite, on Dawn and Direct3D 12, in place of OpenGL (work in progress)
-option(NIDIUM_D3D12 "Frontend: draw with Direct3D 12 instead of OpenGL (Windows only)" OFF)
+# The default on Windows : Skia draws with Graphite, on Dawn and Direct3D 12. OpenGL stays available there :
+# -DNIDIUM_D3D12=OFF. A build directory configured before keeps what it had :
+# cmake --preset release -UNIDIUM_D3D12 -UNIDIUM_GRAPHITE -UNIDIUM_WEBGL_ANGLE
+if(WIN32)
+    set(d3d12 ON)
+else()
+    set(d3d12 OFF)
+endif()
+option(NIDIUM_D3D12 "Frontend: draw with Direct3D 12 instead of OpenGL (Windows only)" ${d3d12})
 if(APPLE OR NIDIUM_D3D12)
     set(webgl_angle ON)
 else()

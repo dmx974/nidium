@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 nidium is a C++ rendering engine/runtime for apps written in JavaScript, without a browser: V8 15.9 (JS),
-Skia m159 (2D: on Metal on macOS, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on Metal on macOS, shader
-translation otherwise), Yoga 3 (layout), HarfBuzz 15 (text, through the paragraphs of Skia), SDL3 (window/input),
+Skia m159 (2D: on Metal on macOS, on Direct3D 12 on Windows, on OpenGL 3.2 core otherwise), ANGLE (WebGL: GLES on
+Metal on macOS, on Direct3D 11 on Windows, shader translation otherwise), Yoga 3 (layout), HarfBuzz 15 (text, through the paragraphs of Skia), SDL3 (window/input),
 FFmpeg 9 (audio/video), the audio output of each platform (cubeb, WASAPI on Windows; PortAudio is an option) and its
 own event loop (`src/Loop`: sockets, TLS with OpenSSL 4, DNS with c-ares).
 
@@ -31,7 +31,7 @@ This repository is a fork of nidium/Nidium (the `upstream` remote). What it has 
   had to be found by its effects (NSS, the wheel of the elements that scroll by themselves): when an application
   breaks here, compare with `d7816adb` first.
 - **`require()` and CommonJS files**, which upstream removed (see `src/Binding`, in Architecture).
-- **Windows is where it's built and tested** (release, OpenGL: the Windows section has the numbers). macOS is built and
+- **Windows is where it's built and tested** (release, Direct3D 12, and OpenGL as an option: the Windows section has the numbers). macOS is built and
   tested by hand since 2026-12-21 (a MacBook Pro, arm64, Metal, a display with 2 pixels per point: Tests has the
   numbers), Linux by the CI only: what this file says of Linux, and of macOS where it doesn't say otherwise, was
   measured by upstream or on SpiderMonkey.
@@ -284,7 +284,7 @@ nidium-server unittests.js --file File/File.js                  # a single suite
 nidium unittests.nml --frontend
 ```
 
-Expected on Windows (release, OpenGL, 2026-12-29): the 268 server tests and the 1026 frontend ones (67 suites) all
+Expected on Windows (release, Direct3D 12 and OpenGL, 2026-12-29): the 268 server tests and the 1026 frontend ones (67 suites) all
 pass; the Windows section says what the checkout needs for that, and only one run of the suites at a time. On macOS
 (release, Metal, 2026-12-21; the frontend 2026-12-22): the 251 server tests (the 243 of Windows and the 8 of ctypes), the 904 frontend ones
 (64 suites) and `tests/dom/run.sh` (`interact` 103, `display` 214, `styles` 71112, the four targets, `wpt` 21695
@@ -1680,13 +1680,15 @@ OpenGL (compositor & WebGL):
 To update Skia: change the commit in `cmake/Dependencies.cmake`, fix the lists of `cmake/skia/CMakeLists.txt` if CMake complains, then
 compare the rendering of a few apps, not only the tests.
 
-## Graphite and Direct3D 12 (since 2026-12-29, not the default)
+## Graphite and Direct3D 12 (since 2026-12-29)
 
 `NIDIUM_GRAPHITE` has Skia draw with Graphite, its other GPU backend, in the place of Ganesh. `SkiaGPU.h` is what
 nidium calls for both (the context, the submissions, a surface, an image of a texture): what is only in one of them
 stays behind it. `Graphics/GraphiteContext` and `Graphics/GraphitePipelines` are what Graphite asks of who uses it.
 
-- **Windows: `-DNIDIUM_D3D12=ON`** (off by default: OpenGL stays what is built). It implies `NIDIUM_GRAPHITE`,
+- **Windows: `NIDIUM_D3D12`, the default since 2026-12-29** (`-DNIDIUM_D3D12=OFF` is OpenGL, which must keep building
+  and working: what the other sections say of OpenGL on Windows is about that build). A build directory configured
+  before keeps OpenGL: `cmake --preset release -UNIDIUM_D3D12 -UNIDIUM_GRAPHITE -UNIDIUM_WEBGL_ANGLE`. It implies `NIDIUM_GRAPHITE`,
   `NIDIUM_WEBGL_ANGLE`, `NIDIUM_DAWN`, `NIDIUM_WINDOW_RENDERER` and `NIDIUM_NO_OPENGL` (a raw `gl...()` call is a link
   error, as with Metal). Its Skia and its ANGLE are other libraries, in directories of their own of `build/deps`: both
   builds share the directory. `document.getFrameStats().renderer` tells which one runs (`"direct3d12"`, `"opengl"`,
@@ -1712,7 +1714,7 @@ stays behind it. `Graphics/GraphiteContext` and `Graphics/GraphitePipelines` are
   driver of OpenGL to load); `demos/perf` has the same frames per second; the wall of 30 videos 154 instead of 157,
   with its videos closer to each other. Sending a frame costs 0.1 to 0.7 ms more of the main thread.
 - After a change of what draws, run the frontend tests on both builds, with `NIDIUM_VERIFY_REDRAW=1` too:
-  `cmake --preset release -B build/d3d12 -DNIDIUM_D3D12=ON -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=<root>/bin-d3d12`
+  `cmake --preset release -B build/gl -DNIDIUM_D3D12=OFF -DNIDIUM_SERVER=OFF -DNIDIUM_BIN_DIR=<root>/bin-gl`
   (with `NIDIUM_DEPS_FROZEN=ON` in the checkout that has it). `tests/webgl` has its own expected files there.
 
 ## WebGPU (work in progress, December 2026)

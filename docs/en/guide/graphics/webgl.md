@@ -3,9 +3,10 @@
 Nidium has WebGL 1 and WebGL 2, as on the web (https://registry.khronos.org/webgl/specs/latest/). What a browser
 documents about WebGL applies: this page is about what is specific to nidium.
 
-- **macOS (`NIDIUM_WEBGL_ANGLE=ON`)**: drawn by ANGLE (GLES 2 / GLES 3 on Metal), with bindings generated from the
+- **macOS and Windows (`NIDIUM_WEBGL_ANGLE=ON`)**: drawn by ANGLE (GLES 2 / GLES 3 on Metal, or on Direct3D 11 with
+  `NIDIUM_D3D12`, the default on Windows), with bindings generated from the
   Khronos Web IDL specifications.
-- **Windows / Linux (`NIDIUM_WEBGL_ANGLE=OFF`)**: drawn on the OpenGL of the system (OpenGL 4.1 / 3.3 core) with both
+- **Linux, and Windows with `-DNIDIUM_D3D12=OFF` (`NIDIUM_WEBGL_ANGLE=OFF`)**: drawn on the OpenGL of the system (OpenGL 4.1 / 3.3 core) with both
   WebGL 1 and WebGL 2 supported (`getContext("webgl")` and `getContext("webgl2")`).
 
 ## A context
@@ -102,7 +103,7 @@ The methods take their arguments as Web IDL says, like a browser:
 WebGL: drawArrays: INVALID_OPERATION : Vertex buffer is not big enough for the draw call.
 ```
 
-On the OpenGL of the system (Windows, Linux) the variable writes the errors nidium makes itself, with their
+On the OpenGL of the system (Linux) the variable writes the errors nidium makes itself, with their
 reason and without the method (`WebGL: INVALID_OPERATION : an attribute is enabled and has no buffer`), not the
 ones of OpenGL. There a draw whose indices or vertices go past the end of their buffers isn't an error: nothing
 is read out of the buffers, and what is drawn of these vertices isn't defined.
@@ -190,7 +191,7 @@ lose.loseContext();
 As in a browser the context is lost at once and the events come later, `gl.isContextLost()` tells, and
 the objects made before are the ones of no context anymore.
 
-On the OpenGL of the system (Windows, Linux) a context is never lost and the extension isn't there:
+On the OpenGL of the system (Linux) a context is never lost and the extension isn't there:
 `gl.getExtension("WEBGL_lose_context")` is `null`, check it before using it.
 
 ## Where the CPU waits for the GPU (OpenGL)
@@ -216,6 +217,6 @@ Prefer computing in the shaders what can be computed there. When data has to com
 
 ## What isn't there
 
-- On macOS/ANGLE: `EXT_disjoint_timer_query` / `EXT_disjoint_timer_query_webgl2` and `OVR_multiview2` (available on
-  Windows/OpenGL where supported by the driver).
+- With ANGLE (macOS, Windows): `EXT_disjoint_timer_query` / `EXT_disjoint_timer_query_webgl2` and `OVR_multiview2` (available on
+  the OpenGL of the system where supported by the driver).
 - `toBlob()`, and anything but a PNG from `toDataURL()`.
