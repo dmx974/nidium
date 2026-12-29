@@ -161,9 +161,17 @@ public:
 
     ~GraphiteWorkers() override
     {
+        this->end();
+    }
+
+    /* Once what they compile is : what waited is left to who needs it (PipelineManager::wait()) */
+    void end()
+    {
         {
             std::lock_guard<std::mutex> lock(m_Lock);
             m_Ended = true;
+            m_Work[0].clear();
+            m_Work[1].clear();
         }
 
         m_Wake.notify_all();
@@ -171,6 +179,8 @@ public:
         for (std::thread &thread : m_Threads) {
             thread.join();
         }
+
+        m_Threads.clear();
     }
 
     void add(std::function<void()> work, int list) override
@@ -343,6 +353,10 @@ GraphiteContext::~GraphiteContext()
     m_Recorder.reset();
 #ifdef NIDIUM_DAWN
     if (m_Dawn) {
+        /* Not while a thread compiles with it */
+        if (m_Workers) {
+            m_Workers->end();
+        }
         /* The context waits for the pixels that were asked, which a device that is lost never gives */
         m_Dawn->destroy();
     }
