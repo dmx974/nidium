@@ -3,6 +3,7 @@
    Use of this source code is governed by a MIT license
    that can be found in the LICENSE file.
 */
+#include <algorithm>
 #include <cmath>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #include "SystemInterface.h"
 #include "Frontend/Context.h"
 #include "Interface/FrameTrace.h"
+#include "Graphics/Animation.h"
 #include "Frontend/InputHandler.h"
 #include "Graphics/GLHeader.h"
 #ifdef _WIN32
@@ -642,6 +644,13 @@ void UIInterface::DisplayWakeup(nl_global *net, void *arg)
     uii->countIdleTick();
 }
 
+int UIInterface::IdleDelay()
+{
+    const uint64_t next = Graphics::Animation::NextFrame(Core::Utils::GetTick()) / 1000000;
+
+    return static_cast<int>(std::clamp<uint64_t>(next, 1, kIdleDelay));
+}
+
 int UIInterface::HandleEvents(void *arg)
 {
     UIInterface *uii = static_cast<UIInterface *>(arg);
@@ -661,7 +670,7 @@ int UIInterface::HandleEvents(void *arg)
         uii->tick(0);
         uii->m_InEventsTimer = false;
 
-        return uii->m_DisplayIdle ? kIdleDelay : 1;
+        return uii->m_DisplayIdle ? IdleDelay() : 1;
     }
 
     if (uii->m_DisplayPaced
@@ -679,7 +688,7 @@ int UIInterface::HandleEvents(void *arg)
     uii->countIdleTick();
     uii->m_InEventsTimer = false;
 
-    return uii->m_DisplayIdle ? kIdleDelay : 8;
+    return uii->m_DisplayIdle ? IdleDelay() : 8;
 }
 
 void UIInterface::startEventsTimer()

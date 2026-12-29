@@ -48,6 +48,9 @@ using Nidium::Core::SharedMessages;
 using Nidium::Interface::UIInterface;
 using Nidium::Graphics::CanvasContext;
 using Nidium::Graphics::Canvas3DContext;
+using Nidium::Graphics::AnimatedProperty;
+using Nidium::Graphics::AnimatedSetter;
+using Nidium::Graphics::Animation;
 using Nidium::Graphics::CanvasHandler;
 using Nidium::Graphics::Rect;
 using Nidium::Frontend::Context;
@@ -497,6 +500,9 @@ bool JSCanvas::JS_setLayout(v8::Isolate *cx, JSCallArgs &args)
         return false;
     }
 
+    /* It decides of all that an animation can change */
+    Animation::Forget(m_CanvasHandler);
+
     v8::Local<v8::Object> style = args[0].As<v8::Object>();
 
     /*
@@ -911,6 +917,8 @@ bool JSCanvas::JS_getVisibleRect(v8::Isolate *cx, JSCallArgs &args)
 
 void JSCanvas::JS_setCoordinates(double left, double top)
 {
+    Animation::Release(m_CanvasHandler, AnimatedProperty::kLeft);
+    Animation::Release(m_CanvasHandler, AnimatedProperty::kTop);
     m_CanvasHandler->p_Left.setIsPercentageValue(false);
     m_CanvasHandler->p_Top.setIsPercentageValue(false);
     m_CanvasHandler->setPropLeft(left);
@@ -1267,6 +1275,15 @@ int32_t JSCanvas::JS_applyTailwind(v8::Isolate *cx, v8::Local<v8::String> classe
     return flags;
 }
 
+/* A transform and an opacity that are given together take over what animates them */
+static void ReleaseTransform(CanvasHandler *canvas)
+{
+#define X(name, field) Animation::Release(canvas, AnimatedProperty::k##name);
+    NIDIUM_ANIMATED_TRANSFORMS(X)
+#undef X
+    Animation::Release(canvas, AnimatedProperty::kOpacity);
+}
+
 void JSCanvas::JS_setTransformFast(double tx,
                                    double ty,
                                    double sx,
@@ -1274,6 +1291,8 @@ void JSCanvas::JS_setTransformFast(double tx,
                                    double rot,
                                    double opacity)
 {
+    ReleaseTransform(m_CanvasHandler);
+
     CanvasHandler::Transform &t = m_CanvasHandler->m_Transform;
     if (std::isfinite(tx))  t.translateX = static_cast<float>(tx);
     if (std::isfinite(ty))  t.translateY = static_cast<float>(ty);
@@ -1351,6 +1370,7 @@ bool JSCanvas::JS_setTransformsBatch(v8::Isolate *cx, JSCallArgs &args)
     if (stride == 2) {
         while (cur && updated < maxItems) {
             const float *p = data + updated * 2;
+            ReleaseTransform(cur);
             cur->m_Transform.translateX = p[0];
             cur->m_Transform.translateY = p[1];
             cur->inkChanged();
@@ -1360,6 +1380,7 @@ bool JSCanvas::JS_setTransformsBatch(v8::Isolate *cx, JSCallArgs &args)
     } else {
         while (cur && updated < maxItems) {
             const float *p = data + updated * 6;
+            ReleaseTransform(cur);
             cur->m_Transform.translateX = p[0];
             cur->m_Transform.translateY = p[1];
             cur->m_Transform.scaleX     = p[2];
@@ -1652,6 +1673,7 @@ bool JSCanvas::JSSetter_scrollLeft(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
+    AnimatedSetter animated(m_CanvasHandler, AnimatedProperty::kScrollLeft);
     m_CanvasHandler->setScrollLeft(dval);
 
     return true;
@@ -1666,6 +1688,7 @@ bool JSCanvas::JSSetter_scrollTop(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
+    AnimatedSetter animated(m_CanvasHandler, AnimatedProperty::kScrollTop);
     m_CanvasHandler->setScrollTop(dval);
 
     return true;
@@ -1997,7 +2020,7 @@ bool JSCanvas::JSSetter_backgroundEffect(v8::Isolate *cx, v8::Local<v8::Value> v
 
 bool JSCanvas::JSGetter_opacity(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->getPropOpacity());
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kOpacity, m_CanvasHandler->getPropOpacity()));
 
     return true;
 }
@@ -2011,6 +2034,7 @@ bool JSCanvas::JSSetter_opacity(v8::Isolate *cx, v8::Local<v8::Value> vp)
         return true;
     }
 
+    AnimatedSetter animated(m_CanvasHandler, AnimatedProperty::kOpacity);
     m_CanvasHandler->setPropOpacity(dval);
 
     return true;
@@ -2095,13 +2119,16 @@ bool JSCanvas::JSSetter_pointerEvents(v8::Isolate *cx, v8::Local<v8::Value> vp)
     scale (both axes), scaleX, scaleY, rotate (degrees), translateX,
     translateY, originX, originY (a fraction of the size)
 */
-static bool TransformNumber(v8::Isolate *cx, v8::Local<v8::Value> vp, CanvasHandler *handler, float *out)
+static bool TransformNumber(v8::Isolate *cx, v8::Local<v8::Value> vp, CanvasHandler *handler,
+                            AnimatedProperty property, float *out)
 {
     double value;
 
     if (!JSUtils::ToNumber(cx, vp, &value)) {
         return false;
     }
+
+    AnimatedSetter animated(handler, property);
 
     if (std::isfinite(value) && *out != static_cast<float>(value)) {
         *out = static_cast<float>(value);
@@ -2113,7 +2140,7 @@ static bool TransformNumber(v8::Isolate *cx, v8::Local<v8::Value> vp, CanvasHand
 
 bool JSCanvas::JSGetter_scale(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.scaleX);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kScaleX, m_CanvasHandler->m_Transform.scaleX));
 
     return true;
 }
@@ -2122,100 +2149,92 @@ bool JSCanvas::JSSetter_scale(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
     CanvasHandler::Transform &t = m_CanvasHandler->m_Transform;
 
-    if (!TransformNumber(cx, vp, m_CanvasHandler, &t.scaleX)) {
-        return false;
-    }
-
-    if (t.scaleY != t.scaleX) {
-        t.scaleY = t.scaleX;
-        m_CanvasHandler->inkChanged();
-    }
-
-    return true;
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kScaleX, &t.scaleX)
+           && TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kScaleY, &t.scaleY);
 }
 
 bool JSCanvas::JSGetter_scaleX(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.scaleX);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kScaleX, m_CanvasHandler->m_Transform.scaleX));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_scaleX(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.scaleX);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kScaleX, &m_CanvasHandler->m_Transform.scaleX);
 }
 
 bool JSCanvas::JSGetter_scaleY(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.scaleY);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kScaleY, m_CanvasHandler->m_Transform.scaleY));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_scaleY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.scaleY);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kScaleY, &m_CanvasHandler->m_Transform.scaleY);
 }
 
 bool JSCanvas::JSGetter_rotate(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.rotate);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kRotate, m_CanvasHandler->m_Transform.rotate));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_rotate(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.rotate);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kRotate, &m_CanvasHandler->m_Transform.rotate);
 }
 
 bool JSCanvas::JSGetter_translateX(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.translateX);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kTranslateX, m_CanvasHandler->m_Transform.translateX));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_translateX(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.translateX);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kTranslateX, &m_CanvasHandler->m_Transform.translateX);
 }
 
 bool JSCanvas::JSGetter_translateY(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.translateY);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kTranslateY, m_CanvasHandler->m_Transform.translateY));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_translateY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.translateY);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kTranslateY, &m_CanvasHandler->m_Transform.translateY);
 }
 
 bool JSCanvas::JSGetter_originX(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.originX);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kOriginX, m_CanvasHandler->m_Transform.originX));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_originX(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.originX);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kOriginX, &m_CanvasHandler->m_Transform.originX);
 }
 
 bool JSCanvas::JSGetter_originY(v8::Isolate *cx, JSRval vp)
 {
-    vp.setDouble(m_CanvasHandler->m_Transform.originY);
+    vp.setDouble(Animation::End(m_CanvasHandler, AnimatedProperty::kOriginY, m_CanvasHandler->m_Transform.originY));
 
     return true;
 }
 
 bool JSCanvas::JSSetter_originY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return TransformNumber(cx, vp, m_CanvasHandler, &m_CanvasHandler->m_Transform.originY);
+    return TransformNumber(cx, vp, m_CanvasHandler, AnimatedProperty::kOriginY, &m_CanvasHandler->m_Transform.originY);
 }
 
 bool JSCanvas::JSGetter_scrollable(v8::Isolate *cx, JSRval vp)
@@ -2274,14 +2293,14 @@ bool JSCanvas::JSSetter_scrollableY(v8::Isolate *cx, v8::Local<v8::Value> vp)
 
 bool JSCanvas::JSGetter_scrollLeft(v8::Isolate *cx, JSRval vp)
 {
-    vp.setNumber(m_CanvasHandler->m_Content.scrollLeft);
+    vp.setNumber(Animation::End(m_CanvasHandler, AnimatedProperty::kScrollLeft, m_CanvasHandler->m_Content.scrollLeft));
 
     return true;
 }
 
 bool JSCanvas::JSGetter_scrollTop(v8::Isolate *cx, JSRval vp)
 {
-    vp.setNumber(m_CanvasHandler->m_Content.scrollTop);
+    vp.setNumber(Animation::End(m_CanvasHandler, AnimatedProperty::kScrollTop, m_CanvasHandler->m_Content.scrollTop));
 
     return true;
 }
@@ -2568,27 +2587,30 @@ bool JSCanvas::JSSetter_alignContent(v8::Isolate *cx, v8::Local<v8::Value> vp)
     Space between the children of a flexbox container : a number, or a
     percentage ("5%") of the size of the container
 */
-static bool GetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter, JSRval vp)
+static bool GetYogaGap(v8::Isolate *cx, CanvasHandler *canvas, AnimatedProperty property, YGGutter gutter, JSRval vp)
 {
-    const YGValue val = YGNodeStyleGetGap(node, gutter);
+    const YGValue val   = YGNodeStyleGetGap(canvas->getYogaNode(), gutter);
+    const double number = Animation::End(canvas, property, val.value);
 
     if (val.unit == YGUnitPercent) {
         char str[32];
 
-        snprintf(str, sizeof(str), "%g%%", val.value);
+        snprintf(str, sizeof(str), "%g%%", number);
         vp.setString(JSUtils::NewString(cx, str));
     } else if (val.unit != YGUnitPoint || isnan(val.value)) {
         vp.setUndefined();
     } else {
-        vp.setNumber(val.value);
+        vp.setNumber(number);
     }
 
     return true;
 }
 
-static bool SetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter,
+static bool SetYogaGap(v8::Isolate *cx, CanvasHandler *canvas, AnimatedProperty property, YGGutter gutter,
                        v8::Local<v8::Value> vp)
 {
+    YGNodeRef node = canvas->getYogaNode();
+    AnimatedSetter animated(canvas, property);
     double dval;
 
     if (vp->IsNullOrUndefined()) {
@@ -2621,32 +2643,32 @@ static bool SetYogaGap(v8::Isolate *cx, YGNodeRef node, YGGutter gutter,
 
 bool JSCanvas::JSGetter_gap(v8::Isolate *cx, JSRval vp)
 {
-    return GetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterAll, vp);
+    return GetYogaGap(cx, m_CanvasHandler, AnimatedProperty::kGap, YGGutterAll, vp);
 }
 
 bool JSCanvas::JSGetter_rowGap(v8::Isolate *cx, JSRval vp)
 {
-    return GetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterRow, vp);
+    return GetYogaGap(cx, m_CanvasHandler, AnimatedProperty::kRowGap, YGGutterRow, vp);
 }
 
 bool JSCanvas::JSGetter_columnGap(v8::Isolate *cx, JSRval vp)
 {
-    return GetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterColumn, vp);
+    return GetYogaGap(cx, m_CanvasHandler, AnimatedProperty::kColumnGap, YGGutterColumn, vp);
 }
 
 bool JSCanvas::JSSetter_gap(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return SetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterAll, vp);
+    return SetYogaGap(cx, m_CanvasHandler, AnimatedProperty::kGap, YGGutterAll, vp);
 }
 
 bool JSCanvas::JSSetter_rowGap(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return SetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterRow, vp);
+    return SetYogaGap(cx, m_CanvasHandler, AnimatedProperty::kRowGap, YGGutterRow, vp);
 }
 
 bool JSCanvas::JSSetter_columnGap(v8::Isolate *cx, v8::Local<v8::Value> vp)
 {
-    return SetYogaGap(cx, m_CanvasHandler->m_YogaRef, YGGutterColumn, vp);
+    return SetYogaGap(cx, m_CanvasHandler, AnimatedProperty::kColumnGap, YGGutterColumn, vp);
 }
 
 /* Flexbox items setter */

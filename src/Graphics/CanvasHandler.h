@@ -50,6 +50,9 @@ class Canvas2DContext;
 }
 namespace Graphics {
 
+struct AnimatedTrack;
+class Animation;
+class AnimatedSetter;
 class CanvasHandler;
 class Paragraph;
 class SkiaContext;
@@ -321,6 +324,8 @@ public:
     friend class Nidium::Frontend::Context;
     friend class Binding::JSCanvas;
     friend class Binding::Canvas2DContext;
+    friend class Animation;
+    friend class AnimatedSetter;
 
     static const uint8_t EventID = 1;
 
@@ -697,7 +702,55 @@ public:
     void setSize(float width, float height, bool redraw = true);
     void setPositioning(CanvasHandler::COORD_POSITION mode);
     void setScrollTop(double value);
+
+    double getScrollLeft() const
+    {
+        return m_Content.scrollLeft;
+    }
+
+    double getScrollTop() const
+    {
+        return m_Content.scrollTop;
+    }
+
     void setScrollLeft(double value);
+
+    /*
+        Transformation applied when the canvas is composed, after the
+        layout (nothing is laid out again) : scale, rotation (degrees) and
+        translation around the origin (a fraction of the size, the center by
+        default). Its children are transformed with it, and the mouse events
+        are given where they are on the transformed canvas.
+    */
+    struct Transform
+    {
+        float scaleX = 1, scaleY = 1;
+        float rotate = 0;
+        float translateX = 0, translateY = 0;
+        float originX = 0.5f, originY = 0.5f;
+
+        bool isIdentity() const
+        {
+            return scaleX == 1 && scaleY == 1 && rotate == 0 && translateX == 0
+                   && translateY == 0;
+        }
+
+        bool operator==(const Transform &other) const = default;
+    };
+
+    const Transform &getTransform() const
+    {
+        return m_Transform;
+    }
+
+    void setTransform(const Transform &transform)
+    {
+        if (transform != m_Transform) {
+            m_Transform = transform;
+            this->inkChanged();
+        }
+    }
+
     void askedPosition(float *left, float *top);
     bool isOutOfBound();
     Rect getPlacedRect();
@@ -1099,26 +1152,9 @@ private:
     /* false : the mouse goes through it (its children still get it) */
     bool m_PointerEvents = true;
 
-    /*
-        Transformation applied when the canvas is composed, after the
-        layout (nothing is laid out again) : scale, rotation (degrees) and
-        translation around the origin (a fraction of the size, the center by
-        default). Its children are transformed with it, and the mouse events
-        are given where they are on the transformed canvas.
-    */
-    struct Transform
-    {
-        float scaleX = 1, scaleY = 1;
-        float rotate = 0;
-        float translateX = 0, translateY = 0;
-        float originX = 0.5f, originY = 0.5f;
-
-        bool isIdentity() const
-        {
-            return scaleX == 1 && scaleY == 1 && rotate == 0 && translateX == 0
-                   && translateY == 0;
-        }
-    } m_Transform;
+    Transform m_Transform;
+    /* What animates its properties (Graphics/Animation.h) */
+    AnimatedTrack *m_AnimatedTracks = nullptr;
 
     /* The transformation of the canvas and of its parents, set by layerize() */
     SkMatrix m_Matrix = SkMatrix::I();

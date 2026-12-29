@@ -5,6 +5,7 @@
 */
 #include <cmath>
 #include "Graphics/CanvasHandler.h"
+#include "Graphics/Animation.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -411,6 +412,8 @@ void CanvasHandler::resizeContextNow()
 
 void CanvasHandler::setSize(float width, float height, bool redraw)
 {
+    Animation::Release(this, AnimatedProperty::kWidth);
+    Animation::Release(this, AnimatedProperty::kHeight);
     setPropWidth(width);
     setPropHeight(height);
 }
@@ -1842,6 +1845,9 @@ int CanvasHandler::getCursor()
 void CanvasHandler::scroll(double relX, double relY)
 {
     if (m_ScrollableY && relY != 0) {
+        /* The user takes over what animates it */
+        Animation::Release(this, AnimatedProperty::kScrollTop);
+
         double max = nidium_max(0, this->getContentHeight() - this->getComputedHeight());
         double pos = SnapScroll(m_Content.scrollTop + relY, &m_ScrollRestY);
 
@@ -1853,6 +1859,8 @@ void CanvasHandler::scroll(double relX, double relY)
     }
 
     if (m_ScrollableX && relX != 0) {
+        Animation::Release(this, AnimatedProperty::kScrollLeft);
+
         double max = nidium_max(0, this->getContentWidth() - this->getComputedWidth());
         double pos = SnapScroll(m_Content.scrollLeft + relX, &m_ScrollRestX);
 
@@ -2954,6 +2962,8 @@ bool CanvasHandler::_handleEvent(InputEvent *ev)
 
 CanvasHandler::~CanvasHandler()
 {
+    Animation::Forget(this);
+
     if (m_DisplayTree) {
         m_DisplayTree->hostIsGone();
     }

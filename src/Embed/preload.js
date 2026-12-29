@@ -21,6 +21,7 @@ import "./dom/index.js";
 import "./additions/Context.js";
 import "./additions/HTTP.js";
 import "./additions/console.js";
+import "./additions/animate.js";
 
 let standardDocument = null;
 

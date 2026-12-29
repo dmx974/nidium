@@ -166,6 +166,7 @@ if (args["file"]) {
             'WebGL2.js',
             'Vector.js',
             'RichText.js',
+            'Animate.js',
             'Layout.js',
             'NSS.js',
             'Tailwind.js',

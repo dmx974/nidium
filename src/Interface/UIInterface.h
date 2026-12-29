@@ -1112,6 +1112,8 @@ protected:
     static const int kIdleTicks = 10;
     /* What HandleEvents() waits then, in ms */
     static const int kIdleDelay = 500;
+    /* The same, or less : an animation that waits for its delay needs a frame when it's over */
+    static int IdleDelay();
 
     /* After a tick() */
     void countIdleTick();

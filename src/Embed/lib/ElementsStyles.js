@@ -16,6 +16,9 @@
 */
 const s_Elem = Symbol("StyleElement");
 
+/* What animates the styles that aren't native, and has to know when one is set */
+const { styles } = require("../additions/animate.js");
+
 class StyleBase {
     #elem;
 
@@ -34,6 +37,8 @@ class StyleBase {
 }
 
 const ElementOf = StyleBase.ElementOf;
+
+styles.Style = StyleBase;
 
 /*
     What an element says of its own look (element._styleDefault) : every style
@@ -155,6 +160,7 @@ class ElementStyle {
                        }
                    }`;
             set = `const element = ElementOf(this);
+                   if (styles.active) styles.changed(element, ${name}, value);
                    element.inherit[${key}] = value;
                    ${this.repaint ? `repaintInherited(element, ${key});` : ""}`;
         } else {
@@ -162,14 +168,15 @@ class ElementStyle {
                    const own = element._styleDefault;
                    return own ? own[${name}] : undefined;`;
             set = `const element = ElementOf(this);
+                   if (styles.active) styles.changed(element, ${name}, value);
                    ${repaint}
                    (element._styleDefault || (element._styleDefault = new OwnStyles()))[${name}] = value;`;
         }
 
-        const made = new Function("ElementOf", "repaintInherited", "OwnStyles", `return {
+        const made = new Function("ElementOf", "repaintInherited", "OwnStyles", "styles", `return {
             get: function ${label}() { ${get} },
             set: function ${label}(value) { ${set} }
-        };`)(ElementOf, RepaintInherited, OwnStyles);
+        };`)(ElementOf, RepaintInherited, OwnStyles, styles);
 
         return { enumerable: true, get: made.get, set: made.set };
     }
